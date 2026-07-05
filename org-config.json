@@ -1,0 +1,14 @@
+{
+  "productName": "Pion",
+  "providerId": "pion-org",
+  "llmBaseUrl": "https://LLM-ENDPOINT.PLACEHOLDER.internal/v1",
+  "llmApiKeyEnv": "PION_LLM_API_KEY",
+  "llmBaseUrlEnvOverride": "PION_LLM_BASE_URL",
+  "restrictedDomains": [
+    "LLM-ENDPOINT.PLACEHOLDER.internal",
+    "NPM-REGISTRY.PLACEHOLDER.internal",
+    "PYPI-PROXY.PLACEHOLDER.internal"
+  ],
+  "openModeExtraDomains": ["duckduckgo.com", "html.duckduckgo.com"],
+  "fallbackModelId": "org-default"
+}
