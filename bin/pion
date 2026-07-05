@@ -1,0 +1,52 @@
+#!/bin/sh
+# Pion launcher — runs pi with the Pion org package loaded for this session.
+# Plain `pi` stays vanilla; `pion` is the sandboxed, org-configured harness.
+set -eu
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "ERROR: node not found (pi requires Node >= 22)." >&2
+  exit 1
+fi
+if ! command -v pi >/dev/null 2>&1; then
+  echo "ERROR: pi not found. Install it: npm i -g @earendil-works/pi-coding-agent@0.80.3" >&2
+  exit 1
+fi
+
+# Resolve the Pion package dir: this script lives at <package>/bin/pion.
+# realpathSync follows the ~/.local/bin symlink back to the checkout.
+PION_DIR="${PION_DIR:-$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(p.dirname(f.realpathSync(process.argv[1]))))' "$0")}"
+
+if [ ! -f "$PION_DIR/org-config.json" ]; then
+  echo "ERROR: Pion package not found at $PION_DIR (set \$PION_DIR to your checkout)." >&2
+  exit 1
+fi
+if [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
+  echo "ERROR: $PION_DIR has no node_modules — run 'npm install' in the Pion checkout." >&2
+  exit 1
+fi
+
+# Preflight: a GLOBAL pi-native-search loads in every pi session — including
+# this one — and defeats Pion restricted mode.
+GLOBAL_SETTINGS="$HOME/.pi/agent/settings.json"
+if [ -f "$GLOBAL_SETTINGS" ] && ! node -e "
+  const s = require('$GLOBAL_SETTINGS');
+  const pkgs = (s.packages || []).map(function(p) { return typeof p === 'string' ? p : p.source; });
+  process.exit(pkgs.some(function(p) { return /pi-native-search/.test(p); }) ? 1 : 0);
+" 2>/dev/null; then
+  echo "WARNING: pi-native-search is enabled GLOBALLY in ~/.pi/agent/settings.json." >&2
+  echo "         Websearch will be loaded even in Pion restricted mode this session." >&2
+fi
+
+# Preflight: global restricted sandbox profile — covers the first session in a
+# new repo, before Pion materializes the per-repo profile.
+GLOBAL_SANDBOX="$HOME/.pi/agent/sandbox.json"
+if [ ! -f "$GLOBAL_SANDBOX" ]; then
+  echo "==> Writing global restricted sandbox profile ($GLOBAL_SANDBOX)"
+  node --input-type=module -e "
+    import { baseProfile, loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
+    import { writeJson } from '$PION_DIR/lib/settings.mjs';
+    writeJson('$GLOBAL_SANDBOX', baseProfile('restricted', loadOrgConfig()));
+  "
+fi
+
+exec pi -e "$PION_DIR" "$@"
