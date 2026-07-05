@@ -1,6 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { parseModelList } from "../lib/provider-models.mjs";
+import { loadUserConfig, resolveProviderConfig } from "../lib/user-config.mjs";
 
 function modelEntry(id: string) {
   return {
@@ -16,15 +18,22 @@ function modelEntry(id: string) {
 
 export default async function (pi: ExtensionAPI) {
   const org = loadOrgConfig();
-  const baseUrl = process.env[org.llmBaseUrlEnvOverride] ?? org.llmBaseUrl;
+  // Endpoint + key resolve from (highest first): env var → ~/.pion/agent/pion.json
+  // → org-config.json placeholder. The key also honors pi's auth.json at
+  // request time (see README).
+  const userCfg = loadUserConfig(getAgentDir());
+  const { baseUrl, discoveryKey, apiKeyRef } = resolveProviderConfig(org, process.env, userCfg);
 
   // Model discovery from the endpoint (async factory completes before startup);
   // model-agnostic per handoff D3. Falls back to a static placeholder entry.
   let models = [modelEntry(org.fallbackModelId)];
   try {
     const headers: Record<string, string> = {};
-    const key = process.env[org.llmApiKeyEnv];
-    if (key) headers.Authorization = `Bearer ${key}`;
+    // Only a concrete key can be a Bearer header; `$env`/`!command` refs are
+    // resolved by pi at request time, not here.
+    if (discoveryKey && !discoveryKey.startsWith("!") && !discoveryKey.startsWith("$")) {
+      headers.Authorization = `Bearer ${discoveryKey}`;
+    }
     const res = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const ids = parseModelList(await res.json());
@@ -37,7 +46,7 @@ export default async function (pi: ExtensionAPI) {
   pi.registerProvider(org.providerId, {
     name: org.productName,
     baseUrl,
-    apiKey: `$${org.llmApiKeyEnv}`,
+    apiKey: apiKeyRef,
     api: "openai-completions",
     models,
   });

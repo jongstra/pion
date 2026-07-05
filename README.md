@@ -14,8 +14,9 @@ Because Pion runs from its own config home, anything you installed into your
 personal pi (including `pi-native-search`) stays there and does **not** load
 under `pion`. You keep websearch in plain `pi`; `pion` restricted mode is
 genuinely websearch-free. The tradeoff: `pion` doesn't inherit your personal
-pi login, custom models, or global skills — it uses the org provider
-(configured by env) and Pion's bundled skills. That isolation is the point.
+pi login, custom models, or global skills — it uses the org provider (configured
+in `~/.pion/agent/`, see below) and Pion's bundled skills. That isolation is the
+point.
 
 ## Install
 
@@ -28,12 +29,7 @@ set), installs Pion's pinned dependencies, links `pion` into `~/.local/bin`
 Pion's own config dir (`~/.pion/agent`, override with `$PION_AGENT_DIR`). It
 does not touch `~/.pi` at all.
 
-Then:
-
-    export PION_LLM_API_KEY=...   # from the org portal
-    pion
-
-Local dev override (e.g. LM Studio): `export PION_LLM_BASE_URL=http://localhost:1234/v1`
+Then configure your endpoint + key (see below) and run `pion`.
 
 Notes:
 - Requires Node >= 22.
@@ -45,6 +41,65 @@ Notes:
 - `pion` sessions, trust decisions, and sandbox profile live under
   `~/.pion/agent`, separate from your `~/.pi` history.
 - Verify on your machine any time: `npm test && npm run adversarial`.
+
+## Configuring your Pion install
+
+Everything `pion` reads lives in **`~/.pion/agent/`** — its own config home,
+separate from your personal `~/.pi/agent`. It starts empty; you create the
+files you need. Nothing here is shared with plain `pi`.
+
+| File | What it's for |
+|---|---|
+| `pion.json` | **Your LLM endpoint URL and API key** (Pion-specific — see below) |
+| `auth.json` | Alternative home for the key, pi's native credential store |
+| `models.json` | Optional: hand-defined models (usually unneeded — Pion auto-discovers from the endpoint) |
+| `settings.json` | pi settings: theme, default model, keybindings, etc. |
+
+### Endpoint URL and API key
+
+The simplest, persistent way — create **`~/.pion/agent/pion.json`**:
+
+```json
+{
+  "llmBaseUrl": "https://your-org-endpoint.internal/v1",
+  "llmApiKey": "sk-your-key-here"
+}
+```
+
+That's it — `pion` now works with no environment variables. Both fields are
+optional; omit `llmApiKey` if your endpoint needs no key (e.g. a local model
+server).
+
+**Where the key can come from** — Pion checks these in order, first wins:
+
+1. **Environment variable** (handy for dev / one-offs):
+   `export PION_LLM_API_KEY=... PION_LLM_BASE_URL=http://localhost:1234/v1`
+2. **`~/.pion/agent/pion.json`** `llmApiKey` (persistent, recommended).
+3. **`~/.pion/agent/auth.json`**, pi's native credential store — persistent and
+   also used by pi at request time:
+   ```json
+   { "pion-org": { "type": "api_key", "key": "sk-your-key-here" } }
+   ```
+
+The URL follows the same order (`PION_LLM_BASE_URL` → `pion.json` `llmBaseUrl`
+→ the placeholder in the package's `org-config.json`).
+
+**Keeping the key out of a plaintext file:** `llmApiKey` (in `pion.json` or
+`auth.json`) may be a **`!command`** instead of a literal — Pion runs it and
+uses the output. Example: `"llmApiKey": "!security find-generic-password -s pion -w"`
+(macOS Keychain) or a secret-manager CLI. The agent itself can never read
+`pion.json`/`auth.json` — the secret guard blocks those paths.
+
+### Model selection
+
+`pion` auto-discovers whatever models your endpoint serves (the `pion-org`
+provider). Pick a default in `~/.pion/agent/settings.json`:
+
+```json
+{ "defaultModel": "pion-org/your-model-id" }
+```
+
+List what's available with `pion --list-models`.
 
 ## Modes
 
