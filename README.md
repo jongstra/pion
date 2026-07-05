@@ -129,8 +129,12 @@ into exfiltrating your data.
 `/mode restricted`. A repo can forbid open mode entirely with
 `.pi/policy.json`: `{"allowOpenMode": false}`.
 
-One-off network needs in restricted mode (e.g. `context install`) don't need a
-mode switch: the sandbox prompts for a per-domain allowance.
+One-off access to a specific URL in restricted mode doesn't need a mode switch:
+when the agent runs a command that names a URL (e.g. `curl https://host/…`),
+the sandbox asks whether to allow that domain for the session. (Tools that
+reach a domain *internally*, like a package install against a non-allowlisted
+registry, don't name a URL in the command, so they're blocked with no prompt —
+allowlist the domain in `sandbox.json` or do the fetch in plain `pi`.)
 
 ### Secret files: prompt by default, hard-block by policy
 
@@ -158,13 +162,34 @@ project on first entry into its directory; an untrusted repo will not load the
 per-repo websearch package (the `.pi/settings.json` entry is written but the
 package does not activate until trust is granted).
 
-## Offline docs
+## Offline documentation lookup
 
-    context list
-    context query 'npm/react@19.1.0' 'useEffect cleanup'
-    context install npm/<lib> <version>   # triggers a sandbox domain prompt
+Pion bundles a **local, offline** docs tool (`context`) so the agent looks up
+real library APIs instead of guessing. Doc packages are portable SQLite files;
+a query is a local read the agent runs through bash inside the sandbox — **no
+network**, so it works in restricted mode. A bundled skill tells the agent to
+consult it before using an unfamiliar API, so once packages are present the
+agent uses them on its own.
 
-`.db` doc packages are portable — commit them to your repo to share.
+`install.sh` installs the `context` CLI (the `pion` launcher does not).
+Out of the box **no doc packages are installed** — `context list` is empty
+until you add some.
+
+Everyday use, offline / restricted-mode friendly:
+
+    context list                                    # what's installed
+    context query 'npm/react@latest' 'useEffect cleanup'
+
+**Adding** packages needs the internet and its registry domain is not
+allowlisted in restricted mode (and won't auto-prompt — see the note under
+Modes). So do one of:
+
+- run `context install npm/<lib> <version>` in **plain `pi`** (or any normal
+  shell), then use it offline in `pion`; or
+- allowlist context's registry domain for the project in
+  `~/.pion/agent/sandbox.json` (or `.pi/sandbox.json`) `allowedDomains`; or
+- **commit the built `.db` files to your repo** — they're portable, so
+  teammates get the docs with zero indexing.
 
 ## What the sandbox does and does not protect against
 
