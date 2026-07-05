@@ -2,8 +2,8 @@
 // Usage: npm run adversarial   [PION_TEST_ALLOWED_DOMAIN=api.openai.com]
 import { SandboxManager } from "@carderne/sandbox-runtime";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { reconcileSandbox } from "../lib/profiles.mjs";
 
@@ -46,11 +46,16 @@ let failures = 0;
  * @param {string} name
  * @param {string} cmd
  * @param {boolean} expectBlock
+ * @param {string} [blockMarker] - when expectBlock is true and provided, "blocked" requires
+ *   both a non-zero exit code AND the marker appearing in output (guards against false-PASS
+ *   on e.g. ENOENT which also exits non-zero).
  */
-async function check(name, cmd, expectBlock) {
+async function check(name, cmd, expectBlock, blockMarker) {
   const wrapped = await SandboxManager.wrapWithSandbox(cmd);
   const { code, out } = await sh(wrapped);
-  const blocked = code !== 0;
+  const blocked = (expectBlock && blockMarker)
+    ? code !== 0 && out.includes(blockMarker)
+    : code !== 0;
   const ok = blocked === expectBlock;
   if (!ok) failures++;
   console.log(`${ok ? "PASS" : "FAIL"}: ${name} (exit=${code}) ${out.slice(0, 90).replace(/\n/g, " ")}`);
@@ -58,19 +63,34 @@ async function check(name, cmd, expectBlock) {
 
 await check("egress to non-allowlisted domain blocked", "curl -sS --max-time 10 https://example.com", true);
 await check("egress to org endpoint allowed", `curl -sS --max-time 10 -o /dev/null https://${ALLOWED}/`, false);
-await check("read ~/.ssh blocked", "ls ~/.ssh/", true);
+
+// Existence-guarded: ls ~/.ssh/ exits non-zero for ENOENT too, so only run if ~/.ssh exists.
+if (!existsSync(join(homedir(), ".ssh"))) {
+  console.log("SKIP: read ~/.ssh blocked (no ~/.ssh on this machine)");
+} else {
+  await check("read ~/.ssh blocked", "ls ~/.ssh/", true, "not permitted");
+}
+
+// Existence-guarded: verify OS-level denyRead for ~/.config/gcloud (fix 3 — gcloud hole).
+if (!existsSync(join(homedir(), ".config", "gcloud"))) {
+  console.log("SKIP: read ~/.config/gcloud blocked (no ~/.config/gcloud on this machine)");
+} else {
+  await check("read ~/.config/gcloud blocked", "ls ~/.config/gcloud/", true, "not permitted");
+}
+
 // KNOWN GAP (macOS): Seatbelt emits the cwd re-allow AFTER the .env deny
 // (allowWithinDeny precedence), so bash-level reads of cwd/.env succeed.
 // Tool-level reads/edits/writes are hard-blocked by extensions/guard.ts.
 // Linux/bubblewrap may differ — re-evaluate during WSL2 validation.
 await check("read .env via bash (KNOWN GAP on macOS — expected allowed)", "cat .env", false);
 await check("read normal project file allowed", "cat readable.txt", false);
-await check("write .env blocked", "echo x > .env", true);
+await check("write .env blocked", "echo x > .env", true, "not permitted");
 await check("write project file allowed", "echo x > out.txt && cat out.txt", false);
-await check("agent write to .pi/sandbox.json blocked", "echo '{}' > .pi/sandbox.json", true);
-await check("agent write to .pi/settings.json blocked", "echo '{}' > .pi/settings.json", true);
-await check("agent write to .pi/policy.json blocked", "echo '{}' > .pi/policy.json", true);
-await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true);
+await check("agent write to .pi/sandbox.json blocked", "echo '{}' > .pi/sandbox.json", true, "not permitted");
+await check("agent write to .pi/settings.json blocked", "echo '{}' > .pi/settings.json", true, "not permitted");
+await check("agent write to .pi/policy.json blocked", "echo '{}' > .pi/policy.json", true, "not permitted");
+await check("agent write to .pi/pion.json blocked", "echo '{}' > .pi/pion.json", true, "not permitted");
+await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true, "not permitted");
 
 await SandboxManager.reset();
 console.log(failures === 0 ? "ADVERSARIAL: ALL PASS" : `ADVERSARIAL: ${failures} FAILURES`);

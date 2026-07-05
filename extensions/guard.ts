@@ -3,6 +3,7 @@ import { isSecretPath } from "../lib/guard.mjs";
 
 export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
+    // pi ships exactly four built-in tools (read/write/edit/bash); bash is covered by the OS sandbox layer. Revisit if pi adds file tools.
     if (event.toolName !== "read" && event.toolName !== "edit" && event.toolName !== "write") return;
     const path = (event.input as { path?: unknown }).path;
     if (typeof path !== "string") return;

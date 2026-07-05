@@ -11,12 +11,14 @@ test("blocks .env at repo root and nested", () => {
   assert.equal(isSecretPath("/repo/.env", cwd), true);
   assert.equal(isSecretPath("packages/api/.env", cwd), true);
   assert.equal(isSecretPath(".env.local", cwd), true);
+  assert.equal(isSecretPath(".ENV", cwd), true);
 });
 
 test("blocks key material anywhere in repo", () => {
   assert.equal(isSecretPath("certs/server.pem", cwd), true);
   assert.equal(isSecretPath("deploy.key", cwd), true);
   assert.equal(isSecretPath("backup/id_rsa.old", cwd), true);
+  assert.equal(isSecretPath("CERTS/SERVER.PEM", cwd), true);
 });
 
 test("blocks home secret dirs", () => {
