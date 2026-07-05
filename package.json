@@ -9,6 +9,7 @@
     "extensions": [
       "./extensions/provider.ts",
       "./extensions/mode.ts",
+      "./extensions/guard.ts",
       "./node_modules/pi-sandbox/index.ts",
       "./node_modules/pi-mem/index.ts"
     ],
