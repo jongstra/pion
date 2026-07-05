@@ -5,7 +5,18 @@ sandboxed, restricted-by-default, preconfigured for the org LLM endpoint.
 
 ## Install
 
-    curl -fsSL https://INTERNAL-HOST.PLACEHOLDER.internal/pion/install.sh | sh
+Install from a checkout of this repo:
+
+    git clone <this-repo> pion && cd pion
+    npm install                                  # fetches pinned bundled deps
+    npm test && npm run adversarial              # verify on your machine
+    pi install /absolute/path/to/pion            # registers the package with pi
+
+`pi install` adds the package to your global pi settings, so every subsequent
+`pi` launch — in any directory — loads Pion (provider, sandbox, modes, guard,
+skills, prompts). To trial-load for a single session instead:
+
+    pi -e /absolute/path/to/pion
 
 Then set your org-issued key and start:
 
@@ -14,33 +25,22 @@ Then set your org-issued key and start:
 
 Local dev override (e.g. LM Studio): `export PION_LLM_BASE_URL=http://localhost:1234/v1`
 
-### Installing directly from this repo
-
-Until the internal registry + bootstrap host are set up (or for development),
-install straight from a checkout:
-
-    git clone <this-repo> pion && cd pion
-    npm install                                  # fetches pinned bundled deps
-    npm test && npm run adversarial              # verify on your machine
-    pi install /absolute/path/to/pion            # registers the package with pi
-
-Or trial-load it for a single session without installing:
-
-    pi -e /absolute/path/to/pion
-
 Notes:
 - Requires Node >= 22 and pi (`npm i -g @earendil-works/pi-coding-agent@0.80.3`).
-- `pi install` from a local path uses the checkout in place — `node_modules/`
-  must exist there (that's where the bundled `pi-native-search` is loaded from
-  in open mode).
-- The global restricted sandbox profile is written by `install.sh`; when
-  installing manually, create it yourself if you don't have one:
+- `pi install` from a local path uses the checkout in place — keep it around,
+  and keep `node_modules/` in it (that's where the bundled `pi-native-search`
+  is loaded from in open mode). Edits to the checkout take effect on the next
+  pi launch.
+- Write the global restricted sandbox profile once, if you don't have one:
 
       node --input-type=module -e "
         import { baseProfile, loadOrgConfig } from '/absolute/path/to/pion/lib/profiles.mjs';
         import { writeJson } from '/absolute/path/to/pion/lib/settings.mjs';
         writeJson(process.env.HOME + '/.pi/agent/sandbox.json', baseProfile('restricted', loadOrgConfig()));
       "
+
+(Planned, not set up yet: an org bootstrap one-liner serving `install.sh` from
+an internal host, which automates all of the above plus registry pinning.)
 
 ## Modes
 
