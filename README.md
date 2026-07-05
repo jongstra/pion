@@ -109,16 +109,21 @@ provider); list them with `pion --list-models`. Pick a default in the same
 You almost never need `models.json` — leave the scaffolded `{ "providers": {} }`
 as-is unless you're hand-defining models.
 
-List what's available with `pion --list-models`.
-
 ## Modes
+
+The mode toggles exactly one thing — **web search** — and, with it, whether the
+search engine's domain is reachable:
 
 | | restricted (default) | open |
 |---|---|---|
-| bash network | org LLM + internal mirrors only | + duckduckgo.com |
-| websearch tools | **not loaded** | loaded (DuckDuckGo) |
-| docs lookup (context) | works (offline) | works |
-| bash/file gating | active | **still active** |
+| Web search & fetch tools | not available | `web_search` + `web_fetch` (DuckDuckGo) |
+| What the agent can reach over the network | org LLM endpoint + internal package mirrors only | the same, **plus** `duckduckgo.com` |
+
+Everything else is the same in both modes and always on: the bash + filesystem
+sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
+means "web search is allowed", not "guard down" — a fetched web page is
+untrusted input, so bash stays sandboxed to stop a page from talking the agent
+into exfiltrating your data.
 
 `/mode open` (asks confirmation) — persists **for the current repo** until
 `/mode restricted`. A repo can forbid open mode entirely with
