@@ -14,6 +14,34 @@ Then set your org-issued key and start:
 
 Local dev override (e.g. LM Studio): `export PION_LLM_BASE_URL=http://localhost:1234/v1`
 
+### Installing directly from this repo
+
+Until the internal registry + bootstrap host are set up (or for development),
+install straight from a checkout:
+
+    git clone <this-repo> pion && cd pion
+    npm install                                  # fetches pinned bundled deps
+    npm test && npm run adversarial              # verify on your machine
+    pi install /absolute/path/to/pion            # registers the package with pi
+
+Or trial-load it for a single session without installing:
+
+    pi -e /absolute/path/to/pion
+
+Notes:
+- Requires Node >= 22 and pi (`npm i -g @earendil-works/pi-coding-agent@0.80.3`).
+- `pi install` from a local path uses the checkout in place — `node_modules/`
+  must exist there (that's where the bundled `pi-native-search` is loaded from
+  in open mode).
+- The global restricted sandbox profile is written by `install.sh`; when
+  installing manually, create it yourself if you don't have one:
+
+      node --input-type=module -e "
+        import { baseProfile, loadOrgConfig } from '/absolute/path/to/pion/lib/profiles.mjs';
+        import { writeJson } from '/absolute/path/to/pion/lib/settings.mjs';
+        writeJson(process.env.HOME + '/.pi/agent/sandbox.json', baseProfile('restricted', loadOrgConfig()));
+      "
+
 ## Modes
 
 | | restricted (default) | open |
@@ -78,6 +106,14 @@ current macOS build.**
 **Symlink gap:** The secret guard matches paths lexically and does not follow
 symlinks. A symlink pointing at a secret file can be read via the symlink path
 by the read tool. OS-level `denyWrite` still protects the write side.
+
+**Policy revert needs a restart to unload websearch:** If a repo's
+`.pi/policy.json` forbids open mode but open state was already persisted
+(policy added later, or the file was hand-edited), Pion reverts the persisted
+state and warns on the next start — but websearch tools loaded before the
+revert ran remain available for that one session (pi cannot unload an
+extension mid-session from a startup handler). Bash network egress stays
+sandbox-gated throughout. Restart pi to fully clear; the next start is clean.
 
 ## Requesting exceptions
 
