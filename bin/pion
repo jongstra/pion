@@ -1,6 +1,9 @@
 #!/bin/sh
-# Pion launcher — runs pi with the Pion org package loaded for this session.
-# Plain `pi` stays vanilla; `pion` is the sandboxed, org-configured harness.
+# Pion launcher — runs pi with the Pion org package loaded, in an isolated
+# config dir. Plain `pi` stays vanilla (uses ~/.pi/agent); `pion` uses its own
+# ~/.pion/agent, so whatever you installed into your personal pi (skills,
+# pi-native-search, models, auth) never leaks into the sandboxed harness, and
+# Pion never touches your ~/.pi config.
 set -eu
 
 if ! command -v node >/dev/null 2>&1; then
@@ -25,27 +28,18 @@ if [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
   exit 1
 fi
 
-# Preflight: a GLOBAL pi-native-search loads in every pi session — including
-# this one — and defeats Pion restricted mode.
-GLOBAL_SETTINGS="$HOME/.pi/agent/settings.json"
-if [ -f "$GLOBAL_SETTINGS" ] && ! node -e "
-  const s = require('$GLOBAL_SETTINGS');
-  const pkgs = (s.packages || []).map(function(p) { return typeof p === 'string' ? p : p.source; });
-  process.exit(pkgs.some(function(p) { return /pi-native-search/.test(p); }) ? 1 : 0);
-" 2>/dev/null; then
-  echo "WARNING: pi-native-search is enabled GLOBALLY in ~/.pi/agent/settings.json." >&2
-  echo "         Websearch will be loaded even in Pion restricted mode this session." >&2
-fi
+# Pion's own config home, isolated from the user's ~/.pi/agent.
+PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
+export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
+mkdir -p "$PION_AGENT_DIR"
 
-# Preflight: global restricted sandbox profile — covers the first session in a
-# new repo, before Pion materializes the per-repo profile.
-GLOBAL_SANDBOX="$HOME/.pi/agent/sandbox.json"
-if [ ! -f "$GLOBAL_SANDBOX" ]; then
-  echo "==> Writing global restricted sandbox profile ($GLOBAL_SANDBOX)"
+# Seed the global restricted sandbox profile into Pion's dir if absent.
+# (pi-sandbox reads it from PI_CODING_AGENT_DIR too.)
+if [ ! -f "$PION_AGENT_DIR/sandbox.json" ]; then
   node --input-type=module -e "
     import { baseProfile, loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
     import { writeJson } from '$PION_DIR/lib/settings.mjs';
-    writeJson('$GLOBAL_SANDBOX', baseProfile('restricted', loadOrgConfig()));
+    writeJson('$PION_AGENT_DIR/sandbox.json', baseProfile('restricted', loadOrgConfig()));
   "
 fi
 

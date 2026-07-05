@@ -58,28 +58,20 @@ if [ "$(uname -s)" = "Linux" ]; then
   fi
 fi
 
-GLOBAL_SANDBOX="$HOME/.pi/agent/sandbox.json"
-if [ ! -f "$GLOBAL_SANDBOX" ]; then
-  echo "==> Writing global restricted sandbox profile"
+# Pion uses its own isolated config dir (~/.pion/agent), so nothing in the
+# user's ~/.pi is touched or read. Seed the restricted sandbox profile there.
+PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
+PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
+mkdir -p "$PION_AGENT_DIR"
+if [ ! -f "$PION_SANDBOX" ]; then
+  echo "==> Writing restricted sandbox profile to $PION_SANDBOX"
   node --input-type=module -e "
     import { baseProfile, loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
     import { writeJson } from '$PION_DIR/lib/settings.mjs';
-    writeJson('$GLOBAL_SANDBOX', baseProfile('restricted', loadOrgConfig()));
+    writeJson('$PION_SANDBOX', baseProfile('restricted', loadOrgConfig()));
   "
 else
-  echo "==> Global sandbox profile exists, leaving untouched: $GLOBAL_SANDBOX"
-fi
-
-echo "==> Verifying websearch is not globally enabled (would defeat restricted mode)"
-GLOBAL_SETTINGS="$HOME/.pi/agent/settings.json"
-if [ -f "$GLOBAL_SETTINGS" ] && ! node -e "
-  const s = require('$GLOBAL_SETTINGS');
-  const pkgs = (s.packages || []).map(function(p) { return typeof p === 'string' ? p : p.source; });
-  process.exit(pkgs.some(function(p) { return /pi-native-search/.test(p); }) ? 1 : 0);
-" 2>/dev/null; then
-  echo "WARNING: ~/.pi/agent/settings.json lists pi-native-search as a GLOBAL package." >&2
-  echo "         This loads websearch in ALL sessions and defeats Pion restricted mode." >&2
-  echo "         Remove it from the global 'packages' array; Pion loads websearch per-repo via /mode open." >&2
+  echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
 fi
 
 echo "==> Sanity checks"
@@ -88,4 +80,4 @@ context --version
 "$BIN_DIR/pion" --version
 
 echo "==> Done. Set \$PION_LLM_API_KEY (org-issued) and run: pion"
-echo "    (plain 'pi' remains your unmodified upstream pi)"
+echo "    (plain 'pi' remains your unmodified upstream pi, using ~/.pi/agent)"

@@ -3,11 +3,19 @@
 Org-internal distribution of the [Pi](https://pi.dev) coding agent:
 sandboxed, restricted-by-default, preconfigured for the org LLM endpoint.
 
-**`pi` stays vanilla. `pion` is the safe harness.** Installing Pion never
-modifies your pi setup — the `pion` command launches pi with the Pion package
-loaded for that session (sandbox, modes, secret guard, org provider, skills).
-On org machines the rule is simple: **use `pion`, not `pi`** — plain `pi` is
-the unrestricted upstream tool.
+**`pi` stays vanilla. `pion` is the safe harness.** The `pion` command launches
+pi with the Pion package loaded (sandbox, modes, secret guard, org provider,
+skills) **in its own isolated config dir** (`~/.pion/agent`). Your personal
+`~/.pi/agent` — its settings, installed packages, skills, auth, models — is
+never read or written by Pion. On org machines the rule is simple: **use
+`pion`, not `pi`** — plain `pi` is the unrestricted upstream tool.
+
+Because Pion runs from its own config home, anything you installed into your
+personal pi (including `pi-native-search`) stays there and does **not** load
+under `pion`. You keep websearch in plain `pi`; `pion` restricted mode is
+genuinely websearch-free. The tradeoff: `pion` doesn't inherit your personal
+pi login, custom models, or global skills — it uses the org provider
+(configured by env) and Pion's bundled skills. That isolation is the point.
 
 ## Install
 
@@ -16,9 +24,9 @@ the unrestricted upstream tool.
 
 The bootstrap installs pi + context if missing (from `$PION_REGISTRY` when
 set), installs Pion's pinned dependencies, links `pion` into `~/.local/bin`
-(override with `$PION_BIN_DIR`), and writes the global restricted sandbox
-profile if you don't have one. It does not register anything in pi's global
-settings.
+(override with `$PION_BIN_DIR`), and writes the restricted sandbox profile into
+Pion's own config dir (`~/.pion/agent`, override with `$PION_AGENT_DIR`). It
+does not touch `~/.pi` at all.
 
 Then:
 
@@ -33,7 +41,9 @@ Notes:
   (that's where the bundled `pi-native-search` loads from in open mode).
   Edits to the checkout take effect on the next `pion` launch.
 - `pion` resolves its package dir through its own symlink; set `$PION_DIR`
-  to point it elsewhere.
+  to point it elsewhere, and `$PION_AGENT_DIR` to relocate its config home.
+- `pion` sessions, trust decisions, and sandbox profile live under
+  `~/.pion/agent`, separate from your `~/.pi` history.
 - Verify on your machine any time: `npm test && npm run adversarial`.
 
 ## Modes
@@ -66,16 +76,14 @@ Orgs can turn the prompt into an unconditional hard-block:
 - per repo: `"secretGuard": "block"` in `.pi/policy.json` (overrides org
   config; `"prompt"` also works to re-enable prompting in a specific repo)
 
-### Websearch must not be installed globally
-
 Pion loads the websearch package (`pi-native-search`) per-repo when you run
-`/mode open`. If `pi-native-search` appears in the `packages` array of the
-**global** `~/.pi/agent/settings.json`, it loads in every repo and defeats
-restricted mode entirely — the "not loaded" invariant is broken. Both the
-bootstrap installer and the `pion` launcher warn about this at every start,
-but users and admins must keep websearch out of global settings.
+`/mode open`, from its own bundled copy. Because `pion` runs in an isolated
+config dir (`~/.pion/agent`), a `pi-native-search` installed in your personal
+`~/.pi/agent` is invisible to `pion` and cannot leak websearch into restricted
+mode. Keep `~/.pion/agent/settings.json` free of a global `pi-native-search`
+entry (the installer never adds one) and the "not loaded" invariant holds.
 
-Also: `/mode open` requires the repo to be **trusted**. Pi prompts to trust a
+Note: `/mode open` requires the repo to be **trusted**. Pi prompts to trust a
 project on first entry into its directory; an untrusted repo will not load the
 per-repo websearch package (the `.pi/settings.json` entry is written but the
 package does not activate until trust is granted).
