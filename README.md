@@ -43,6 +43,18 @@ Notes:
   `~/.pion/agent`, separate from your `~/.pi` history.
 - Verify on your machine any time: `npm test && npm run adversarial`.
 
+## Sessions
+
+`pion` forwards all arguments straight to pi, so pi's session flags work as-is.
+Sessions are stored per project under `~/.pion/agent/`, separate from plain
+`pi`, so these only ever surface your `pion` history for the current repo:
+
+    pion --resume         # -r: pick a past session to resume (interactive list)
+    pion --continue       # -c: continue the most recent session
+    pion --session <id>   # resume a specific session by path or partial UUID
+
+See `pion --help` for the full set (all inherited from pi).
+
 ## Configuring your Pion install
 
 Everything `pion` reads lives in **`~/.pion/agent/`** — its own config home,
