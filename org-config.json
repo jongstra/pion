@@ -10,5 +10,6 @@
     "PYPI-PROXY.PLACEHOLDER.internal"
   ],
   "openModeExtraDomains": ["duckduckgo.com", "html.duckduckgo.com"],
+  "secretGuardMode": "prompt",
   "fallbackModelId": "org-default"
 }

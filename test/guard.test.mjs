@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isSecretPath } from "../lib/guard.mjs";
+import { canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
 
 const cwd = "/repo";
 
@@ -30,4 +30,18 @@ test("allows normal project files", () => {
   assert.equal(isSecretPath("src/index.ts", cwd), false);
   assert.equal(isSecretPath("src/.envelope", cwd), false);
   assert.equal(isSecretPath("README.md", cwd), false);
+});
+
+test("canonicalKey normalizes case, relative segments, and ~", () => {
+  assert.equal(canonicalKey(".ENV", cwd), "/repo/.env");
+  assert.equal(canonicalKey("sub/../.env", cwd), "/repo/.env");
+  assert.equal(canonicalKey("~/.aws/credentials", cwd), join(homedir(), ".aws/credentials").toLowerCase());
+});
+
+test("resolveGuardMode: default prompt; org sets block; policy overrides org; unknown falls back", () => {
+  assert.equal(resolveGuardMode({}, {}), "prompt");
+  assert.equal(resolveGuardMode({}, { secretGuardMode: "block" }), "block");
+  assert.equal(resolveGuardMode({ secretGuard: "block" }, {}), "block");
+  assert.equal(resolveGuardMode({ secretGuard: "prompt" }, { secretGuardMode: "block" }), "prompt");
+  assert.equal(resolveGuardMode({ secretGuard: "bogus" }, {}), "prompt");
 });
