@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { AuthStorage, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { parseModelList } from "../lib/provider-models.mjs";
-import { loadUserConfig, resolveProviderConfig } from "../lib/user-config.mjs";
+import { loadPionSettings, resolveBaseUrl } from "../lib/user-config.mjs";
 
 function modelEntry(id: string) {
   return {
@@ -18,22 +18,27 @@ function modelEntry(id: string) {
 
 export default async function (pi: ExtensionAPI) {
   const org = loadOrgConfig();
-  // Endpoint + key resolve from (highest first): env var → ~/.pion/agent/pion.json
-  // → org-config.json placeholder. The key also honors pi's auth.json at
-  // request time (see README).
-  const userCfg = loadUserConfig(getAgentDir());
-  const { baseUrl, discoveryKey, apiKeyRef } = resolveProviderConfig(org, process.env, userCfg);
+  // Endpoint URL: env var → settings.json `pion.llmBaseUrl` → org-config default.
+  const baseUrl = resolveBaseUrl(org, process.env, loadPionSettings(getAgentDir()));
+
+  // API key: env var, else pi's native auth.json (resolves literals, `$env`,
+  // and `!command`). pi applies the same resolution at request time, so this
+  // one key source covers both model discovery and live requests.
+  let discoveryKey = process.env[org.llmApiKeyEnv];
+  if (!discoveryKey) {
+    try {
+      discoveryKey = await AuthStorage.create().getApiKey(org.providerId);
+    } catch {
+      // no auth.json / unreadable — proceed keyless
+    }
+  }
 
   // Model discovery from the endpoint (async factory completes before startup);
   // model-agnostic per handoff D3. Falls back to a static placeholder entry.
   let models = [modelEntry(org.fallbackModelId)];
   try {
     const headers: Record<string, string> = {};
-    // Only a concrete key can be a Bearer header; `$env`/`!command` refs are
-    // resolved by pi at request time, not here.
-    if (discoveryKey && !discoveryKey.startsWith("!") && !discoveryKey.startsWith("$")) {
-      headers.Authorization = `Bearer ${discoveryKey}`;
-    }
+    if (discoveryKey) headers.Authorization = `Bearer ${discoveryKey}`;
     const res = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const ids = parseModelList(await res.json());
@@ -46,7 +51,8 @@ export default async function (pi: ExtensionAPI) {
   pi.registerProvider(org.providerId, {
     name: org.productName,
     baseUrl,
-    apiKey: apiKeyRef,
+    // pi resolves this at request time: auth.json[pion-org] wins, else this env ref.
+    apiKey: `$${org.llmApiKeyEnv}`,
     api: "openai-completions",
     models,
   });

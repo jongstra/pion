@@ -45,59 +45,69 @@ Notes:
 ## Configuring your Pion install
 
 Everything `pion` reads lives in **`~/.pion/agent/`** — its own config home,
-separate from your personal `~/.pi/agent`. It starts empty; you create the
-files you need. Nothing here is shared with plain `pi`.
+separate from your personal `~/.pi/agent`. `install.sh` scaffolds editable
+templates there; nothing is shared with plain `pi`. These are standard pi
+files (no Pion-invented formats):
 
 | File | What it's for |
 |---|---|
-| `pion.json` | **Your LLM endpoint URL and API key** (Pion-specific — see below) |
-| `auth.json` | Alternative home for the key, pi's native credential store |
-| `models.json` | Optional: hand-defined models (usually unneeded — Pion auto-discovers from the endpoint) |
-| `settings.json` | pi settings: theme, default model, keybindings, etc. |
+| `auth.json` | **Your API key** — pi's native credential store |
+| `settings.json` | pi settings: default model, theme, keybindings, and the endpoint URL override (`pion` block) |
+| `models.json` | Optional: hand-defined models (usually left empty — Pion auto-discovers from the endpoint) |
 
-### Endpoint URL and API key
+### API key → `auth.json`
 
-The simplest, persistent way — create **`~/.pion/agent/pion.json`**:
+The key is a credential, so it lives in pi's credential store. Put it under the
+`pion-org` provider id in **`~/.pion/agent/auth.json`**:
 
 ```json
 {
-  "llmBaseUrl": "https://your-org-endpoint.internal/v1",
-  "llmApiKey": "sk-your-key-here"
+  "pion-org": { "type": "api_key", "key": "sk-your-key-here" }
 }
 ```
 
-That's it — `pion` now works with no environment variables. Both fields are
-optional; omit `llmApiKey` if your endpoint needs no key (e.g. a local model
-server).
+The same key is used for model discovery at startup and for live requests — one
+place. Omit it entirely if your endpoint needs no key (e.g. a local model
+server). For a quick/dev run you can instead export `PION_LLM_API_KEY=...`,
+which takes precedence.
 
-**Where the key can come from** — Pion checks these in order, first wins:
+**Keeping the key out of a plaintext file:** the `key` value may be a
+**`!command`** instead of a literal — pi runs it and uses the output. Example:
+`"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or any
+secret-manager CLI. The agent itself can never read `auth.json` — the secret
+guard blocks that path.
 
-1. **Environment variable** (handy for dev / one-offs):
-   `export PION_LLM_API_KEY=... PION_LLM_BASE_URL=http://localhost:1234/v1`
-2. **`~/.pion/agent/pion.json`** `llmApiKey` (persistent, recommended).
-3. **`~/.pion/agent/auth.json`**, pi's native credential store — persistent and
-   also used by pi at request time:
-   ```json
-   { "pion-org": { "type": "api_key", "key": "sk-your-key-here" } }
-   ```
+### Endpoint URL → org default or `settings.json`
 
-The URL follows the same order (`PION_LLM_BASE_URL` → `pion.json` `llmBaseUrl`
-→ the placeholder in the package's `org-config.json`).
+Normally the org ships the real endpoint baked into the package
+(`org-config.json`), so you set nothing. To point at a different endpoint
+(e.g. a local model server), add a `pion` block to
+**`~/.pion/agent/settings.json`**:
 
-**Keeping the key out of a plaintext file:** `llmApiKey` (in `pion.json` or
-`auth.json`) may be a **`!command`** instead of a literal — Pion runs it and
-uses the output. Example: `"llmApiKey": "!security find-generic-password -s pion -w"`
-(macOS Keychain) or a secret-manager CLI. The agent itself can never read
-`pion.json`/`auth.json` — the secret guard blocks those paths.
+```json
+{
+  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
+}
+```
+
+Resolution order (first non-empty wins): `PION_LLM_BASE_URL` env var →
+`settings.json` `pion.llmBaseUrl` → the package's `org-config.json` default.
 
 ### Model selection
 
 `pion` auto-discovers whatever models your endpoint serves (the `pion-org`
-provider). Pick a default in `~/.pion/agent/settings.json`:
+provider); list them with `pion --list-models`. Pick a default in the same
+`~/.pion/agent/settings.json`:
 
 ```json
-{ "defaultModel": "pion-org/your-model-id" }
+{
+  "defaultModel": "pion-org/your-model-id",
+  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
+}
 ```
+
+You almost never need `models.json` — leave the scaffolded `{ "providers": {} }`
+as-is unless you're hand-defining models.
 
 List what's available with `pion --list-models`.
 

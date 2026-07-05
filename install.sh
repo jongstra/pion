@@ -74,6 +74,34 @@ else
   echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
 fi
 
+# Scaffold editable config templates (never overwrite existing files).
+echo "==> Scaffolding config templates in $PION_AGENT_DIR (edit these)"
+if [ ! -f "$PION_AGENT_DIR/auth.json" ]; then
+  cat > "$PION_AGENT_DIR/auth.json" <<'EOF'
+{
+  "_help": "Your org LLM API key goes under 'pion-org'. Replace the empty key. The value may be a literal, or a !command (e.g. \"!security find-generic-password -s pion -w\").",
+  "pion-org": { "type": "api_key", "key": "" }
+}
+EOF
+fi
+if [ ! -f "$PION_AGENT_DIR/settings.json" ]; then
+  cat > "$PION_AGENT_DIR/settings.json" <<'EOF'
+{
+  "_help": "pi settings. Set 'defaultModel' after you know your model ids (pion --list-models). Override the endpoint with the 'pion' block if it is not the org default.",
+  "pion": { "llmBaseUrl": "" }
+}
+EOF
+fi
+if [ ! -f "$PION_AGENT_DIR/models.json" ]; then
+  cat > "$PION_AGENT_DIR/models.json" <<'EOF'
+// Optional. Pion auto-discovers models from the endpoint, so this is usually
+// left as-is. Add custom models under a provider here if you need them.
+{
+  "providers": {}
+}
+EOF
+fi
+
 echo "==> Sanity checks"
 pi --version
 context --version

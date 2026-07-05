@@ -3,46 +3,37 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadUserConfig, resolveProviderConfig } from "../lib/user-config.mjs";
+import { loadPionSettings, resolveBaseUrl } from "../lib/user-config.mjs";
 import { writeJson } from "../lib/settings.mjs";
 
 const org = {
   llmBaseUrl: "https://org.placeholder/v1",
   llmBaseUrlEnvOverride: "PION_LLM_BASE_URL",
-  llmApiKeyEnv: "PION_LLM_API_KEY",
 };
 
-test("loadUserConfig returns {} when file absent or corrupt", () => {
+test("loadPionSettings returns {} when file absent, corrupt, or has no pion block", () => {
   const dir = mkdtempSync(join(tmpdir(), "pion-uc-"));
-  assert.deepEqual(loadUserConfig(dir), {});
+  assert.deepEqual(loadPionSettings(dir), {});
+  writeJson(join(dir, "settings.json"), { theme: "dark" });
+  assert.deepEqual(loadPionSettings(dir), {});
 });
 
-test("loadUserConfig reads pion.json", () => {
+test("loadPionSettings reads the pion block", () => {
   const dir = mkdtempSync(join(tmpdir(), "pion-uc-"));
-  writeJson(join(dir, "pion.json"), { llmBaseUrl: "https://x/v1", llmApiKey: "sk-1" });
-  assert.deepEqual(loadUserConfig(dir), { llmBaseUrl: "https://x/v1", llmApiKey: "sk-1" });
+  writeJson(join(dir, "settings.json"), { theme: "dark", pion: { llmBaseUrl: "https://x/v1" } });
+  assert.deepEqual(loadPionSettings(dir), { llmBaseUrl: "https://x/v1" });
 });
 
-test("precedence: env > user file > org placeholder", () => {
-  const user = { llmBaseUrl: "https://user/v1", llmApiKey: "sk-user" };
-  const withEnv = resolveProviderConfig(org, { PION_LLM_BASE_URL: "http://dev/v1", PION_LLM_API_KEY: "sk-env" }, user);
-  assert.equal(withEnv.baseUrl, "http://dev/v1");
-  assert.equal(withEnv.discoveryKey, "sk-env");
-  assert.equal(withEnv.apiKeyRef, "$PION_LLM_API_KEY");
-
-  const noEnv = resolveProviderConfig(org, {}, user);
-  assert.equal(noEnv.baseUrl, "https://user/v1");
-  assert.equal(noEnv.discoveryKey, "sk-user");
-  assert.equal(noEnv.apiKeyRef, "sk-user");
-
-  const empty = resolveProviderConfig(org, {}, {});
-  assert.equal(empty.baseUrl, "https://org.placeholder/v1");
-  assert.equal(empty.discoveryKey, undefined);
-  assert.equal(empty.apiKeyRef, "$PION_LLM_API_KEY");
+test("resolveBaseUrl precedence: env > settings pion block > org default", () => {
+  assert.equal(
+    resolveBaseUrl(org, { PION_LLM_BASE_URL: "http://dev/v1" }, { llmBaseUrl: "https://s/v1" }),
+    "http://dev/v1",
+  );
+  assert.equal(resolveBaseUrl(org, {}, { llmBaseUrl: "https://s/v1" }), "https://s/v1");
+  assert.equal(resolveBaseUrl(org, {}, {}), "https://org.placeholder/v1");
 });
 
-test("apiKeyRef preserves a !command reference from the user file", () => {
-  const r = resolveProviderConfig(org, {}, { llmApiKey: "!op read op://vault/pion/key" });
-  assert.equal(r.apiKeyRef, "!op read op://vault/pion/key");
-  assert.equal(r.discoveryKey, "!op read op://vault/pion/key");
+test("resolveBaseUrl treats empty/whitespace as unset (scaffold-safe)", () => {
+  assert.equal(resolveBaseUrl(org, { PION_LLM_BASE_URL: "" }, { llmBaseUrl: "  " }), "https://org.placeholder/v1");
+  assert.equal(resolveBaseUrl(org, {}, { llmBaseUrl: "" }), "https://org.placeholder/v1");
 });
