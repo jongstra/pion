@@ -20,7 +20,7 @@ point.
 
 ## Install
 
-    git clone <this-repo> pion && cd pion
+    git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion && cd pion
     sh install.sh
 
 The bootstrap installs pi + context if missing (from `$PION_REGISTRY` when
