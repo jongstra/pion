@@ -15,6 +15,25 @@ if ! command -v pi >/dev/null 2>&1; then
   exit 1
 fi
 
+# Preflight: the sandbox engine needs these binaries. Without them pi-sandbox
+# fails OPEN (the session would continue unsandboxed), so refuse to start.
+MISSING=""
+command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
+if [ "$(uname -s)" = "Linux" ]; then
+  command -v bwrap >/dev/null 2>&1 || MISSING="$MISSING bubblewrap"
+  command -v socat >/dev/null 2>&1 || MISSING="$MISSING socat"
+fi
+if [ -n "$MISSING" ]; then
+  echo "ERROR: missing sandbox dependencies:$MISSING" >&2
+  echo "       The sandbox cannot start without them, and pion refuses to run unprotected." >&2
+  if [ "$(uname -s)" = "Linux" ]; then
+    echo "       Install them with: sudo apt install bubblewrap socat ripgrep" >&2
+  else
+    echo "       Install with: brew install ripgrep" >&2
+  fi
+  exit 1
+fi
+
 # Resolve the Pion package dir: this script lives at <package>/bin/pion.
 # realpathSync follows the ~/.local/bin symlink back to the checkout.
 PION_DIR="${PION_DIR:-$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(p.dirname(f.realpathSync(process.argv[1]))))' "$0")}"

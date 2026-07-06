@@ -47,14 +47,24 @@ case ":$PATH:" in
   *) echo "NOTE: $BIN_DIR is not in your PATH — add it to your shell profile." >&2 ;;
 esac
 
+# The sandbox engine needs ripgrep everywhere, plus bubblewrap + socat on
+# Linux. The pion launcher refuses to start when any of these are missing.
+MISSING=""
+command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
 if [ "$(uname -s)" = "Linux" ]; then
-  if ! command -v bwrap >/dev/null 2>&1; then
-    echo "WARNING: bubblewrap missing — bash sandbox will NOT work." >&2
-    echo "         Install: sudo apt install bubblewrap socat ripgrep" >&2
-  fi
+  command -v bwrap >/dev/null 2>&1 || MISSING="$MISSING bubblewrap"
+  command -v socat >/dev/null 2>&1 || MISSING="$MISSING socat"
   USERNS="$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)"
   if [ "$USERNS" != "1" ]; then
     echo "WARNING: unprivileged user namespaces disabled — bash sandbox will NOT work. Contact IT." >&2
+  fi
+fi
+if [ -n "$MISSING" ]; then
+  echo "WARNING: missing sandbox dependencies:$MISSING" >&2
+  if [ "$(uname -s)" = "Linux" ]; then
+    echo "         pion will refuse to start until you run: sudo apt install bubblewrap socat ripgrep" >&2
+  else
+    echo "         pion will refuse to start until you run: brew install ripgrep" >&2
   fi
 fi
 

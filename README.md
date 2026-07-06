@@ -33,7 +33,10 @@ Then configure your endpoint + key (see below) and run `pion`.
 
 Notes:
 
-- Requires Node >= 22.
+- Requires Node >= 22 and **ripgrep**; on Linux also **bubblewrap** and
+  **socat** (`sudo apt install bubblewrap socat ripgrep`). These power the
+  sandbox — the installer warns if they're missing, and `pion` refuses to
+  start without them rather than run unsandboxed.
 - The checkout is used in place — keep it, including its `node_modules/`
   (that's where the bundled `pi-native-search` loads from in open mode).
   Edits to the checkout take effect on the next `pion` launch.
@@ -208,18 +211,21 @@ Modes). So do one of:
 
 ## Memory
 
-Pion bundles **pi-mem** for persistent, local memory. It watches what the agent
-does, compresses those observations into searchable notes, and reinjects
-relevant context into later sessions (tools `save_memory`, `search`,
-`timeline`, `get_observations`). Everything is stored as plain local files in
-**`~/.pi-mem/`** — nothing leaves the machine. Note that pi-mem's background
-observer/compression makes extra calls to your org LLM endpoint (allowlisted —
-no external egress), so it adds some token cost per session.
+Pion bundles **pi-mem** for persistent, local memory — **loaded in open mode
+only**. It watches what the agent does, compresses those observations into
+searchable notes, and reinjects relevant context into later sessions (tools
+`save_memory`, `search`, `timeline`, `get_observations`). Everything is stored
+as plain local files in **`~/.pi-mem/`** — nothing leaves the machine. Its
+background observer/compression makes extra calls to your org LLM endpoint
+(allowlisted — no external egress), so it adds some token cost per session.
 
-Because pi-mem keys its storage off your home directory rather than Pion's
-config dir, this memory is shared with plain `pi` if you also run pi-mem there.
-To disable it, remove `./node_modules/pi-mem/index.ts` from the `pi.extensions`
-list in the package's `package.json`.
+Why open-mode only: pi-mem keys its storage off your home directory rather
+than Pion's config dir, so its memory is **shared with plain `pi`** (if you run
+pi-mem there) and escapes Pion's `~/.pion` isolation — and it passively records
+what happens in a session. Restricted mode is for sensitive repos, so those
+sessions leave no memory trace; `/mode open` loads pi-mem together with
+websearch (the confirmation dialog says so), and `/mode restricted` unloads
+both.
 
 ## What the sandbox does and does not protect against
 
