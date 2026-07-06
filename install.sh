@@ -89,31 +89,26 @@ fi
 # fresh install works immediately for local development; org deployments
 # replace the key and drop the llmBaseUrl override (org-config.json then
 # supplies the real endpoint).
+# Pion has ONE provider ("pion-org") with two knobs, one file each:
+#   the endpoint URL -> settings.json, "pion" block
+#   the API key      -> auth.json, "pion-org" entry
+# Models are discovered from the endpoint automatically (no models.json).
 echo "==> Scaffolding config templates in $PION_AGENT_DIR (edit these)"
 if [ ! -f "$PION_AGENT_DIR/auth.json" ]; then
   cat > "$PION_AGENT_DIR/auth.json" <<'EOF'
 {
-  "_help": "API key for the LLM endpoint, under the 'pion-org' provider id. 'lm-studio' is a dummy (LM Studio ignores auth) — replace with your org key. The value may also be a !command, e.g. \"!security find-generic-password -s pion -w\".",
-  "pion-org": { "type": "api_key", "key": "lm-studio" }
+  "_help": "API key for the pion-org endpoint. pi requires a non-empty value; local LM Studio ignores it, so 'unused' works as-is. For the org endpoint, replace it with your real key, or a !command like \"!security find-generic-password -s pion -w\".",
+  "pion-org": { "type": "api_key", "key": "unused" }
 }
 EOF
 fi
 if [ ! -f "$PION_AGENT_DIR/settings.json" ]; then
   cat > "$PION_AGENT_DIR/settings.json" <<'EOF'
 {
-  "_help": "pi settings. defaultProvider + defaultModel pick the startup model (defaultModel is the bare model id — see: pion --list-models). The 'pion' block overrides the endpoint; remove llmBaseUrl to use the org default from org-config.json.",
+  "_help": "pi settings. The 'pion' block sets the endpoint URL (delete llmBaseUrl to use the org default). defaultProvider+defaultModel pick the startup model; defaultModel is the bare model id from: pion --list-models.",
   "defaultProvider": "pion-org",
   "defaultModel": "qwen3.6-27b",
   "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
-}
-EOF
-fi
-if [ ! -f "$PION_AGENT_DIR/models.json" ]; then
-  cat > "$PION_AGENT_DIR/models.json" <<'EOF'
-// Optional. Pion auto-discovers models from the endpoint, so this is usually
-// left as-is. Add custom models under a provider here if you need them.
-{
-  "providers": {}
 }
 EOF
 fi
