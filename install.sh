@@ -85,20 +85,26 @@ else
 fi
 
 # Scaffold editable config templates (never overwrite existing files).
+# Defaults target a local LM Studio server (http://localhost:1234/v1) so a
+# fresh install works immediately for local development; org deployments
+# replace the key and drop the llmBaseUrl override (org-config.json then
+# supplies the real endpoint).
 echo "==> Scaffolding config templates in $PION_AGENT_DIR (edit these)"
 if [ ! -f "$PION_AGENT_DIR/auth.json" ]; then
   cat > "$PION_AGENT_DIR/auth.json" <<'EOF'
 {
-  "_help": "Your org LLM API key goes under 'pion-org'. Replace the empty key. The value may be a literal, or a !command (e.g. \"!security find-generic-password -s pion -w\").",
-  "pion-org": { "type": "api_key", "key": "" }
+  "_help": "API key for the LLM endpoint, under the 'pion-org' provider id. 'lm-studio' is a dummy (LM Studio ignores auth) — replace with your org key. The value may also be a !command, e.g. \"!security find-generic-password -s pion -w\".",
+  "pion-org": { "type": "api_key", "key": "lm-studio" }
 }
 EOF
 fi
 if [ ! -f "$PION_AGENT_DIR/settings.json" ]; then
   cat > "$PION_AGENT_DIR/settings.json" <<'EOF'
 {
-  "_help": "pi settings. Set 'defaultModel' after you know your model ids (pion --list-models). Override the endpoint with the 'pion' block if it is not the org default.",
-  "pion": { "llmBaseUrl": "" }
+  "_help": "pi settings. defaultProvider + defaultModel pick the startup model (defaultModel is the bare model id — see: pion --list-models). The 'pion' block overrides the endpoint; remove llmBaseUrl to use the org default from org-config.json.",
+  "defaultProvider": "pion-org",
+  "defaultModel": "qwen3.6-27b",
+  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
 }
 EOF
 fi

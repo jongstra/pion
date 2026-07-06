@@ -113,14 +113,21 @@ Resolution order (first non-empty wins): `PION_LLM_BASE_URL` env var →
 
 `pion` auto-discovers whatever models your endpoint serves (the `pion-org`
 provider); list them with `pion --list-models`. Pick a default in the same
-`~/.pion/agent/settings.json`:
+`~/.pion/agent/settings.json` — note that **both** keys are required and
+`defaultModel` is the bare model id (no `pion-org/` prefix):
 
 ```json
 {
-  "defaultModel": "pion-org/your-model-id",
+  "defaultProvider": "pion-org",
+  "defaultModel": "your-model-id",
   "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
 }
 ```
+
+The scaffolded file defaults to `qwen3.6-27b` on a local LM Studio server, so
+a fresh local install talks to your local model out of the box. If the default
+model isn't available, pi falls back to the first model with a usable key —
+which in Pion's isolated config is always a `pion-org` model.
 
 You almost never need `models.json` — leave the scaffolded `{ "providers": {} }`
 as-is unless you're hand-defining models.
