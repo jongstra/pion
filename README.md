@@ -127,10 +127,11 @@ as-is unless you're hand-defining models.
 The mode toggles exactly one thing — **web search** — and, with it, whether the
 search engine's domain is reachable:
 
-|                                           | restricted (default)                             | open                                    |
-| ----------------------------------------- | ------------------------------------------------ | --------------------------------------- |
-| Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo) |
-| What the agent can reach over the network | org LLM endpoint + internal package mirrors only | the same, **plus** `duckduckgo.com`     |
+|                                           | restricted (default)                             | open                                                      |
+| ----------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
+| Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo)                   |
+| What the agent can reach over the network | org LLM endpoint + internal package mirrors only | the same, **plus** `duckduckgo.com`                       |
+| Local memory                              | not available                                    | available via `pi-mem` (note: memory is shared with `pi`) |
 
 Everything else is the same in both modes and always on: the bash + filesystem
 sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
@@ -272,14 +273,14 @@ folder itself you delete by hand.
 Pion is a thin org layer over these projects — everything security-relevant is
 pinned and reviewed. Follow the links to their upstream docs and source:
 
-| Component | Version | What it does in Pion | License |
-|---|---|---|---|
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev) | 0.80.3 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package. | MIT |
-| [pi-sandbox](https://github.com/carderne/pi-sandbox) | 0.4.3 | OS-level bash sandbox + read/write/edit path policy with permission prompts. | MIT |
-| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime) | 0.0.49 | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [pi-native-search](https://github.com/smalibary/pi-native-search) | 0.1.0 | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in open mode only. | MIT |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0 | Offline, local documentation lookup (portable SQLite `.db` packages). | Apache-2.0 |
-| [pi-mem](https://github.com/georgebashi/pi-mem) | 0.1.0 | Persistent local memory across sessions (plain files under `~/.pi-mem`). | MIT |
+| Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
+| ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.80.3  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.4.3   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
+| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.49  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
+| [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in open mode only.                                | MIT        |
+| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
+| [pi-mem](https://github.com/georgebashi/pi-mem)                                                                  | 0.1.0   | Persistent local memory across sessions (plain files under `~/.pi-mem`).                                               | MIT        |
 
 Pion's own code (the `pion` launcher, org provider, `/mode` toggle, secret
 guard, sandbox profiles, skill, and prompt templates) lives in this repo.
