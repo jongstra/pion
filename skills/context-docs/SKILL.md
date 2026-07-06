@@ -19,11 +19,17 @@ Doc queries are local SQLite lookups (sub-10ms, offline). Always prefer them ove
    context query '<package>@<version>' '<topic>'
    ```
 
-   Example: `context query 'npm/react@19.1.0' 'useEffect cleanup'`
+   Examples: `context query 'npm/react@19.1.0' 'useEffect cleanup'`,
+   `context query 'pip/pandas' 'dataframe groupby'` (npm libs use `npm/`,
+   Python libs use `pip/`).
 
-3. If the library has no installed doc package, tell the user they can install one:
-   `context install npm/<lib> <version>` (registry) or `context add <git-url>` (from source).
-   These need network: in restricted mode the sandbox will prompt them for a
-   one-off domain allowance. Committed `.db` files in the repo also work.
+3. If the library has no installed doc package, do NOT try to install it
+   yourself in restricted mode — `context install` reaches an external
+   registry that is not allowlisted, so it fails silently. Instead tell the
+   user to run it outside the sandbox (plain `pi` or a normal shell):
+   `context install pip/<lib>` / `context install npm/<lib>` (registry) or
+   `context add <git-url>` (from source). Committed `.db` files in the repo
+   also work offline. Once a package is installed, querying works here
+   offline, including in restricted mode.
 
 Never invent APIs for a library that has an installed doc package.
