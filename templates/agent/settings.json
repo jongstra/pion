@@ -1,0 +1,6 @@
+{
+  "_help": "pi settings. The 'pion' block sets the endpoint URL (delete llmBaseUrl to use the org default). defaultProvider+defaultModel pick the startup model; defaultModel is the bare model id from: pion --list-models.",
+  "defaultProvider": "pion-org",
+  "defaultModel": "qwen3.6-27b",
+  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
+}

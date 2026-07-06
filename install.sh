@@ -93,25 +93,16 @@ fi
 #   the endpoint URL -> settings.json, "pion" block
 #   the API key      -> auth.json, "pion-org" entry
 # Models are discovered from the endpoint automatically (no models.json).
-echo "==> Scaffolding config templates in $PION_AGENT_DIR (edit these)"
-if [ ! -f "$PION_AGENT_DIR/auth.json" ]; then
-  cat > "$PION_AGENT_DIR/auth.json" <<'EOF'
-{
-  "_help": "API key for the pion-org endpoint. pi requires a non-empty value; local LM Studio ignores it, so 'unused' works as-is. For the org endpoint, replace it with your real key, or a !command like \"!security find-generic-password -s pion -w\".",
-  "pion-org": { "type": "api_key", "key": "unused" }
-}
-EOF
-fi
-if [ ! -f "$PION_AGENT_DIR/settings.json" ]; then
-  cat > "$PION_AGENT_DIR/settings.json" <<'EOF'
-{
-  "_help": "pi settings. The 'pion' block sets the endpoint URL (delete llmBaseUrl to use the org default). defaultProvider+defaultModel pick the startup model; defaultModel is the bare model id from: pion --list-models.",
-  "defaultProvider": "pion-org",
-  "defaultModel": "qwen3.6-27b",
-  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
-}
-EOF
-fi
+# The scaffolds are plain files in templates/agent/ — review them there.
+echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
+for f in auth.json settings.json; do
+  if [ ! -f "$PION_AGENT_DIR/$f" ]; then
+    cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
+    echo "    $PION_AGENT_DIR/$f"
+  else
+    echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
+  fi
+done
 
 echo "==> Sanity checks"
 pi --version

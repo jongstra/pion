@@ -69,8 +69,9 @@ defined by Pion's code, discovers its models itself, and needs no
 `models.json`.
 
 Both files live in **`~/.pion/agent/`** — Pion's own config home, separate
-from your personal `~/.pi/agent`. `install.sh` scaffolds them with working
-local-LM-Studio values; edit them to repoint:
+from your personal `~/.pi/agent`. `install.sh` copies them from
+[`templates/agent/`](templates/agent/) in this repo (review them there), with
+working local-LM-Studio values; edit your copies to repoint:
 
 | Knob | File | Scaffolded value |
 |---|---|---|
