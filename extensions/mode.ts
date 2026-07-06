@@ -3,10 +3,18 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { applyMode, getMode, openModeAllowed } from "../lib/mode.mjs";
 
-function searchPkgPath(): string {
-  if (process.env.PION_SEARCH_PKG) return process.env.PION_SEARCH_PKG;
+// Packages that load ONLY in open mode. Restricted mode removes them from
+// project settings so they are genuinely not loaded — websearch (its HTTP
+// bypasses the bash sandbox) and pi-mem (it passively writes session activity
+// to the shared ~/.pi-mem outside the sandbox).
+function openModePackages(): string[] {
   const require = createRequire(import.meta.url);
-  return dirname(require.resolve("pi-native-search/package.json"));
+  const resolve = (envVar: string, pkg: string) =>
+    process.env[envVar] ?? dirname(require.resolve(`${pkg}/package.json`));
+  return [
+    resolve("PION_SEARCH_PKG", "pi-native-search"),
+    resolve("PION_MEM_PKG", "pi-mem"),
+  ];
 }
 
 function setStatus(ctx: ExtensionContext, mode: string): void {
@@ -27,7 +35,7 @@ export default function (pi: ExtensionAPI) {
         "warning",
       );
     }
-    const { changed } = applyMode(ctx.cwd, mode, searchPkgPath());
+    const { changed } = applyMode(ctx.cwd, mode, openModePackages());
     setStatus(ctx, mode);
     if (changed && event.reason === "startup") {
       ctx.ui.notify(
@@ -66,14 +74,15 @@ export default function (pi: ExtensionAPI) {
         }
         const ok = await ctx.ui.confirm(
           "Enable open mode for this repo?",
-          "Websearch (DuckDuckGo) will be loaded and its domains allowed.\n" +
+          "Loads websearch (DuckDuckGo, domains allowed) and pi-mem persistent memory.\n" +
             "Fetched web content is untrusted input; bash gating stays active.\n" +
+            "pi-mem records session activity to ~/.pi-mem (local, shared with pi).\n" +
             "Persists for this repo until you run /mode restricted.",
         );
         if (!ok) return;
       }
 
-      applyMode(ctx.cwd, target, searchPkgPath());
+      applyMode(ctx.cwd, target, openModePackages());
       setStatus(ctx, target);
       ctx.ui.notify(`Pion mode → ${target}. Reloading extensions…`, "info");
       await ctx.reload();
