@@ -18,6 +18,29 @@ pi login, custom models, or global skills — it uses its own endpoints
 (configured in `~/.pion/agent/`, see below) and Pion's bundled skills. That
 isolation is the point.
 
+## Requirements
+
+Pion needs **Node ≥ 22** and the binaries that power the sandbox: **ripgrep**
+everywhere, plus **bubblewrap** and **socat** on Linux/WSL (macOS uses its
+built-in `sandbox-exec`, so it needs neither). `pion` refuses to start if any
+are missing — it won't run unsandboxed. Install them first:
+
+| System | One-liner |
+|---|---|
+| **macOS** ([Homebrew](https://brew.sh)) | `brew install node ripgrep` |
+| **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat` — and Node ≥ 22 (see note) |
+| **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat nodejs` |
+
+Node note (Debian/Ubuntu/WSL): the `apt` `nodejs` is usually too old. Get
+Node ≥ 22 from [NodeSource](https://github.com/nodesource/distributions) —
+`curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs`
+— or [`nvm`](https://github.com/nvm-sh/nvm) (`nvm install 22`). On an org
+machine your internal mirror may provide these instead.
+
+WSL only: the sandbox needs **unprivileged user namespaces** enabled
+(`bwrap --help` should run without error). If it's disabled, `install.sh`
+warns; escalate to IT.
+
 ## Install
 
     git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion && cd pion
@@ -33,10 +56,8 @@ Then configure your endpoint + key (see below) and run `pion`.
 
 Notes:
 
-- Requires Node >= 22 and **ripgrep**; on Linux also **bubblewrap** and
-  **socat** (`sudo apt install bubblewrap socat ripgrep`). These power the
-  sandbox — the installer warns if they're missing, and `pion` refuses to
-  start without them rather than run unsandboxed.
+- Needs the prerequisites above; `install.sh` re-checks them and prints the
+  exact install command if any are missing.
 - The checkout is used in place — keep it, including its `node_modules/`
   (that's where the bundled `pi-native-search` loads from in open mode).
   Edits to the checkout take effect on the next `pion` launch.
