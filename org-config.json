@@ -1,15 +1,10 @@
 {
-  "productName": "Pion",
-  "providerId": "pion-org",
-  "llmBaseUrl": "https://LLM-ENDPOINT.PLACEHOLDER.internal/v1",
-  "llmApiKeyEnv": "PION_LLM_API_KEY",
-  "llmBaseUrlEnvOverride": "PION_LLM_BASE_URL",
+  "_help": "Org-wide Pion policy (baked into the package). LLM endpoints are configured per-install in ~/.pion/agent/models.json, not here.",
   "restrictedDomains": [
     "LLM-ENDPOINT.PLACEHOLDER.internal",
     "NPM-REGISTRY.PLACEHOLDER.internal",
     "PYPI-PROXY.PLACEHOLDER.internal"
   ],
   "openModeExtraDomains": ["duckduckgo.com", "html.duckduckgo.com"],
-  "secretGuardMode": "prompt",
-  "fallbackModelId": "org-default"
+  "secretGuardMode": "prompt"
 }

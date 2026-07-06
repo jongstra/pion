@@ -89,13 +89,12 @@ fi
 # fresh install works immediately for local development; org deployments
 # replace the key and drop the llmBaseUrl override (org-config.json then
 # supplies the real endpoint).
-# Pion has ONE provider ("pion-org") with two knobs, one file each:
-#   the endpoint URL -> settings.json, "pion" block
-#   the API key      -> auth.json, "pion-org" entry
-# Models are discovered from the endpoint automatically (no models.json).
-# The scaffolds are plain files in templates/agent/ — review them there.
+# Config lives in three files under ~/.pion/agent (review them in
+# templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
+# endpoint), settings.json (default model + curation). Models are discovered
+# from each endpoint automatically.
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
-for f in auth.json settings.json; do
+for f in models.json auth.json settings.json; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
     cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"

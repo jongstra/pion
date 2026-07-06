@@ -14,9 +14,9 @@ Because Pion runs from its own config home, anything you installed into your
 personal pi (including `pi-native-search`) stays there and does **not** load
 under `pion`. You keep websearch in plain `pi`; `pion` restricted mode is
 genuinely websearch-free. The tradeoff: `pion` doesn't inherit your personal
-pi login, custom models, or global skills — it uses the org provider (configured
-in `~/.pion/agent/`, see below) and Pion's bundled skills. That isolation is the
-point.
+pi login, custom models, or global skills — it uses its own endpoints
+(configured in `~/.pion/agent/`, see below) and Pion's bundled skills. That
+isolation is the point.
 
 ## Install
 
@@ -60,60 +60,83 @@ See `pion --help` for the full set (all inherited from pi).
 
 ## Configuring your Pion install
 
-The mental model is small: **Pion has exactly one LLM provider, `pion-org`,
-and it has two knobs — the endpoint URL and the API key. One file each.**
-Models are not configured at all: Pion asks the endpoint what it serves
-(`pion --list-models`). If you know plain pi's `models.json` way of
-hand-defining a provider with a model list, note the contrast — `pion-org` is
-defined by Pion's code, discovers its models itself, and needs no
-`models.json`.
+The mental model is small: **you define one or more endpoints in `models.json`;
+Pion discovers each endpoint's models for you; `auth.json` holds each
+endpoint's key; `settings.json` picks the default and (optionally) curates the
+list.** Three files, one job each, all in **`~/.pion/agent/`** — Pion's own
+config home, separate from your personal `~/.pi/agent`.
 
-Both files live in **`~/.pion/agent/`** — Pion's own config home, separate
-from your personal `~/.pi/agent`. `install.sh` copies them from
-[`templates/agent/`](templates/agent/) in this repo (review them there), with
-working local-LM-Studio values; edit your copies to repoint:
+`install.sh` copies them from [`templates/agent/`](templates/agent/) in this
+repo (review them there) with working local-LM-Studio values, and never
+overwrites files you've edited:
 
-| Knob | File | Scaffolded value |
+| File | Holds | Scaffolded default |
 |---|---|---|
-| Endpoint URL | `settings.json` → `"pion": { "llmBaseUrl": … }` | `http://localhost:1234/v1` (LM Studio) |
-| API key | `auth.json` → `"pion-org"` entry | `"unused"` (see below) |
+| `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
+| `auth.json` | one API key per provider id | both `"unused"` |
+| `settings.json` | default model + optional curation | `lmstudio` / `qwen3.6-27b` |
 
-### The API key (`auth.json`)
+### Endpoints (`models.json`)
 
-```json
+A provider needs only a `baseUrl`; Pion discovers its models from
+`<baseUrl>/models` at startup. If you know plain pi's `models.json`, note the
+difference: you **don't** list models — leaving them out is what turns on
+discovery.
+
+```jsonc
+// models.json
 {
-  "pion-org": { "type": "api_key", "key": "unused" }
+  "providers": {
+    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
+    "your_org": { "baseUrl": "https://your-endpoint.internal/v1" }
+  }
 }
 ```
 
-pi insists on a non-empty key, but a **local LM Studio server ignores it** —
-so the scaffolded `"unused"` works as-is and is exactly what it says. Point at
-the org endpoint and it becomes real: replace it with your org-issued key, or
-keep the key out of the file with a **`!command`** (pi runs it and uses the
-output): `"key": "!security find-generic-password -s pion -w"` (macOS
-Keychain) or any secret-manager CLI. The agent itself can never read
-`auth.json` — the secret guard blocks it.
+The scaffold ships `lmstudio` (your local server, the default) and a `your_org`
+placeholder that stays invisible until it's reachable and keyed — so a fresh
+local install just works, and pointing at the org is a two-line edit. Add,
+rename, or delete providers freely; `pion --list-models` shows what each one
+served.
 
-### The endpoint URL and default model (`settings.json`)
+### Keys (`auth.json`)
+
+One entry per provider id from `models.json`:
 
 ```json
 {
-  "defaultProvider": "pion-org",
+  "lmstudio": { "type": "api_key", "key": "unused" },
+  "your_org": { "type": "api_key", "key": "sk-your-key-here" }
+}
+```
+
+pi insists on a non-empty key, but a **local LM Studio server ignores it**, so
+the scaffolded `"unused"` is exactly what it says. A value may be a
+**`!command`** instead of a literal — pi runs it and uses the output:
+`"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or any
+secret-manager CLI. The agent can never read `auth.json` — the secret guard
+blocks it. (Env override for a quick run: `<PROVIDER>_API_KEY`, e.g.
+`YOUR_ORG_API_KEY`.)
+
+### Default model and curation (`settings.json`)
+
+```json
+{
+  "defaultProvider": "lmstudio",
   "defaultModel": "qwen3.6-27b",
-  "pion": { "llmBaseUrl": "http://localhost:1234/v1" }
+  "enabledModels": ["lmstudio/qwen*"]
 }
 ```
 
-- `pion.llmBaseUrl` — where the models live. Delete this line and Pion uses
-  the org endpoint baked into the package (`org-config.json`).
 - `defaultProvider` + `defaultModel` — the startup model. Both are required
   (pi ignores one without the other), and `defaultModel` is the **bare model
-  id** as shown by `pion --list-models` — no `pion-org/` prefix. If the
-  default isn't available, pi falls back to the first `pion-org` model it
-  discovered.
-
-For one-off runs, env vars beat both files: `PION_LLM_BASE_URL` and
-`PION_LLM_API_KEY`.
+  id** (no `lmstudio/` prefix) as shown by `pion --list-models`. If it isn't
+  available, pi falls back to the first discovered model with a usable key.
+- `enabledModels` (optional) — a glob allowlist that trims the discovered set
+  in the `/model` picker. Patterns match case-insensitively against both
+  `provider/id` and the bare id; e.g. `["lmstudio/qwen*"]` hides the embedding
+  model and other providers. Omit it to show everything. You can also curate
+  live in the TUI with `/model` — it writes your picks back here.
 
 ## Modes
 

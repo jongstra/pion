@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
+
+const dir = () => mkdtempSync(join(tmpdir(), "pion-ep-"));
+
+test("loadEndpoints returns [] when models.json is absent or corrupt", () => {
+  assert.deepEqual(loadEndpoints(dir()), []);
+  const d = dir();
+  writeFileSync(join(d, "models.json"), "{ not json");
+  assert.deepEqual(loadEndpoints(d), []);
+});
+
+test("loadEndpoints reads providers with baseUrls and ignores // comment lines", () => {
+  const d = dir();
+  writeFileSync(
+    join(d, "models.json"),
+    '// endpoints\n{\n  "providers": {\n' +
+      '    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },\n' +
+      '    "your_org": { "baseUrl": "https://x/v1" }\n' +
+      "  }\n}\n",
+  );
+  assert.deepEqual(loadEndpoints(d), [
+    { id: "lmstudio", baseUrl: "http://localhost:1234/v1" },
+    { id: "your_org", baseUrl: "https://x/v1" },
+  ]);
+});
+
+test("loadEndpoints skips providers without a usable baseUrl", () => {
+  const d = dir();
+  writeFileSync(join(d, "models.json"), '{ "providers": { "a": { "baseUrl": "" }, "b": {}, "c": { "baseUrl": "http://h/v1" } } }');
+  assert.deepEqual(loadEndpoints(d), [{ id: "c", baseUrl: "http://h/v1" }]);
+});
+
+test("providerKeyEnv builds a safe env var name", () => {
+  assert.equal(providerKeyEnv("lmstudio"), "LMSTUDIO_API_KEY");
+  assert.equal(providerKeyEnv("your_org"), "YOUR_ORG_API_KEY");
+});

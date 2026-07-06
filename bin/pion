@@ -68,12 +68,13 @@ fi
 # Disable with PION_AUTOSTART_LMS=0.
 if [ "${PION_AUTOSTART_LMS:-1}" != "0" ] && command -v lms >/dev/null 2>&1; then
   LMS_PORT="$(node --input-type=module -e "
-    import { loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
-    import { loadPionSettings, resolveBaseUrl } from '$PION_DIR/lib/user-config.mjs';
-    try {
-      const u = new URL(resolveBaseUrl(loadOrgConfig(), process.env, loadPionSettings('$PION_AGENT_DIR')));
-      if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') console.log(u.port || '1234');
-    } catch {}
+    import { loadEndpoints } from '$PION_DIR/lib/endpoints.mjs';
+    for (const { baseUrl } of loadEndpoints('$PION_AGENT_DIR')) {
+      try {
+        const u = new URL(baseUrl);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') { console.log(u.port || '1234'); break; }
+      } catch {}
+    }
   " 2>/dev/null)"
   if [ -n "$LMS_PORT" ]; then
     lms server start --port "$LMS_PORT" >/dev/null 2>&1 || true

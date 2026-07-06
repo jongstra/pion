@@ -1,0 +1,9 @@
+// Pion LLM endpoints. Each provider needs only a baseUrl — Pion discovers its
+// models from <baseUrl>/models automatically. API keys live in auth.json under
+// the same provider ids. Add/rename/remove providers freely.
+{
+  "providers": {
+    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
+    "your_org": { "baseUrl": "https://ENDPOINT.PLACEHOLDER.internal/v1" }
+  }
+}
