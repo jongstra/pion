@@ -6,14 +6,13 @@
 # and never uninstalls pi or context (those are shared, general-purpose tools).
 #
 # Flags:
-#   --purge   also delete Pion's config dir (~/.pion) — your API key, sessions,
-#             sandbox profile. Irreversible. Also removes pi-mem data (~/.pi-mem).
+#   --purge   also delete Pion's config dir (~/.pion) — your API keys, sessions,
+#             sandbox profile. Irreversible.
 set -eu
 
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 PION_HOME="$HOME/.pion"
-PIMEM_DIR="$HOME/.pi-mem"
 LINK="$BIN_DIR/pion"
 PURGE=0
 [ "${1:-}" = "--purge" ] && PURGE=1
@@ -38,21 +37,16 @@ else
   echo "    no launcher symlink at $LINK"
 fi
 
-# 2. Config dir + memory (only with --purge).
+# 2. Config dir (only with --purge).
 if [ "$PURGE" -eq 1 ]; then
-  echo "==> --purge: deleting Pion config and memory (irreversible)"
+  echo "==> --purge: deleting Pion config (irreversible)"
   if [ -d "$PION_HOME" ]; then
     rm -rf "$PION_HOME"
     echo "    removed $PION_HOME (config, auth.json, sessions, sandbox profile)"
   fi
-  if [ -d "$PIMEM_DIR" ]; then
-    rm -rf "$PIMEM_DIR"
-    echo "    removed $PIMEM_DIR (pi-mem memory)"
-  fi
 else
   echo "==> Left in place (remove yourself if you want them gone):"
   [ -d "$PION_AGENT_DIR" ] && echo "    $PION_AGENT_DIR   (your API key, sessions, sandbox profile) — or re-run with --purge"
-  [ -d "$PIMEM_DIR" ] && echo "    $PIMEM_DIR              (pi-mem memory; may be shared with plain pi)"
   echo "    the Pion checkout itself (this folder) — delete it manually"
 fi
 

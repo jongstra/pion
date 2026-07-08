@@ -11,7 +11,7 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v pi >/dev/null 2>&1; then
-  echo "ERROR: pi not found. Install it: npm i -g @earendil-works/pi-coding-agent@0.80.3" >&2
+  echo "ERROR: pi not found. Run 'sh install.sh' from the Pion checkout to install the pinned version." >&2
   exit 1
 fi
 
@@ -52,14 +52,27 @@ PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
 mkdir -p "$PION_AGENT_DIR"
 
+# Seed missing config scaffolds (never overwrite). Without models.json Pion
+# registers no endpoints and pi falls back to its built-in provider catalog —
+# a stray GEMINI_API_KEY/GROQ_API_KEY in the environment would then route
+# sessions to external providers. Seeding keeps the org/local posture even
+# when install.sh was skipped (e.g. after a fresh git pull on a new machine).
+for f in models.json auth.json settings.json; do
+  if [ ! -f "$PION_AGENT_DIR/$f" ]; then
+    cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
+  fi
+done
+
 # Seed the global restricted sandbox profile into Pion's dir if absent.
-# (pi-sandbox reads it from PI_CODING_AGENT_DIR too.)
+# (pi-sandbox reads it from PI_CODING_AGENT_DIR too.) Paths go in via env, not
+# string interpolation, so checkout paths with spaces/quotes can't break the JS.
 if [ ! -f "$PION_AGENT_DIR/sandbox.json" ]; then
-  node --input-type=module -e "
-    import { baseProfile, loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
-    import { writeJson } from '$PION_DIR/lib/settings.mjs';
-    writeJson('$PION_AGENT_DIR/sandbox.json', baseProfile('restricted', loadOrgConfig()));
-  "
+  PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
+    const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+    writeJson(process.env.PION_SEED_PATH, baseProfile("restricted", loadOrgConfig()));
+  '
 fi
 
 # Dev convenience: when the effective endpoint is localhost and LM Studio's
@@ -67,15 +80,16 @@ fi
 # Never triggers on org machines (non-localhost endpoint / no lms on PATH).
 # Disable with PION_AUTOSTART_LMS=0.
 if [ "${PION_AUTOSTART_LMS:-1}" != "0" ] && command -v lms >/dev/null 2>&1; then
-  LMS_PORT="$(node --input-type=module -e "
-    import { loadEndpoints } from '$PION_DIR/lib/endpoints.mjs';
-    for (const { baseUrl } of loadEndpoints('$PION_AGENT_DIR')) {
+  LMS_PORT="$(PION_DIR="$PION_DIR" PION_AGENT_DIR="$PION_AGENT_DIR" node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const { loadEndpoints } = await import(pathToFileURL(process.env.PION_DIR + "/lib/endpoints.mjs").href);
+    for (const { baseUrl } of loadEndpoints(process.env.PION_AGENT_DIR)) {
       try {
         const u = new URL(baseUrl);
-        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') { console.log(u.port || '1234'); break; }
+        if (u.hostname === "localhost" || u.hostname === "127.0.0.1") { console.log(u.port || "1234"); break; }
       } catch {}
     }
-  " 2>/dev/null)"
+  ' 2>/dev/null)"
   if [ -n "$LMS_PORT" ]; then
     lms server start --port "$LMS_PORT" >/dev/null 2>&1 || true
   fi

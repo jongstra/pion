@@ -8,7 +8,6 @@
 # internal npm mirror.
 set -eu
 
-PI_VERSION="0.80.3"
 CONTEXT_VERSION="1.2.0"
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 
@@ -25,6 +24,9 @@ fi
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
 
+# The pi pin lives in package.json (devDependencies) — single source of truth.
+PI_VERSION="$(node -p 'require(process.argv[1] + "/package.json").devDependencies["@earendil-works/pi-coding-agent"]' "$PION_DIR")"
+
 if ! command -v pi >/dev/null 2>&1; then
   echo "==> Installing pi ${PI_VERSION}"
   # shellcheck disable=SC2086
@@ -35,6 +37,19 @@ if ! command -v context >/dev/null 2>&1; then
   # shellcheck disable=SC2086
   npm install -g ${PION_REGISTRY:+--registry "$PION_REGISTRY"} "@neuledge/context@${CONTEXT_VERSION}"
 fi
+
+# A pre-existing pi of a different version is kept (we never touch a working
+# install), but the pin is load-bearing — Pion's extensions and its pi-sandbox
+# regression tests are verified against exactly this version. So warn loudly.
+INSTALLED_PI="$(pi --version 2>/dev/null || echo unknown)"
+case "$INSTALLED_PI" in
+  *"$PI_VERSION"*) ;;
+  *)
+    echo "WARNING: installed pi reports '$INSTALLED_PI' but Pion is pinned to $PI_VERSION." >&2
+    echo "         Pion is only tested against the pin. Align with:" >&2
+    echo "         npm i -g @earendil-works/pi-coding-agent@$PI_VERSION" >&2
+    ;;
+esac
 
 echo "==> Installing Pion's pinned dependencies"
 (cd "$PION_DIR" && npm install ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
@@ -75,24 +90,23 @@ PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
 mkdir -p "$PION_AGENT_DIR"
 if [ ! -f "$PION_SANDBOX" ]; then
   echo "==> Writing restricted sandbox profile to $PION_SANDBOX"
-  node --input-type=module -e "
-    import { baseProfile, loadOrgConfig } from '$PION_DIR/lib/profiles.mjs';
-    import { writeJson } from '$PION_DIR/lib/settings.mjs';
-    writeJson('$PION_SANDBOX', baseProfile('restricted', loadOrgConfig()));
-  "
+  PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
+    const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+    writeJson(process.env.PION_SEED_PATH, baseProfile("restricted", loadOrgConfig()));
+  '
 else
   echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
 fi
 
 # Scaffold editable config templates (never overwrite existing files).
-# Defaults target a local LM Studio server (http://localhost:1234/v1) so a
-# fresh install works immediately for local development; org deployments
-# replace the key and drop the llmBaseUrl override (org-config.json then
-# supplies the real endpoint).
 # Config lives in three files under ~/.pion/agent (review them in
 # templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
 # endpoint), settings.json (default model + curation). Models are discovered
-# from each endpoint automatically.
+# from each endpoint automatically. Defaults target a local LM Studio server
+# (http://localhost:1234/v1) so a fresh install works immediately; pointing
+# at the org is a two-line edit (models.json URL + auth.json key).
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
 for f in models.json auth.json settings.json; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
@@ -103,10 +117,38 @@ for f in models.json auth.json settings.json; do
   fi
 done
 
+# Seed default offline doc packages for the `context` CLI (best-effort — a
+# failure warns and continues; re-run install.sh to retry). The set lives in
+# templates/context-packages.txt: edit it to match your org's stack, or skip
+# with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos, so the first
+# run can take a few minutes and needs github.com (or your org's mirror).
+DOCS_FILE="$PION_DIR/templates/context-packages.txt"
+if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
+  echo "==> Installing offline doc packages from templates/context-packages.txt"
+  INSTALLED_DOCS="$(context list 2>/dev/null || true)"
+  while IFS= read -r entry; do
+    case "$entry" in ""|"#"*) continue ;; esac
+    # Name as `context list` shows it: the --name value for `add` entries,
+    # the id without its ecosystem prefix for registry `install` entries.
+    case "$entry" in
+      *" --name "*) pkg="${entry##* --name }"; pkg="${pkg%% *}"; listed="$pkg" ;;
+      *) pkg="$(printf '%s' "$entry" | awk '{print $2}')"; listed="${pkg#*/}" ;;
+    esac
+    if printf '%s' "$INSTALLED_DOCS" | grep -qF "$listed@"; then
+      echo "    $pkg already installed"
+      continue
+    fi
+    echo "    context $entry"
+    # shellcheck disable=SC2086
+    context $entry >/dev/null 2>&1 || \
+      echo "    WARNING: '$pkg' failed — retry later with: context $entry" >&2
+  done < "$DOCS_FILE"
+fi
+
 echo "==> Sanity checks"
 pi --version
 context --version
 "$BIN_DIR/pion" --version
 
-echo "==> Done. Set \$PION_LLM_API_KEY (org-issued) and run: pion"
+echo "==> Done. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
 echo "    (plain 'pi' remains your unmodified upstream pi, using ~/.pi/agent)"

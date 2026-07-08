@@ -13,8 +13,7 @@
       "./node_modules/pi-sandbox/index.ts"
     ],
     "skills": ["./skills"],
-    "prompts": ["./prompts"],
-    "themes": ["./themes"]
+    "prompts": ["./prompts"]
   },
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
@@ -24,10 +23,9 @@
   "dependencies": {
     "pi-sandbox": "0.4.3",
     "pi-native-search": "0.1.0",
-    "pi-mem": "0.1.0",
     "@carderne/sandbox-runtime": "0.0.49"
   },
-  "bundledDependencies": ["pi-sandbox", "pi-native-search", "pi-mem", "@carderne/sandbox-runtime"],
+  "bundledDependencies": ["pi-sandbox", "pi-native-search", "@carderne/sandbox-runtime"],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   },

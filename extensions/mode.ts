@@ -4,17 +4,13 @@ import { dirname } from "node:path";
 import { applyMode, getMode, openModeAllowed } from "../lib/mode.mjs";
 
 // Packages that load ONLY in open mode. Restricted mode removes them from
-// project settings so they are genuinely not loaded — websearch (its HTTP
-// bypasses the bash sandbox) and pi-mem (it passively writes session activity
-// to the shared ~/.pi-mem outside the sandbox).
+// project settings so they are genuinely not loaded — websearch's HTTP
+// bypasses the bash sandbox.
 function openModePackages(): string[] {
   const require = createRequire(import.meta.url);
   const resolve = (envVar: string, pkg: string) =>
     process.env[envVar] ?? dirname(require.resolve(`${pkg}/package.json`));
-  return [
-    resolve("PION_SEARCH_PKG", "pi-native-search"),
-    resolve("PION_MEM_PKG", "pi-mem"),
-  ];
+  return [resolve("PION_SEARCH_PKG", "pi-native-search")];
 }
 
 function setStatus(ctx: ExtensionContext, mode: string): void {
@@ -74,9 +70,8 @@ export default function (pi: ExtensionAPI) {
         }
         const ok = await ctx.ui.confirm(
           "Enable open mode for this repo?",
-          "Loads websearch (DuckDuckGo, domains allowed) and pi-mem persistent memory.\n" +
+          "Loads websearch (web_search + web_fetch via DuckDuckGo; its domains get allowlisted).\n" +
             "Fetched web content is untrusted input; bash gating stays active.\n" +
-            "pi-mem records session activity to ~/.pi-mem (local, shared with pi).\n" +
             "Persists for this repo until you run /mode restricted.",
         );
         if (!ok) return;

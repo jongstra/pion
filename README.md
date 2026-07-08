@@ -95,7 +95,10 @@ overwrites files you've edited:
 |---|---|---|
 | `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
 | `auth.json` | one API key per provider id | both `"unused"` |
-| `settings.json` | default model + optional curation | `lmstudio` / `qwen3.6-27b` |
+| `settings.json` | default model + model allowlist | `lmstudio` / `qwen3.6-27b`, sessions limited to your endpoints |
+
+The `pion` launcher re-seeds any of these that are missing (never overwriting
+existing files), so a checkout works even when `install.sh` was skipped.
 
 ### Endpoints (`models.json`)
 
@@ -119,6 +122,25 @@ placeholder that stays invisible until it's reachable and keyed — so a fresh
 local install just works, and pointing at the org is a two-line edit. Add,
 rename, or delete providers freely; `pion --list-models` shows what each one
 served.
+
+**Only configure local or org-internal endpoints here.** Everything the agent
+works with — your prompts, file contents, diffs — is sent to whatever endpoint
+serves the model, and pi's LLM calls are host-process requests that the bash
+sandbox's network allowlist does not cover. Pointing Pion at a public provider
+routes org code outside and defeats its purpose; use plain `pi` for that.
+
+Discovery also picks up each model's **context window** when the server
+reports one: LM Studio's native API (`/api/v0/models`, queried automatically
+alongside `/v1/models`) and servers that attach `context_length`,
+`context_window`, or `max_model_len` to their `/models` entries (vLLM,
+OpenRouter, Together, Mistral, Groq). Models that report nothing get a
+conservative 128k default. Max *output* tokens is not advertised by any of
+these APIs, so it defaults to 8192. Both knobs can be pinned per provider —
+an explicit value beats discovery:
+
+```jsonc
+"your_org": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }
+```
 
 ### Keys (`auth.json`)
 
@@ -145,19 +167,29 @@ blocks it. (Env override for a quick run: `<PROVIDER>_API_KEY`, e.g.
 {
   "defaultProvider": "lmstudio",
   "defaultModel": "qwen3.6-27b",
-  "enabledModels": ["lmstudio/qwen*"]
+  "enabledModels": ["lmstudio/*", "your_org/*"]
 }
 ```
 
 - `defaultProvider` + `defaultModel` — the startup model. Both are required
   (pi ignores one without the other), and `defaultModel` is the **bare model
   id** (no `lmstudio/` prefix) as shown by `pion --list-models`. If it isn't
-  available, pi falls back to the first discovered model with a usable key.
-- `enabledModels` (optional) — a glob allowlist that trims the discovered set
-  in the `/model` picker. Patterns match case-insensitively against both
-  `provider/id` and the bare id; e.g. `["lmstudio/qwen*"]` hides the embedding
-  model and other providers. Omit it to show everything. You can also curate
-  live in the TUI with `/model` — it writes your picks back here.
+  available, pi falls back to the first available model.
+- `enabledModels` — a glob allowlist gating which models sessions may use
+  (it feeds both the `/model` picker and the session's model scope). Patterns
+  match case-insensitively against both `provider/id` and the bare id.
+
+  The scaffolded `["lmstudio/*", "your_org/*"]` is a security default, not
+  just tidiness: pi ships a built-in provider catalog (Google, Groq,
+  Cerebras, …) whose providers activate on `*_API_KEY` env vars found in
+  your shell, and pi's LLM calls are host-process requests that **bypass the
+  bash sandbox's network allowlist**. Without this allowlist, a leftover
+  `GEMINI_API_KEY` would offer — and, if your default model is unavailable,
+  silently fall back to — an external provider in restricted mode. Keep the
+  patterns in sync with your `models.json` provider ids when renaming;
+  widen them only deliberately. (`pion --list-models` still lists keyed
+  catalog providers — the allowlist gates sessions, not that listing.) You
+  can also curate live in the TUI with `/model` — it writes picks back here.
 
 ## Modes
 
@@ -168,7 +200,6 @@ search engine's domain is reachable:
 | ----------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
 | Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo)                   |
 | What the agent can reach over the network | org LLM endpoint + internal package mirrors only | the same, **plus** `duckduckgo.com`                       |
-| Local memory                              | not available                                    | available via `pi-mem` (note: memory is shared with `pi`) |
 
 Everything else is the same in both modes and always on: the bash + filesystem
 sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
@@ -223,43 +254,54 @@ network**, so it works in restricted mode. A bundled skill tells the agent to
 consult it before using an unfamiliar API, so once packages are present the
 agent uses them on its own.
 
-`install.sh` installs the `context` CLI (the `pion` launcher does not).
-Out of the box **no doc packages are installed** — `context list` is empty
-until you add some.
+`install.sh` installs the `context` CLI (the `pion` launcher does not) and
+seeds a **default doc set** from
+[`templates/context-packages.txt`](templates/context-packages.txt): Python,
+Go, Rust, pandas, Kubernetes, and Helm (~60 MB total). Edit that file to
+match your org's stack, or skip the step with `PION_SKIP_DOC_PACKAGES=1`.
+Already-installed packages are never touched, and a failed entry only warns —
+re-run `sh install.sh` to retry.
 
 Everyday use, offline / restricted-mode friendly:
 
     context list                                    # what's installed
-    context query 'npm/react@latest' 'useEffect cleanup'
+    context query 'python/docs@main' 'asyncio task groups'
+    context query 'pip/pandas@main' 'dataframe groupby'
+    context query 'kubernetes/docs@main' 'pod disruption budget'
 
-**Adding** packages needs the internet and its registry domain is not
-allowlisted in restricted mode (and won't auto-prompt — see the note under
-Modes). So do one of:
+Query with the exact `name@version` id that `context list` prints.
 
-- run `context install npm/<lib> <version>` in **plain `pi`** (or any normal
-  shell), then use it offline in `pion`; or
-- allowlist context's registry domain for the project in
-  `~/.pion/agent/sandbox.json` (or `.pi/sandbox.json`) `allowedDomains`; or
-- **commit the built `.db` files to your repo** — they're portable, so
-  teammates get the docs with zero indexing.
+### Adding more doc packages
 
-## Memory
+Adding needs the internet, and neither the registry nor github.com is
+allowlisted in restricted mode (and they won't auto-prompt — see the note
+under Modes). So run these in a **normal shell** (or plain `pi`), then query
+offline in `pion`. Two sources:
 
-Pion bundles **pi-mem** for persistent, local memory — **loaded in open mode
-only**. It watches what the agent does, compresses those observations into
-searchable notes, and reinjects relevant context into later sessions (tools
-`save_memory`, `search`, `timeline`, `get_observations`). Everything is stored
-as plain local files in **`~/.pi-mem/`** — nothing leaves the machine. Its
-background observer/compression makes extra calls to your org LLM endpoint
-(allowlisted — no external egress), so it adds some token cost per session.
+1. **The registry** (fast, pre-built — check availability first):
 
-Why open-mode only: pi-mem keys its storage off your home directory rather
-than Pion's config dir, so its memory is **shared with plain `pi`** (if you run
-pi-mem there) and escapes Pion's `~/.pion` isolation — and it passively records
-what happens in a session. Restricted mode is for sensitive repos, so those
-sessions leave no memory trace; `/mode open` loads pi-mem together with
-websearch (the confirmation dialog says so), and `/mode restricted` unloads
-both.
+       context browse pip/fastapi          # is it on the registry?
+       context install pip/fastapi         # npm/<lib> and pip/<lib>
+
+   Coverage is curated, not complete: npm is broad, pip is selective
+   (`fastapi`, `django`, `flask`, `pydantic` yes; `pandas`, `numpy` no —
+   hence the source builds below).
+
+2. **Any git repo's docs folder** (works for languages, infra tools, and
+   libraries the registry lacks — this is how the default set is built):
+
+       context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>
+
+   `--tag` (a branch or tag) is required non-interactively; `--name` is the
+   id you'll query by. Find `<docs-dir>` by looking for the folder of `.md`
+   files in the repo (e.g. `Doc` in cpython, `content/en/docs` in
+   kubernetes/website). Websites that publish `llms.txt` work too:
+   `context add https://example-docs.dev`.
+
+Doc packages land in `~/.context` as portable SQLite `.db` files — you can
+also **commit them to a repo** so teammates get the docs with zero indexing,
+or allowlist the needed domain in `~/.pion/agent/sandbox.json`
+(`allowedDomains`) to add from inside `pion`.
 
 ## What the sandbox does and does not protect against
 
@@ -270,8 +312,10 @@ prompt by default, an unconditional block when policy says so).
 
 It does **not** defend against: kernel exploits (process-level isolation, not
 a VM), a malicious extension (extensions run unsandboxed in the pi host
-process — that's why every bundled package is pinned and reviewed), or you
-granting broad allowances at prompts. Fetched web content in open mode is
+process — that's why every bundled package is pinned and reviewed), you
+granting broad allowances at prompts, or deliberately widening
+`enabledModels` to external providers (pi's LLM calls are host-process
+requests outside the bash sandbox's network allowlist). Fetched web content in open mode is
 untrusted input; bash gating stays on for that reason.
 
 ### Known gaps and limitations
@@ -297,10 +341,30 @@ revert ran remain available for that one session (pi cannot unload an
 extension mid-session from a startup handler). Bash network egress stays
 sandbox-gated throughout. Restart pi to fully clear; the next start is clean.
 
+**"Allow for all projects" sandbox grants land in the wrong file:** pi-sandbox
+0.4.3 *loads* its global profile from Pion's config home
+(`~/.pion/agent/sandbox.json`, via `PI_CODING_AGENT_DIR`) but *hardcodes*
+`~/.pi/agent/sandbox.json` as the write target for "allow for all projects"
+grant prompts. Under Pion such a grant is written where Pion never reads it:
+the grant silently doesn't stick (you'll be prompted again — fail-closed), and
+a stray `sandbox.json` appears in your plain-pi config dir (inert for vanilla
+pi, which doesn't load pi-sandbox). Use per-project grants until this is fixed
+upstream. Re-check on any pi-sandbox pin bump (`getConfigPaths` in its
+`index.ts`).
+
+**The project `.pi/` folder is shared with plain pi:** pi hardcodes `.pi` as
+the per-repo config dir name (it's a compile-time whitelabel setting, and
+pi-sandbox hardcodes it independently), so Pion cannot use a separate
+`.pion/` folder. Consequence: the `packages` entries `/mode open` writes into
+`.pi/settings.json` are also visible to plain `pi` in that repo — if the repo
+is trusted in plain pi too, a plain-pi session there will load websearch from
+Pion's checkout. Run `/mode restricted` before switching a repo back to plain
+pi, or don't mix the two in one repo.
+
 ## Uninstall
 
     sh uninstall.sh            # removes the `pion` launcher only (keeps your config)
-    sh uninstall.sh --purge    # also deletes ~/.pion (key, sessions) and ~/.pi-mem
+    sh uninstall.sh --purge    # also deletes ~/.pion (keys, sessions, sandbox profile)
 
 Uninstall never touches your `~/.pi` (plain pi) and never removes `pi` or
 `context` — those are shared, general-purpose tools. To remove them too, once
@@ -320,7 +384,6 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.49  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
 | [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in open mode only.                                | MIT        |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
-| [pi-mem](https://github.com/georgebashi/pi-mem)                                                                  | 0.1.0   | Persistent local memory across sessions (plain files under `~/.pi-mem`).                                               | MIT        |
 
 Pion's own code (the `pion` launcher, org provider, `/mode` toggle, secret
 guard, sandbox profiles, skill, and prompt templates) lives in this repo.

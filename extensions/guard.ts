@@ -6,6 +6,7 @@ import { readJson } from "../lib/settings.mjs";
 
 export default function (pi: ExtensionAPI) {
   // Session-scoped allowances, memory only — reset on restart, not agent-readable.
+  // Keyed by tool + path: allowing a read must not silently allow a later write.
   const sessionAllowed = new Set<string>();
 
   pi.on("tool_call", async (event, ctx) => {
@@ -19,14 +20,14 @@ export default function (pi: ExtensionAPI) {
     const mode = resolveGuardMode(policy, loadOrgConfig());
 
     if (mode === "prompt") {
-      const key = canonicalKey(path, ctx.cwd);
+      const key = `${event.toolName}:${canonicalKey(path, ctx.cwd)}`;
       if (sessionAllowed.has(key)) return;
       // No UI (print/RPC modes): fail closed rather than silently allowing.
       if (ctx.hasUI) {
         const ok = await ctx.ui.confirm(
           "Secret file access",
           `The agent wants to ${event.toolName} "${path}", which matches an org secret pattern.\n` +
-            "Allow for this session? (Allowances are memory-only and reset when pi exits.)",
+            `Allow ${event.toolName} for this session? (Allowances are per tool, memory-only, and reset when pi exits.)`,
         );
         if (ok) {
           sessionAllowed.add(key);

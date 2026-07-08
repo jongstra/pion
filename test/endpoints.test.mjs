@@ -35,6 +35,21 @@ test("loadEndpoints skips providers without a usable baseUrl", () => {
   assert.deepEqual(loadEndpoints(d), [{ id: "c", baseUrl: "http://h/v1" }]);
 });
 
+test("loadEndpoints passes through numeric contextWindow/maxTokens overrides only", () => {
+  const d = dir();
+  writeFileSync(
+    join(d, "models.json"),
+    '{ "providers": {' +
+      ' "a": { "baseUrl": "http://h/v1", "contextWindow": 200000, "maxTokens": 16384 },' +
+      ' "b": { "baseUrl": "http://h2/v1", "contextWindow": "big", "maxTokens": 0 }' +
+      " } }",
+  );
+  assert.deepEqual(loadEndpoints(d), [
+    { id: "a", baseUrl: "http://h/v1", contextWindow: 200000, maxTokens: 16384 },
+    { id: "b", baseUrl: "http://h2/v1" },
+  ]);
+});
+
 test("providerKeyEnv builds a safe env var name", () => {
   assert.equal(providerKeyEnv("lmstudio"), "LMSTUDIO_API_KEY");
   assert.equal(providerKeyEnv("your_org"), "YOUR_ORG_API_KEY");

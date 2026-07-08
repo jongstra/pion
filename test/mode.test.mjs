@@ -10,9 +10,11 @@ const org = {
   restrictedDomains: ["llm.internal"],
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
+// Two fake packages keep applyMode's multi-package handling covered even
+// though Pion currently ships a single open-mode package (websearch).
 const SEARCH = "/opt/pion/search";
-const MEM = "/opt/pion/mem";
-const OPEN_PKGS = [SEARCH, MEM];
+const EXTRA = "/opt/pion/extra";
+const OPEN_PKGS = [SEARCH, EXTRA];
 const repo = () => mkdtempSync(join(tmpdir(), "pion-repo-"));
 /** @type {(cwd: string, f: string) => any} */
 const readPi = (cwd, f) => JSON.parse(readFileSync(join(cwd, ".pi", f), "utf8"));
@@ -35,7 +37,7 @@ test("applyMode open materializes all three files and loads every open-mode pack
   assert.equal(changed, true);
   assert.equal(getMode(cwd), "open");
   assert.ok(readPi(cwd, "sandbox.json").network.allowedDomains.includes("duckduckgo.com"));
-  assert.deepEqual(readPi(cwd, "settings.json").packages, [{ source: SEARCH }, { source: MEM }]);
+  assert.deepEqual(readPi(cwd, "settings.json").packages, [{ source: SEARCH }, { source: EXTRA }]);
 });
 
 test("applyMode restricted removes ALL open-mode packages and DDG domains", () => {

@@ -13,15 +13,16 @@ Doc queries are local SQLite lookups (sub-10ms, offline). Always prefer them ove
    context list
    ```
 
-2. Query before using an unfamiliar API (topic is free text, BM25-ranked):
+2. Query before using an unfamiliar API (topic is free text, BM25-ranked).
+   Use the exact `name@version` id shown by `context list`:
 
    ```
    context query '<package>@<version>' '<topic>'
    ```
 
    Examples: `context query 'npm/react@19.1.0' 'useEffect cleanup'`,
-   `context query 'pip/pandas' 'dataframe groupby'` (npm libs use `npm/`,
-   Python libs use `pip/`).
+   `context query 'pip/pandas@main' 'dataframe groupby'`,
+   `context query 'python/docs@main' 'asyncio task groups'`.
 
 3. If the library has no installed doc package, do NOT try to install it
    yourself in restricted mode — `context install` reaches an external
