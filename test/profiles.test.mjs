@@ -7,6 +7,13 @@ const org = {
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
 
+test("profile allows reading Pion's bundled skills (agent reads SKILL.md at use time)", () => {
+  const p = baseProfile("restricted", org);
+  const entry = p.filesystem.allowRead.find((x) => x.endsWith("/skills"));
+  assert.ok(entry, "skills dir missing from allowRead");
+  assert.ok(entry.startsWith("/"), "must be the absolute checkout path");
+});
+
 test("restricted profile has org domains only, no DDG", () => {
   const p = baseProfile("restricted", org);
   assert.deepEqual(p.network.allowedDomains, ["llm.internal", "npm.internal"]);

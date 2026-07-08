@@ -67,6 +67,23 @@ Notes:
   `~/.pion/agent`, separate from your `~/.pi` history.
 - Verify on your machine any time: `npm test && npm run adversarial`.
 
+## Updating
+
+    cd pion && git pull && sh install.sh
+
+Everything `install.sh` does is idempotent: it re-installs the pinned
+dependencies, re-links the launcher, seeds any config or doc packages you
+don't have yet (never overwriting ones you've edited), and warns with the
+exact command if your installed `pi` no longer matches the pin (it never
+upgrades a working `pi` on its own). The launcher self-heals the rest on
+every start: sandbox profiles — the global one and each repo's — are
+reconciled with the current org defaults while preserving grants you made.
+
+One thing deliberately does **not** auto-propagate: your edited config files
+(`models.json`, `auth.json`, `settings.json`). If a new Pion version changes
+the scaffolds, diff yours against [`templates/agent/`](templates/agent/) and
+merge by hand.
+
 ## Sessions
 
 `pion` forwards all arguments straight to pi, so pi's session flags work as-is.
