@@ -10,6 +10,8 @@
       "./extensions/provider.ts",
       "./extensions/mode.ts",
       "./extensions/guard.ts",
+      "./extensions/write-guard.ts",
+      "./extensions/read-guard.ts",
       "./node_modules/pi-sandbox/index.ts"
     ],
     "skills": ["./skills"],

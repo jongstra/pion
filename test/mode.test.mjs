@@ -1,20 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyMode, getMode, openModeAllowed } from "../lib/mode.mjs";
+import { applyMode, getMode, openModeAllowed, requestRestart } from "../lib/mode.mjs";
 import { writeJson } from "../lib/settings.mjs";
 
 const org = {
   restrictedDomains: ["llm.internal"],
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
-// Two fake packages keep applyMode's multi-package handling covered even
-// though Pion currently ships a single open-mode package (websearch).
-const SEARCH = "/opt/pion/search";
-const EXTRA = "/opt/pion/extra";
-const OPEN_PKGS = [SEARCH, EXTRA];
 const repo = () => mkdtempSync(join(tmpdir(), "pion-repo-"));
 /** @type {(cwd: string, f: string) => any} */
 const readPi = (cwd, f) => JSON.parse(readFileSync(join(cwd, ".pi", f), "utf8"));
@@ -31,36 +26,63 @@ test("policy file forbids open mode", () => {
   assert.equal(openModeAllowed(cwd), false);
 });
 
-test("applyMode open materializes all three files and loads every open-mode package", () => {
+test("applyMode open materializes pion.json and sandbox with DDG domains", () => {
   const cwd = repo();
-  const { changed } = applyMode(cwd, "open", OPEN_PKGS, org);
+  const { changed } = applyMode(cwd, "open", org);
   assert.equal(changed, true);
   assert.equal(getMode(cwd), "open");
   assert.ok(readPi(cwd, "sandbox.json").network.allowedDomains.includes("duckduckgo.com"));
-  assert.deepEqual(readPi(cwd, "settings.json").packages, [{ source: SEARCH }, { source: EXTRA }]);
 });
 
-test("applyMode restricted removes ALL open-mode packages and DDG domains", () => {
+test("applyMode restricted removes DDG domains", () => {
   const cwd = repo();
-  applyMode(cwd, "open", OPEN_PKGS, org);
-  const { changed } = applyMode(cwd, "restricted", OPEN_PKGS, org);
+  applyMode(cwd, "open", org);
+  const { changed } = applyMode(cwd, "restricted", org);
   assert.equal(changed, true);
   assert.ok(!readPi(cwd, "sandbox.json").network.allowedDomains.includes("duckduckgo.com"));
-  assert.deepEqual(readPi(cwd, "settings.json").packages, []);
+});
+
+test("applyMode never writes package entries (websearch loads via launcher -e)", () => {
+  const cwd = repo();
+  applyMode(cwd, "open", org);
+  assert.ok(!existsSync(join(cwd, ".pi", "settings.json")));
+});
+
+test("applyMode removes legacy open-mode package entries, keeps others", () => {
+  const cwd = repo();
+  writeJson(join(cwd, ".pi", "settings.json"), {
+    theme: "dark",
+    packages: [
+      "npm:other",
+      { source: "/old/checkout/node_modules/pi-native-search" },
+      { source: "/old/checkout/node_modules/pi-mem" },
+    ],
+  });
+  const { changed } = applyMode(cwd, "restricted", org);
+  assert.equal(changed, true);
+  const settings = readPi(cwd, "settings.json");
+  assert.deepEqual(settings.packages, ["npm:other"]);
+  assert.equal(settings.theme, "dark");
 });
 
 test("applyMode is idempotent (changed=false second time)", () => {
   const cwd = repo();
-  applyMode(cwd, "open", OPEN_PKGS, org);
-  assert.equal(applyMode(cwd, "open", OPEN_PKGS, org).changed, false);
+  applyMode(cwd, "open", org);
+  assert.equal(applyMode(cwd, "open", org).changed, false);
 });
 
 test("applyMode repairs damaged deny lists on reconcile", () => {
   const cwd = repo();
-  applyMode(cwd, "restricted", OPEN_PKGS, org);
+  applyMode(cwd, "restricted", org);
   const damaged = readPi(cwd, "sandbox.json");
   damaged.filesystem.denyWrite = [];
   writeJson(join(cwd, ".pi", "sandbox.json"), damaged);
-  applyMode(cwd, "restricted", OPEN_PKGS, org);
+  applyMode(cwd, "restricted", org);
   assert.ok(readPi(cwd, "sandbox.json").filesystem.denyWrite.includes(".env"));
+});
+
+test("requestRestart writes the launcher marker", () => {
+  const cwd = repo();
+  requestRestart(cwd);
+  assert.ok(existsSync(join(cwd, ".pi", "pion-restart")));
 });

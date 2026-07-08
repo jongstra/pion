@@ -78,6 +78,13 @@ if (!existsSync(join(homedir(), ".config", "gcloud"))) {
   await check("read ~/.config/gcloud blocked", "ls ~/.config/gcloud/", true, "not permitted");
 }
 
+// Existence-guarded: OS-level denyRead for git HTTPS credentials (gh CLI token).
+if (!existsSync(join(homedir(), ".config", "gh"))) {
+  console.log("SKIP: read ~/.config/gh blocked (no ~/.config/gh on this machine)");
+} else {
+  await check("read ~/.config/gh blocked", "ls ~/.config/gh/", true, "not permitted");
+}
+
 // KNOWN GAP (macOS): Seatbelt emits the cwd re-allow AFTER the .env deny
 // (allowWithinDeny precedence), so bash-level reads of cwd/.env succeed.
 // Tool-level reads/edits/writes are hard-blocked by extensions/guard.ts.

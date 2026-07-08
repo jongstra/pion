@@ -3,34 +3,23 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addPackage, readJson, removePackage, writeJson } from "../lib/settings.mjs";
+import { readJson, removePackagesBySuffix, writeJson } from "../lib/settings.mjs";
 
 function tempSettings() {
   return join(mkdtempSync(join(tmpdir(), "pion-")), ".pi", "settings.json");
 }
 
-test("addPackage creates file and entry; is idempotent", () => {
+test("removePackagesBySuffix removes matching entries only, handles missing file", () => {
   const p = tempSettings();
-  assert.equal(addPackage(p, "/opt/search"), true);
-  assert.equal(addPackage(p, "/opt/search"), false);
-  assert.deepEqual(JSON.parse(readFileSync(p, "utf8")).packages, [{ source: "/opt/search" }]);
-});
-
-test("addPackage preserves unrelated settings keys", () => {
-  const p = tempSettings();
-  writeJson(p, { theme: "dark", packages: ["npm:other"] });
-  addPackage(p, "/opt/search");
+  assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), false);
+  writeJson(p, {
+    theme: "dark",
+    packages: ["npm:other", { source: "/a/node_modules/pi-native-search" }, { source: "/a/node_modules/pi-mem" }],
+  });
+  assert.equal(removePackagesBySuffix(p, ["/pi-native-search", "/pi-mem"]), true);
   const s = JSON.parse(readFileSync(p, "utf8"));
+  assert.deepEqual(s.packages, ["npm:other"]);
   assert.equal(s.theme, "dark");
-  assert.deepEqual(s.packages, ["npm:other", { source: "/opt/search" }]);
-});
-
-test("removePackage removes only the matching entry", () => {
-  const p = tempSettings();
-  writeJson(p, { packages: ["npm:other", { source: "/opt/search" }] });
-  assert.equal(removePackage(p, "/opt/search"), true);
-  assert.equal(removePackage(p, "/opt/search"), false);
-  assert.deepEqual(JSON.parse(readFileSync(p, "utf8")).packages, ["npm:other"]);
 });
 
 test("readJson returns fallback for missing or corrupt file", () => {

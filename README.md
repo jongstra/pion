@@ -211,6 +211,11 @@ into exfiltrating your data.
 `/mode restricted`. A repo can forbid open mode entirely with
 `.pi/policy.json`: `{"allowOpenMode": false}`.
 
+Switching mode restarts pi under the hood: a running pi cannot load or unload
+launcher-passed extensions, so `pion` writes `.pi/pion-restart`, pi shuts
+down, and the launcher relaunches with the new extension set and resumes your
+session via `--continue` — a couple of seconds, same conversation.
+
 One-off access to a specific URL in restricted mode doesn't need a mode switch:
 when the agent runs a command that names a URL (e.g. `curl https://host/…`),
 the sandbox asks whether to allow that domain for the session. (Tools that
@@ -222,10 +227,13 @@ allowlist the domain in `sandbox.json` or do the fetch in plain `pi`.)
 
 Access to secret-looking paths (`.env*`, `*.pem`/`*.key`/`*.p12`,
 `id_rsa*`/`id_ed25519*`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
-`~/.docker`, `~/.config/gcloud`) through the agent's read/edit/write tools
-triggers a **confirmation prompt**; allowing grants access for that file for
-the current session only (memory-only, resets on exit, not readable by the
-agent). Sessions without a UI (print/RPC) fail closed.
+`~/.docker`, `~/.config/gcloud`, `~/.git-credentials`, `~/.config/gh`)
+through the agent's file tools —
+read/edit/write and the search tools (grep/find/ls), all of which run
+unsandboxed in the host process — triggers a **confirmation prompt**;
+allowing grants access for that file, for that tool, for the current session
+only (memory-only, resets on exit, not readable by the agent). Sessions
+without a UI (print/RPC) fail closed.
 
 Orgs can turn the prompt into an unconditional hard-block:
 
@@ -233,17 +241,32 @@ Orgs can turn the prompt into an unconditional hard-block:
 - per repo: `"secretGuard": "block"` in `.pi/policy.json` (overrides org
   config; `"prompt"` also works to re-enable prompting in a specific repo)
 
-Pion loads the websearch package (`pi-native-search`) per-repo when you run
-`/mode open`, from its own bundled copy. Because `pion` runs in an isolated
-config dir (`~/.pion/agent`), a `pi-native-search` installed in your personal
-`~/.pi/agent` is invisible to `pion` and cannot leak websearch into restricted
-mode. Keep `~/.pion/agent/settings.json` free of a global `pi-native-search`
-entry (the installer never adds one) and the "not loaded" invariant holds.
+### Extension loading is closed-world
 
-Note: `/mode open` requires the repo to be **trusted**. Pi prompts to trust a
-project on first entry into its directory; an untrusted repo will not load the
-per-repo websearch package (the `.pi/settings.json` entry is written but the
-package does not activate until trust is granted).
+The launcher starts pi with `--no-extensions`, so the **only** code that
+loads is what `bin/pion` itself passes: Pion's package, plus the bundled
+websearch package (`pi-native-search`) when — and only when — the repo is in
+open mode and `.pi/policy.json` allows it. Packages registered in any
+`settings.json` (your personal `~/.pi`, Pion's own config home, or the
+repo's `.pi/`) and extensions dropped into a repo's `.pi/extensions/` are
+never auto-discovered — a cloned repo cannot smuggle unsandboxed extension
+code into the harness, and nothing you install into plain `pi` can leak
+websearch into restricted mode.
+
+### Guardrails against agent mistakes
+
+Two tool-level guards, adapted from
+[little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
+models from the most common self-inflicted failures:
+
+- **Overwrite guard** — `write` refuses paths that already exist and
+  redirects the model to `edit`, preventing a whole file from being replaced
+  by a shorter hallucinated "rewrite". Creating new files is unaffected;
+  models recover from the structured refusal nearly universally.
+- **Read-overflow guard** — a `read` result too large for the model's
+  remaining context window (as discovered per model) is trimmed to the first
+  30 lines plus instructions to grep or read a narrower range, instead of
+  silently evicting earlier conversation.
 
 ## Offline documentation lookup
 
@@ -305,10 +328,10 @@ or allowlist the needed domain in `~/.pion/agent/sandbox.json`
 
 ## What the sandbox does and does not protect against
 
-It **does** mitigate: agent mistakes (deleting/reading the wrong files),
-casual data exfiltration (network allowlist), secret exposure (`.env`, keys,
-`~/.ssh` are gated by Pion's guard on the read/edit/write tools — a session
-prompt by default, an unconditional block when policy says so).
+It **does** mitigate: agent mistakes (deleting/reading/overwriting the wrong
+files), casual data exfiltration (network allowlist), secret exposure
+(`.env`, keys, `~/.ssh` are gated by Pion's guard on the file tools — a
+session prompt by default, an unconditional block when policy says so).
 
 It does **not** defend against: kernel exploits (process-level isolation, not
 a VM), a malicious extension (extensions run unsandboxed in the pi host
@@ -333,13 +356,17 @@ current macOS build.**
 symlinks. A symlink pointing at a secret file can be read via the symlink path
 by the read tool. OS-level `denyWrite` still protects the write side.
 
-**Policy revert needs a restart to unload websearch:** If a repo's
-`.pi/policy.json` forbids open mode but open state was already persisted
-(policy added later, or the file was hand-edited), Pion reverts the persisted
-state and warns on the next start — but websearch tools loaded before the
-revert ran remain available for that one session (pi cannot unload an
-extension mid-session from a startup handler). Bash network egress stays
-sandbox-gated throughout. Restart pi to fully clear; the next start is clean.
+**Recursive search from a non-secret root:** The secret guard checks the
+`path` argument of grep/find/ls, but a recursive `grep` rooted at the project
+directory traverses into any nested secret files ripgrep doesn't skip on its
+own (rg skips hidden files like `.env` by default). Explicit secret paths are
+always gated.
+
+**Policy edits apply at the next start:** the launcher consults
+`.pi/policy.json` when (re)starting, so a repo whose policy forbids open mode
+never gets websearch loaded — but adding that policy *while an open-mode
+session is already running* leaves websearch available until that session
+ends. Bash network egress stays sandbox-gated throughout.
 
 **"Allow for all projects" sandbox grants land in the wrong file:** pi-sandbox
 0.4.3 *loads* its global profile from Pion's config home
@@ -355,11 +382,12 @@ upstream. Re-check on any pi-sandbox pin bump (`getConfigPaths` in its
 **The project `.pi/` folder is shared with plain pi:** pi hardcodes `.pi` as
 the per-repo config dir name (it's a compile-time whitelabel setting, and
 pi-sandbox hardcodes it independently), so Pion cannot use a separate
-`.pion/` folder. Consequence: the `packages` entries `/mode open` writes into
-`.pi/settings.json` are also visible to plain `pi` in that repo — if the repo
-is trusted in plain pi too, a plain-pi session there will load websearch from
-Pion's checkout. Run `/mode restricted` before switching a repo back to plain
-pi, or don't mix the two in one repo.
+`.pion/` folder. Pion's per-repo files (`pion.json`, `sandbox.json`,
+`policy.json`, the transient `pion-restart` marker) are visible to plain `pi`
+in that repo but inert there — vanilla pi loads none of them. Older Pion
+versions also wrote `packages` entries into `.pi/settings.json` (which plain
+pi *would* load); current Pion loads websearch via launcher `-e` flags
+instead and removes any such legacy entries automatically on session start.
 
 ## Uninstall
 

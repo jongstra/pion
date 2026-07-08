@@ -10,6 +10,12 @@ if ! command -v node >/dev/null 2>&1; then
   echo "ERROR: node not found (pi requires Node >= 22)." >&2
   exit 1
 fi
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "ERROR: Node >= 22 required (found $(node --version 2>/dev/null || echo unknown))." >&2
+  echo "       Upgrade Node (e.g. 'nvm install 22' or your package manager) and retry." >&2
+  exit 1
+fi
 if ! command -v pi >/dev/null 2>&1; then
   echo "ERROR: pi not found. Run 'sh install.sh' from the Pion checkout to install the pinned version." >&2
   exit 1
@@ -63,17 +69,19 @@ for f in models.json auth.json settings.json; do
   fi
 done
 
-# Seed the global restricted sandbox profile into Pion's dir if absent.
-# (pi-sandbox reads it from PI_CODING_AGENT_DIR too.) Paths go in via env, not
-# string interpolation, so checkout paths with spaces/quotes can't break the JS.
-if [ ! -f "$PION_AGENT_DIR/sandbox.json" ]; then
-  PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-type=module -e '
-    import { pathToFileURL } from "node:url";
-    const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
-    const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
-    writeJson(process.env.PION_SEED_PATH, baseProfile("restricted", loadOrgConfig()));
-  '
-fi
+# Reconcile the global restricted sandbox profile on every launch (seeds it
+# when absent). New org deny entries propagate to existing installs; extras a
+# user granted are preserved — the same monotonic merge applyMode uses for
+# project profiles. Paths go in via env, not string interpolation, so checkout
+# paths with spaces/quotes can't break the JS.
+PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
+  const [{ reconcileSandbox, loadOrgConfig }, { readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+  const existing = readJson(process.env.PION_SEED_PATH, null);
+  const next = reconcileSandbox(existing, "restricted", loadOrgConfig());
+  if (JSON.stringify(existing) !== JSON.stringify(next)) writeJson(process.env.PION_SEED_PATH, next);
+'
 
 # Dev convenience: when the effective endpoint is localhost and LM Studio's
 # CLI is available, make sure its server is up (no-op if already running).
@@ -95,4 +103,43 @@ if [ "${PION_AUTOSTART_LMS:-1}" != "0" ] && command -v lms >/dev/null 2>&1; then
   fi
 fi
 
-exec pi -e "$PION_DIR" "$@"
+# Suppress pi's own "update available" startup banner: it makes an untracked
+# host-process fetch on every launch and nudges users to drift from the pion
+# pin. pi treats any non-empty value as "skip", so re-enable with an empty
+# value: PI_SKIP_VERSION_CHECK= pion
+export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
+
+# Launch loop. --no-extensions makes the explicit -e list below the ONLY code
+# pi loads: repo-level .pi/extensions and package entries in any settings.json
+# (global or project) are never auto-discovered, so a cloned repo cannot
+# smuggle an extension into the harness. The cost: a running pi cannot change
+# its -e set, so /mode open|restricted writes .pi/pion-restart and shuts pi
+# down — we then recompute the set (websearch only in open mode, and only when
+# .pi/policy.json allows it) and resume the same session with --continue.
+SEARCH_PKG="${PION_SEARCH_PKG:-$PION_DIR/node_modules/pi-native-search}"
+RESTART_MARKER=".pi/pion-restart"
+rm -f "$RESTART_MARKER" # a stale marker must not hijack the first exit
+RESUME=""
+trap "" INT # pi owns the terminal; Ctrl+C is pi's to handle, not the loop's
+while :; do
+  MODE="$(PION_DIR="$PION_DIR" node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const { getMode, openModeAllowed } = await import(pathToFileURL(process.env.PION_DIR + "/lib/mode.mjs").href);
+    const cwd = process.cwd();
+    console.log(getMode(cwd) === "open" && openModeAllowed(cwd) ? "open" : "restricted");
+  ' 2>/dev/null || echo restricted)"
+  CODE=0
+  # $RESUME is deliberately unquoted: empty on first launch, --continue after
+  # a mode-switch restart (word-splitting is wanted; it is never multi-word).
+  if [ "$MODE" = "open" ]; then
+    pi --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
+  else
+    pi --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
+  fi
+  if [ -f "$RESTART_MARKER" ]; then
+    rm -f "$RESTART_MARKER"
+    RESUME="--continue"
+    continue
+  fi
+  exit "$CODE"
+done

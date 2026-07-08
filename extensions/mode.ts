@@ -1,17 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createRequire } from "node:module";
-import { dirname } from "node:path";
-import { applyMode, getMode, openModeAllowed } from "../lib/mode.mjs";
+import { applyMode, getMode, openModeAllowed, requestRestart } from "../lib/mode.mjs";
 
-// Packages that load ONLY in open mode. Restricted mode removes them from
-// project settings so they are genuinely not loaded — websearch's HTTP
-// bypasses the bash sandbox.
-function openModePackages(): string[] {
-  const require = createRequire(import.meta.url);
-  const resolve = (envVar: string, pkg: string) =>
-    process.env[envVar] ?? dirname(require.resolve(`${pkg}/package.json`));
-  return [resolve("PION_SEARCH_PKG", "pi-native-search")];
-}
+// Websearch (pi-native-search) is loaded by the LAUNCHER, not here: bin/pion
+// starts pi with --no-extensions and passes -e flags for Pion plus — in open
+// mode only — the bundled websearch package. A running pi cannot change its
+// -e set, so switching mode writes .pi/pion-restart and shuts pi down; the
+// launcher recomputes the set and resumes the session with --continue.
 
 function setStatus(ctx: ExtensionContext, mode: string): void {
   const text =
@@ -31,7 +25,7 @@ export default function (pi: ExtensionAPI) {
         "warning",
       );
     }
-    const { changed } = applyMode(ctx.cwd, mode, openModePackages());
+    const { changed } = applyMode(ctx.cwd, mode);
     setStatus(ctx, mode);
     if (changed && event.reason === "startup") {
       ctx.ui.notify(
@@ -72,15 +66,20 @@ export default function (pi: ExtensionAPI) {
           "Enable open mode for this repo?",
           "Loads websearch (web_search + web_fetch via DuckDuckGo; its domains get allowlisted).\n" +
             "Fetched web content is untrusted input; bash gating stays active.\n" +
+            "Needs a quick pi restart — your session resumes automatically.\n" +
             "Persists for this repo until you run /mode restricted.",
         );
         if (!ok) return;
       }
 
-      applyMode(ctx.cwd, target, openModePackages());
+      applyMode(ctx.cwd, target);
       setStatus(ctx, target);
-      ctx.ui.notify(`Pion mode → ${target}. Reloading extensions…`, "info");
-      await ctx.reload();
+      ctx.ui.notify(
+        `Pion mode → ${target}. Restarting pi to ${target === "open" ? "load" : "unload"} websearch — the session resumes automatically…`,
+        "info",
+      );
+      requestRestart(ctx.cwd);
+      ctx.shutdown();
     },
   });
 }

@@ -26,6 +26,12 @@ test("blocks home secret dirs", () => {
   assert.equal(isSecretPath("~/.aws/credentials", cwd), true);
 });
 
+test("blocks git HTTPS credentials, not lookalike dirs", () => {
+  assert.equal(isSecretPath("~/.git-credentials", cwd), true);
+  assert.equal(isSecretPath("~/.config/gh/hosts.yml", cwd), true);
+  assert.equal(isSecretPath("~/.config/ghostty/config", cwd), false);
+});
+
 test("allows normal project files", () => {
   assert.equal(isSecretPath("src/index.ts", cwd), false);
   assert.equal(isSecretPath("src/.envelope", cwd), false);
