@@ -1,10 +1,14 @@
 #!/bin/sh
-# Pion bootstrap — installs the `pion` launcher from this checkout.
+# Pion bootstrap — builds the Pion runtime from this checkout and installs it.
 # Linux / macOS / WSL2. POSIX sh. Run from the repo root: sh install.sh
 #
 # Model: plain `pi` stays vanilla; the `pion` command launches the sandboxed
-# org harness (pi -e <this checkout>). Nothing is registered in pi's global
-# settings. Optional: set PION_REGISTRY to install pi/context from an
+# org harness (pi -e ~/.pion/dist). The runtime is COPIED to ~/.pion/dist —
+# after installing you can move or delete this checkout. Updating = git pull
+# here, then re-run sh install.sh (edits to the checkout do NOT take effect
+# until you do). For development, PION_DIR=<checkout> pion runs the checkout
+# in place instead (needs `npm install` there). Nothing is registered in pi's
+# global settings. Optional: set PION_REGISTRY to install packages from an
 # internal npm mirror.
 set -eu
 
@@ -51,12 +55,31 @@ case "$INSTALLED_PI" in
     ;;
 esac
 
-echo "==> Installing Pion's pinned dependencies"
-(cd "$PION_DIR" && npm install ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
+# Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
+# checkout. Staged build + swap keeps the old runtime intact if npm ci fails,
+# and the dist path stays stable across updates (materialized sandbox profiles
+# embed its skills/ path). Only runtime deps are installed (--omit=dev): the
+# pi APIs extensions import are aliased to the running pi by pi's own loader.
+PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
+DIST_NEW="$PION_DIST_DIR.new"
+DIST_OLD="$PION_DIST_DIR.old"
+echo "==> Building Pion runtime at $PION_DIST_DIR"
+rm -rf "$DIST_NEW" "$DIST_OLD"
+mkdir -p "$DIST_NEW"
+for item in bin lib extensions skills prompts templates \
+            org-config.json package.json package-lock.json tsconfig.json; do
+  cp -R "$PION_DIR/$item" "$DIST_NEW/$item"
+done
+echo "==> Installing Pion's pinned runtime dependencies"
+(cd "$DIST_NEW" && npm ci --omit=dev --no-audit --no-fund --loglevel=error \
+  ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
+[ -d "$PION_DIST_DIR" ] && mv "$PION_DIST_DIR" "$DIST_OLD"
+mv "$DIST_NEW" "$PION_DIST_DIR"
+rm -rf "$DIST_OLD"
 
 echo "==> Linking pion launcher into $BIN_DIR"
 mkdir -p "$BIN_DIR"
-ln -sf "$PION_DIR/bin/pion" "$BIN_DIR/pion"
+ln -sf "$PION_DIST_DIR/bin/pion" "$BIN_DIR/pion"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "NOTE: $BIN_DIR is not in your PATH — add it to your shell profile." >&2 ;;
@@ -90,7 +113,7 @@ PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
 mkdir -p "$PION_AGENT_DIR"
 if [ ! -f "$PION_SANDBOX" ]; then
   echo "==> Writing restricted sandbox profile to $PION_SANDBOX"
-  PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
+  PION_DIR="$PION_DIST_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
     import { pathToFileURL } from "node:url";
     const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
     const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
@@ -110,7 +133,7 @@ fi
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
 for f in models.json auth.json settings.json; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
-    cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
+    cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"
   else
     echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
@@ -122,7 +145,7 @@ done
 # templates/context-packages.txt: edit it to match your org's stack, or skip
 # with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos, so the first
 # run can take a few minutes and needs github.com (or your org's mirror).
-DOCS_FILE="$PION_DIR/templates/context-packages.txt"
+DOCS_FILE="$PION_DIST_DIR/templates/context-packages.txt"
 if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
   echo "==> Installing offline doc packages from templates/context-packages.txt"
   INSTALLED_DOCS="$(context list 2>/dev/null || true)"
@@ -152,3 +175,5 @@ context --version
 
 echo "==> Done. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
 echo "    (plain 'pi' remains your unmodified upstream pi, using ~/.pi/agent)"
+echo "    Pion runs from $PION_DIST_DIR — this checkout may be moved or deleted."
+echo "    To update later: git pull in the checkout, then re-run sh install.sh."

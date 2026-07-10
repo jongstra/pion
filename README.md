@@ -47,10 +47,11 @@ warns; escalate to IT.
     sh install.sh
 
 The bootstrap installs pi + context if missing (from `$PION_REGISTRY` when
-set), installs Pion's pinned dependencies, links `pion` into `~/.local/bin`
-(override with `$PION_BIN_DIR`), and writes the restricted sandbox profile into
-Pion's own config dir (`~/.pion/agent`, override with `$PION_AGENT_DIR`). It
-does not touch `~/.pi` at all.
+set), **copies the Pion runtime to `~/.pion/dist`** (override with
+`$PION_DIST_DIR`) with its pinned dependencies, links `pion` into
+`~/.local/bin` (override with `$PION_BIN_DIR`), and writes the restricted
+sandbox profile into Pion's own config dir (`~/.pion/agent`, override with
+`$PION_AGENT_DIR`). It does not touch `~/.pi` at all.
 
 Then configure your endpoint + key (see below) and run `pion`.
 
@@ -58,24 +59,33 @@ Notes:
 
 - Needs the prerequisites above; `install.sh` re-checks them and prints the
   exact install command if any are missing.
-- The checkout is used in place — keep it, including its `node_modules/`
-  (that's where the bundled `pi-native-search` loads from in open mode).
-  Edits to the checkout take effect on the next `pion` launch.
-- `pion` resolves its package dir through its own symlink; set `$PION_DIR`
-  to point it elsewhere, and `$PION_AGENT_DIR` to relocate its config home.
+- `pion` runs from the installed copy at `~/.pion/dist`, **not** from the
+  checkout — after installing you can move or delete the checkout. The flip
+  side: edits to the checkout (or a `git pull`) do nothing until you re-run
+  `sh install.sh` (see [Updating](#updating)).
+- Developing Pion itself? `PION_DIR=~/path/to/checkout pion` runs the
+  checkout in place (after `npm install` there) — edits take effect on the
+  next launch, no reinstall loop.
 - `pion` sessions, trust decisions, and sandbox profile live under
   `~/.pion/agent`, separate from your `~/.pi` history.
-- Verify on your machine any time: `npm test && npm run adversarial`.
+- Verify on your machine any time: `npm install && npm test && npm run adversarial`
+  (in the checkout).
 
 ## Updating
 
     cd pion && git pull && sh install.sh
 
-Everything `install.sh` does is idempotent: it re-installs the pinned
-dependencies, re-links the launcher, seeds any config or doc packages you
-don't have yet (never overwriting ones you've edited), and warns with the
-exact command if your installed `pi` no longer matches the pin (it never
-upgrades a working `pi` on its own). The launcher self-heals the rest on
+Both steps are required: pulling updates the checkout, and `install.sh`
+rebuilds the installed runtime at `~/.pion/dist` from it — a pull alone
+changes nothing about what runs. (Deleted your checkout? Just `git clone`
+again and run `sh install.sh` — your config and sessions live in
+`~/.pion/agent` and are untouched.)
+
+Everything `install.sh` does is idempotent: it rebuilds `~/.pion/dist` with
+the pinned dependencies, re-links the launcher, seeds any config or doc
+packages you don't have yet (never overwriting ones you've edited), and warns
+with the exact command if your installed `pi` no longer matches the pin (it
+never upgrades a working `pi` on its own). The launcher self-heals the rest on
 every start: sandbox profiles — the global one and each repo's — are
 reconciled with the current org defaults while preserving grants you made.
 
@@ -115,7 +125,8 @@ overwrites files you've edited:
 | `settings.json` | default model + model allowlist | `lmstudio` / `qwen3.6-27b`, sessions limited to your endpoints |
 
 The `pion` launcher re-seeds any of these that are missing (never overwriting
-existing files), so a checkout works even when `install.sh` was skipped.
+existing files), so even a dev checkout run via `$PION_DIR` works when
+`install.sh` was skipped.
 
 ### Endpoints (`models.json`)
 
@@ -408,14 +419,16 @@ instead and removes any such legacy entries automatically on session start.
 
 ## Uninstall
 
-    sh uninstall.sh            # removes the `pion` launcher only (keeps your config)
+    sh uninstall.sh            # removes the launcher + runtime (keeps your config)
     sh uninstall.sh --purge    # also deletes ~/.pion (keys, sessions, sandbox profile)
 
-Uninstall never touches your `~/.pi` (plain pi) and never removes `pi` or
-`context` — those are shared, general-purpose tools. To remove them too, once
-you're sure nothing else uses them:
-`npm rm -g @earendil-works/pi-coding-agent @neuledge/context`. The Pion checkout
-folder itself you delete by hand.
+Plain uninstall removes the `pion` launcher and the installed runtime
+(`~/.pion/dist`) but keeps `~/.pion/agent` — reinstalling later picks your
+config and sessions right back up. It never touches your `~/.pi` (plain pi)
+and never removes `pi` or `context` — those are shared, general-purpose
+tools. To remove them too, once you're sure nothing else uses them:
+`npm rm -g @earendil-works/pi-coding-agent @neuledge/context`. A Pion
+checkout, if you kept one, you delete by hand.
 
 ## Built on
 

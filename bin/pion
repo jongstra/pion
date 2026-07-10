@@ -3,7 +3,9 @@
 # config dir. Plain `pi` stays vanilla (uses ~/.pi/agent); `pion` uses its own
 # ~/.pion/agent, so whatever you installed into your personal pi (skills,
 # pi-native-search, models, auth) never leaks into the sandboxed harness, and
-# Pion never touches your ~/.pi config.
+# Pion never touches your ~/.pi config. The package dir is normally the
+# installed runtime (~/.pion/dist, built by install.sh); developers can run a
+# checkout in place with PION_DIR=<checkout> pion (after npm install there).
 set -eu
 
 if ! command -v node >/dev/null 2>&1; then
@@ -41,15 +43,18 @@ if [ -n "$MISSING" ]; then
 fi
 
 # Resolve the Pion package dir: this script lives at <package>/bin/pion.
-# realpathSync follows the ~/.local/bin symlink back to the checkout.
+# realpathSync follows the ~/.local/bin symlink back to the installed runtime
+# (~/.pion/dist), or to a checkout when $PION_DIR points there.
 PION_DIR="${PION_DIR:-$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(p.dirname(f.realpathSync(process.argv[1]))))' "$0")}"
 
 if [ ! -f "$PION_DIR/org-config.json" ]; then
-  echo "ERROR: Pion package not found at $PION_DIR (set \$PION_DIR to your checkout)." >&2
+  echo "ERROR: Pion package not found at $PION_DIR — re-run 'sh install.sh' from a Pion checkout." >&2
   exit 1
 fi
 if [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
-  echo "ERROR: $PION_DIR has no node_modules — run 'npm install' in the Pion checkout." >&2
+  echo "ERROR: $PION_DIR has no node_modules." >&2
+  echo "       Installed runtime: re-run 'sh install.sh' from a Pion checkout." >&2
+  echo "       Dev checkout (\$PION_DIR): run 'npm install' in it first." >&2
   exit 1
 fi
 

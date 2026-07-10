@@ -1,9 +1,10 @@
 #!/bin/sh
 # Pion uninstaller — reverses install.sh. POSIX sh. Run from the repo root.
 #
-# By default it only removes the `pion` launcher symlink (non-destructive) and
-# tells you what else you can remove. It never touches your ~/.pi (plain pi),
-# and never uninstalls pi or context (those are shared, general-purpose tools).
+# By default it removes the `pion` launcher symlink and the installed runtime
+# (~/.pion/dist) but keeps your config (~/.pion/agent). It never touches your
+# ~/.pi (plain pi), and never uninstalls pi or context (those are shared,
+# general-purpose tools).
 #
 # Flags:
 #   --purge   also delete Pion's config dir (~/.pion) — your API keys, sessions,
@@ -12,6 +13,7 @@ set -eu
 
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
+PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
 PION_HOME="$HOME/.pion"
 LINK="$BIN_DIR/pion"
 PURGE=0
@@ -37,7 +39,15 @@ else
   echo "    no launcher symlink at $LINK"
 fi
 
-# 2. Config dir (only with --purge).
+# 2. Installed runtime (always) — install.sh rebuilds it from a checkout.
+for d in "$PION_DIST_DIR" "$PION_DIST_DIR.new" "$PION_DIST_DIR.old"; do
+  if [ -d "$d" ]; then
+    rm -rf "$d"
+    echo "    removed runtime: $d"
+  fi
+done
+
+# 3. Config dir (only with --purge).
 if [ "$PURGE" -eq 1 ]; then
   echo "==> --purge: deleting Pion config (irreversible)"
   if [ -d "$PION_HOME" ]; then
@@ -47,7 +57,7 @@ if [ "$PURGE" -eq 1 ]; then
 else
   echo "==> Left in place (remove yourself if you want them gone):"
   [ -d "$PION_AGENT_DIR" ] && echo "    $PION_AGENT_DIR   (your API key, sessions, sandbox profile) — or re-run with --purge"
-  echo "    the Pion checkout itself (this folder) — delete it manually"
+  echo "    the Pion checkout, if you still have one — delete it manually"
 fi
 
 echo
