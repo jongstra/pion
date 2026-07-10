@@ -419,8 +419,13 @@ instead and removes any such legacy entries automatically on session start.
 
 ## Uninstall
 
-    sh uninstall.sh            # removes the launcher + runtime (keeps your config)
-    sh uninstall.sh --purge    # also deletes ~/.pion (keys, sessions, sandbox profile)
+    sh ~/.pion/dist/uninstall.sh            # removes the launcher + runtime (keeps your config)
+    sh ~/.pion/dist/uninstall.sh --purge    # also deletes ~/.pion (keys, sessions, sandbox profile)
+
+A copy of `uninstall.sh` ships inside the installed runtime, so you don't
+need a checkout to uninstall — and it always matches the layout of the
+version you actually installed. (Running `sh uninstall.sh` from a checkout
+works too.)
 
 Plain uninstall removes the `pion` launcher and the installed runtime
 (`~/.pion/dist`) but keeps `~/.pion/agent` — reinstalling later picks your

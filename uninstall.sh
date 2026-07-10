@@ -1,10 +1,14 @@
 #!/bin/sh
-# Pion uninstaller — reverses install.sh. POSIX sh. Run from the repo root.
+# Pion uninstaller — reverses install.sh. POSIX sh. Run it from a checkout
+# (sh uninstall.sh) or from the installed runtime (sh ~/.pion/dist/uninstall.sh
+# — no checkout needed; a copy ships with every install). Deleting the dist
+# dir from within it is fine: the shell keeps the script's inode alive.
 #
 # By default it removes the `pion` launcher symlink and the installed runtime
 # (~/.pion/dist) but keeps your config (~/.pion/agent). It never touches your
 # ~/.pi (plain pi), and never uninstalls pi or context (those are shared,
-# general-purpose tools).
+# general-purpose tools). Installed with a custom $PION_DIST_DIR, $PION_BIN_DIR,
+# or $PION_AGENT_DIR? Pass the same values when uninstalling.
 #
 # Flags:
 #   --purge   also delete Pion's config dir (~/.pion) — your API keys, sessions,

@@ -66,7 +66,9 @@ DIST_OLD="$PION_DIST_DIR.old"
 echo "==> Building Pion runtime at $PION_DIST_DIR"
 rm -rf "$DIST_NEW" "$DIST_OLD"
 mkdir -p "$DIST_NEW"
-for item in bin lib extensions skills prompts templates \
+# uninstall.sh ships in the runtime so uninstalling never needs a checkout —
+# and always matches the layout of the version actually installed.
+for item in bin lib extensions skills prompts templates uninstall.sh \
             org-config.json package.json package-lock.json tsconfig.json; do
   cp -R "$PION_DIR/$item" "$DIST_NEW/$item"
 done
