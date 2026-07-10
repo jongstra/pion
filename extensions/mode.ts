@@ -76,7 +76,9 @@ export default function (pi: ExtensionAPI) {
         `Pion mode → ${target}. Restarting pi to ${target === "open" ? "load" : "unload"} websearch — the session resumes automatically…`,
         "info",
       );
-      requestRestart(ctx.cwd);
+      // Pass the session id so the launcher resumes THIS session (or starts
+      // fresh if it was never persisted) — never some older session.
+      requestRestart(ctx.cwd, ctx.sessionManager.getSessionId());
       ctx.shutdown();
     },
   });

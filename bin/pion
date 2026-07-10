@@ -138,16 +138,28 @@ while :; do
     console.log(getMode(cwd) === "open" && openModeAllowed(cwd) ? "open" : "restricted");
   ' 2>/dev/null || echo restricted)"
   CODE=0
-  # $RESUME is deliberately unquoted: empty on first launch, --continue after
-  # a mode-switch restart (word-splitting is wanted; it is never multi-word).
+  # $RESUME is deliberately unquoted: empty on first launch; after a
+  # mode-switch restart it is "--session <id>" (or "--continue" fallback) and
+  # the word-splitting is wanted — the id is sanitized to [A-Za-z0-9-] above.
   if [ "$MODE" = "open" ]; then
     "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
   else
     "$PI_BIN" --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
   fi
   if [ -f "$RESTART_MARKER" ]; then
+    # The marker holds the session id that was live at the mode switch.
+    # --session <id> resumes exactly that session — or starts FRESH if it was
+    # never persisted (a fresh session picks up settings.json defaults, e.g. a
+    # newly configured model). --continue would instead resume the most recent
+    # persisted session in this project: for an unsaved session that is some
+    # OLD conversation with a stale model. Empty marker: --continue fallback.
+    RESUME_ID="$(head -n1 "$RESTART_MARKER" 2>/dev/null | tr -cd 'A-Za-z0-9-')"
     rm -f "$RESTART_MARKER"
-    RESUME="--continue"
+    if [ -n "$RESUME_ID" ]; then
+      RESUME="--session $RESUME_ID"
+    else
+      RESUME="--continue"
+    fi
     continue
   fi
   exit "$CODE"

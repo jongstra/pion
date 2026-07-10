@@ -81,8 +81,18 @@ test("applyMode repairs damaged deny lists on reconcile", () => {
   assert.ok(readPi(cwd, "sandbox.json").filesystem.denyWrite.includes(".env"));
 });
 
-test("requestRestart writes the launcher marker", () => {
+test("requestRestart writes the session id into the launcher marker", () => {
+  const cwd = repo();
+  requestRestart(cwd, "0199c3a7-1111-2222-3333-444455556666");
+  assert.ok(existsSync(join(cwd, ".pi", "pion-restart")));
+  assert.equal(
+    readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"),
+    "0199c3a7-1111-2222-3333-444455556666\n",
+  );
+});
+
+test("requestRestart without a session id writes an empty marker (--continue fallback)", () => {
   const cwd = repo();
   requestRestart(cwd);
-  assert.ok(existsSync(join(cwd, ".pi", "pion-restart")));
+  assert.equal(readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"), "\n");
 });
