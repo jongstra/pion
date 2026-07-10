@@ -36,9 +36,18 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("mode", {
     description: "Show or switch Pion mode: /mode [open|restricted]",
     getArgumentCompletions: (prefix: string) =>
-      ["open", "restricted"]
-        .filter((m) => m.startsWith(prefix))
-        .map((m) => ({ value: m, label: m })),
+      [
+        {
+          value: "open",
+          label: "open",
+          description: "enable websearch (DuckDuckGo) — quick restart, session resumes",
+        },
+        {
+          value: "restricted",
+          label: "restricted",
+          description: "org default: no web access",
+        },
+      ].filter((m) => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
       const target = args?.trim();
       const current = getMode(ctx.cwd);

@@ -10,6 +10,7 @@
       "./extensions/provider.ts",
       "./extensions/mode.ts",
       "./extensions/menu-order.ts",
+      "./extensions/completion-chain.ts",
       "./extensions/context.ts",
       "./extensions/guard.ts",
       "./extensions/write-guard.ts",

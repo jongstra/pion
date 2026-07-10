@@ -1,5 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -114,38 +113,11 @@ function comboItems(s: string): { value: string; label: string; description?: st
   return [];
 }
 
-// pi's editor closes the completion popup after a Tab applies and never
-// reopens it on its own (only typed letters/backspace re-trigger). For
-// /context that made every Tab a dead end: after completing the command name
-// you don't see the subcommands, after completing a subcommand you don't see
-// the package names. pi's sanctioned fix is a custom editor component
-// (setEditorComponent + subclassing the exported CustomEditor — the same
-// class pi uses by default): after a Tab that leaves the input as
-// "/context " or "/context <sub> ", chain straight into the next completion
-// stage. Feature-detected: if a future pi pin renames the internal trigger,
-// this degrades to the Enter-opens-a-picker flow instead of breaking.
-class ContextChainEditor extends CustomEditor {
-  handleInput(data: string): void {
-    super.handleInput(data);
-    if (data !== "\t") return;
-    if (!/^\/context(?: \S+)? $/.test(this.getText())) return;
-    (this as unknown as { tryTriggerAutocomplete?: () => void }).tryTriggerAutocomplete?.();
-  }
-}
+// Tab-chaining between completion stages (command → subcommand → package)
+// lives in extensions/completion-chain.ts — it owns the editor component for
+// all of Pion.
 
 export default function (pi: ExtensionAPI) {
-  let editorInstalled = false;
-  pi.on("session_start", async (_event, ctx) => {
-    if (editorInstalled) return;
-    if (typeof (CustomEditor as unknown) !== "function") return;
-    const proto = CustomEditor.prototype as unknown as { tryTriggerAutocomplete?: unknown };
-    if (typeof proto.tryTriggerAutocomplete !== "function") return;
-    ctx.ui.setEditorComponent?.(
-      (tui, theme, keybindings) => new ContextChainEditor(tui, theme, keybindings),
-    );
-    editorInstalled = true;
-  });
-
   pi.registerCommand("context", {
     description:
       "Manage offline API docs the agent can read: /context install|add|remove|list|search|query …",
