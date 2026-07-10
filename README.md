@@ -326,10 +326,11 @@ Two ways to run the CLI (same vendored binary, same `~/.context` store):
 - **inside pion**: the `/context` command — works in **any mode, any repo**.
   Slash commands are user-typed and run outside the agent sandbox, so
   installs have your normal network access; the *agent* still can't install
-  anything (it only gets offline reads). Tab-complete a subcommand and press
-  Enter: `install`, `remove`, and `query` open a **picker list** (catalog
-  languages / your installed packages); typing instead also completes names
-  inline.
+  anything (it only gets offline reads). Completion chains: Tab on
+  `/context` shows the subcommands, Tab on a subcommand shows the package
+  list (catalog languages for `install`, installed packages for
+  `query`/`remove`) — `/context install typescript` is three Tabs. Enter on
+  a bare subcommand opens the same choice as a picker dialog instead.
 - **outside pion**: `pion-context` (installed next to `pion`) for shell use.
 
 Everyday use:
