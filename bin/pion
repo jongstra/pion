@@ -148,15 +148,17 @@ while :; do
   fi
   if [ -f "$RESTART_MARKER" ]; then
     # The marker holds the session id that was live at the mode switch.
-    # --session <id> resumes exactly that session — or starts FRESH if it was
-    # never persisted (a fresh session picks up settings.json defaults, e.g. a
-    # newly configured model). --continue would instead resume the most recent
-    # persisted session in this project: for an unsaved session that is some
-    # OLD conversation with a stale model. Empty marker: --continue fallback.
+    # --session-id <id> resumes exactly that session — or starts FRESH with
+    # that id if it was never persisted (a fresh session picks up
+    # settings.json defaults, e.g. a newly configured model). NOT --session:
+    # that flag hard-errors on unknown ids ("No session found matching …").
+    # And NOT --continue: it resumes the most recent persisted session in
+    # this project — for an unsaved session that is some OLD conversation
+    # with a stale model. Empty marker: --continue fallback.
     RESUME_ID="$(head -n1 "$RESTART_MARKER" 2>/dev/null | tr -cd 'A-Za-z0-9-')"
     rm -f "$RESTART_MARKER"
     if [ -n "$RESUME_ID" ]; then
-      RESUME="--session $RESUME_ID"
+      RESUME="--session-id $RESUME_ID"
     else
       RESUME="--continue"
     fi
