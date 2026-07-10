@@ -26,6 +26,32 @@ await SandboxManager.initialize(
   async ({ host }) => profile.network.allowedDomains.includes(host),
 );
 
+// Preflight: this suite drives the REAL OS sandbox, which cannot nest inside
+// another sandbox (agent harnesses, containers without userns). In that case
+// every command fails to even start — "blocked" checks pass coincidentally
+// and "allowed" checks fail, which reads like a profile regression but is
+// pure environment. Detect it and bail with a clear message instead.
+{
+  const wrappedProbe = await SandboxManager.wrapWithSandbox("true");
+  const probe = await new Promise((res) => {
+    const child = spawn("/bin/bash", ["-c", wrappedProbe], {
+      cwd: repo,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stderr.on("data", (d) => (out += d));
+    child.on("close", (code) => res({ code: code ?? 1, out }));
+  });
+  if (probe.code !== 0 && /RTM_NEWADDR|setting up uid map|No permissions to create/i.test(probe.out)) {
+    console.error(
+      "SKIP: the OS sandbox cannot start in this environment (nested sandbox/container):\n  " +
+        probe.out.trim().split("\n")[0] +
+        "\nRun the adversarial suite on a real host — results here would be meaningless.",
+    );
+    process.exit(0);
+  }
+}
+
 /**
  * @param {string} cmd
  * @returns {Promise<{code: number, out: string}>}
