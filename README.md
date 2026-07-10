@@ -18,6 +18,14 @@ pi login, custom models, or global skills — it uses its own endpoints
 (configured in `~/.pion/agent/`, see below) and Pion's bundled skills. That
 isolation is the point.
 
+**Contents:** [Requirements](#requirements) · [Install](#install) ·
+[Updating](#updating) · [Sessions](#sessions) ·
+[Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
+[Offline docs](#offline-documentation-lookup) ·
+[Threat model](#what-the-sandbox-does-and-does-not-protect-against) ·
+[Uninstall](#uninstall) · [Developing](#developing-pion) ·
+[Built on](#built-on)
+
 ## Requirements
 
 Pion needs **Node ≥ 22** and the binaries that power the sandbox: **ripgrep**
@@ -66,15 +74,12 @@ Notes:
   checkout — after installing you can move or delete the checkout. The flip
   side: edits to the checkout (or a `git pull`) do nothing until you re-run
   `sh install.sh` (see [Updating](#updating)).
-- Developing Pion itself? `PION_DIR=~/path/to/checkout pion` runs the
-  checkout in place (after `npm install` there) — edits take effect on the
-  next launch, no reinstall loop, same vendored pi.
 - `pion` sessions, trust decisions, and sandbox profile live under
   `~/.pion/agent`, separate from your `~/.pi` history.
 - `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
   (`pion --version` reports pi's version, not Pion's).
-- Verify on your machine any time: `npm install && npm test && npm run adversarial`
-  (in the checkout).
+- Hacking on Pion itself, or want to verify it on your machine? See
+  [Developing](#developing-pion).
 
 ## Updating
 
@@ -87,12 +92,12 @@ again and run `sh install.sh` — your config and sessions live in
 `~/.pion/agent` and are untouched.)
 
 Everything `install.sh` does is idempotent: it rebuilds `~/.pion/dist` with
-the pinned dependencies, re-links the launcher, seeds any config or doc
-packages you don't have yet (never overwriting ones you've edited), and warns
-with the exact command if your installed `pi` no longer matches the pin (it
-never upgrades a working `pi` on its own). The launcher self-heals the rest on
-every start: sandbox profiles — the global one and each repo's — are
-reconciled with the current org defaults while preserving grants you made.
+the pinned dependencies (pi and context are vendored inside, so version
+drift is impossible by construction), re-links the launchers, and seeds any
+config or doc packages you don't have yet (never overwriting ones you've
+edited). The launcher self-heals the rest on every start: sandbox profiles —
+the global one and each repo's — are reconciled with the current org
+defaults while preserving grants you made.
 
 One thing deliberately does **not** auto-propagate: your edited config files
 (`models.json`, `auth.json`, `settings.json`). If a new Pion version changes
@@ -245,9 +250,11 @@ into exfiltrating your data.
 `.pi/policy.json`: `{"allowOpenMode": false}`.
 
 Switching mode restarts pi under the hood: a running pi cannot load or unload
-launcher-passed extensions, so `pion` writes `.pi/pion-restart`, pi shuts
-down, and the launcher relaunches with the new extension set and resumes your
-session via `--continue` — a couple of seconds, same conversation.
+launcher-passed extensions, so `pion` writes `.pi/pion-restart` (carrying the
+live session's id), pi shuts down, and the launcher relaunches with the new
+extension set and resumes **exactly that session** — a couple of seconds,
+same conversation. If the session had no messages yet (nothing persisted),
+you get a fresh one instead, with your current `settings.json` defaults.
 
 One-off access to a specific URL in restricted mode doesn't need a mode switch:
 when the agent runs a command that names a URL (e.g. `curl https://host/…`),
@@ -445,12 +452,15 @@ config dir name from its own package.json (`piConfig.configDir`, default
 `.pi`) — but pi-sandbox hardcodes `.pi` independently, so flipping it in the
 vendored pi would split every repo into two dot-dirs (pi files in `.pion/`,
 sandbox profiles in `.pi/`). Pion therefore stays on the shared `.pi/`
-folder; revisit if upstream pi-sandbox adopts the configurable name. Pion's per-repo files (`pion.json`, `sandbox.json`,
-`policy.json`, the transient `pion-restart` marker) are visible to plain `pi`
-in that repo but inert there — vanilla pi loads none of them. Older Pion
-versions also wrote `packages` entries into `.pi/settings.json` (which plain
-pi *would* load); current Pion loads websearch via launcher `-e` flags
-instead and removes any such legacy entries automatically on session start.
+folder; revisit if upstream pi-sandbox adopts the configurable name.
+
+Sharing is harmless in practice: Pion's per-repo files (`pion.json`,
+`sandbox.json`, `policy.json`, the transient `pion-restart` marker) are
+visible to plain `pi` in that repo but inert there — vanilla pi loads none
+of them. Older Pion versions also wrote `packages` entries into
+`.pi/settings.json` (which plain pi *would* load); current Pion loads
+websearch via launcher `-e` flags instead and removes any such legacy
+entries automatically on session start.
 
 ## Uninstall
 
@@ -472,6 +482,23 @@ yourself. (Older Pion versions installed pi + context as npm globals; if
 yours came from that era and nothing else needs them:
 `npm rm -g @earendil-works/pi-coding-agent @neuledge/context`.) A Pion
 checkout, if you kept one, you delete by hand.
+
+## Developing Pion
+
+Work happens in the checkout; the installed runtime never changes until you
+re-run `install.sh`:
+
+    npm install                      # once — dev deps include the pinned pi
+    PION_DIR=$PWD pion               # run the checkout in place (edit → relaunch)
+    npm test                         # lib units + UX tests against the real pinned pi
+    npx tsc --noEmit                 # typecheck (run bare — don't pipe it)
+    npm run adversarial              # OS-sandbox drills — real host only
+    sh install.sh                    # deploy your changes to ~/.pion/dist
+
+[`CLAUDE.md`](CLAUDE.md) documents the invariants that are easy to break
+(extension ordering, the single editor-component owner, why dist installs
+with `--omit=peer`, the completion keystroke-path rule) and the pi pin-bump
+checklist — read it before touching `extensions/` or `bin/pion`.
 
 ## Built on
 
