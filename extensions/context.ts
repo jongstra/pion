@@ -127,30 +127,32 @@ export default function (pi: ExtensionAPI) {
       // popup stays open while typing/arrowing, and ONE Tab completes
       // everything. Keep plain entries at the empty prefix (discoverability)
       // and for free-form subcommands.
+      const plain = (s: string) => ({
+        value: s === "list" ? s : s + " ",
+        label: s,
+        description: SUBCOMMAND_HELP[s].blurb,
+      });
+      // Combos when the pool has entries, a documented plain entry otherwise
+      // (fresh machine: nothing to remove/query yet; everything installed:
+      // nothing left to install).
+      const orPlain = (s: string) => {
+        const combos = comboItems(s);
+        return combos.length > 0 ? combos : [plain(s)];
+      };
       if (rest.length === 0 && !prefix.endsWith(" ")) {
         if (head === "") {
-          return SUBCOMMANDS.map((s) => ({
-            value: s === "list" ? s : s + " ",
-            label: s,
-            description: SUBCOMMAND_HELP[s].blurb,
-          }));
+          // The empty-prefix popup leads with installable packages: a Tab on
+          // a bare "install " entry would strand (no popup reopen after an
+          // apply), so there is no such entry — the packages ARE the menu,
+          // management verbs first.
+          return [
+            ...orPlain("install"),
+            ...["add", "browse", "list"].map(plain),
+            ...orPlain("remove"),
+            ...orPlain("query"),
+          ];
         }
-        const items: { value: string; label: string; description?: string }[] = [];
-        for (const s of SUBCOMMANDS.filter((s) => s.startsWith(head))) {
-          const pool = comboItems(s);
-          items.push(
-            ...(pool.length > 0
-              ? pool
-              : [
-                  {
-                    value: s === "list" ? s : s + " ",
-                    label: s,
-                    description: SUBCOMMAND_HELP[s].blurb,
-                  },
-                ]),
-          );
-        }
-        return items;
+        return SUBCOMMANDS.filter((s) => s.startsWith(head)).flatMap(orPlain);
       }
       // Package-name completion: installed set for remove/query, catalog for
       // install. Values carry the full "subcommand name" (the editor replaces
