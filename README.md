@@ -3,24 +3,22 @@
 Org-internal distribution of the [Pi](https://pi.dev) coding agent:
 sandboxed, restricted-by-default, preconfigured for the org LLM endpoint.
 
-**`pi` stays vanilla. `pion` is the safe harness — with its own pi inside.**
-Installing Pion puts a self-contained runtime at `~/.pion/dist` with a
-**pinned copy of pi vendored into it**; the `pion` command runs that copy —
-never whatever `pi` you have via npm or brew — with the Pion package loaded
-(sandbox, modes, secret guard, org provider, skills) **in its own isolated
-config dir** (`~/.pion/agent`). Your personal pi — the binary, and
-everything in `~/.pi/agent`: settings, installed packages, skills, auth,
-models — is never executed, read, or written by Pion. On org machines the
-rule is simple: **use `pion`, not `pi`** — plain `pi` is the unrestricted
-upstream tool, and you don't even need one installed to use `pion`.
+**`pion` is self-contained.** Installing it builds a runtime at
+`~/.pion/dist` with a **pinned copy of pi vendored inside**, plus the
+sandbox, mode toggle, secret guard, org provider, and offline-docs tooling —
+all running against Pion's own config dir (`~/.pion/agent`). Everything
+security-relevant is pinned and reviewed together, and there is nothing else
+to install: no pi required.
 
-Because Pion runs its own pi from its own config home, anything you
-installed into your personal pi (including `pi-native-search`) stays there
-and does **not** load under `pion`. You keep websearch in plain `pi`; `pion`
-restricted mode is genuinely websearch-free. The tradeoff: `pion` doesn't
-inherit your personal pi login, custom models, or global skills — it uses
-its own endpoints (configured in `~/.pion/agent/`, see below) and Pion's
-bundled skills. That isolation is the point.
+**Already use pi? It stays vanilla.** `pion` never executes, reads, or
+writes your personal pi — not the npm/brew binary, not `~/.pi/agent`
+(settings, packages, skills, auth, models). Nothing leaks in either
+direction: what you installed into plain pi (websearch included) does not
+load under `pion`, so restricted mode is genuinely websearch-free — and
+`pion` doesn't inherit your pi login, custom models, or global skills; it
+uses its own endpoints (see below) and bundled skills. That isolation is the
+point. On org machines the rule is simple: **use `pion`, not `pi`** — plain
+`pi` is the unrestricted upstream tool.
 
 **Contents:** [Requirements](#requirements) · [Install](#install) ·
 [Updating](#updating) · [Sessions](#sessions) ·
