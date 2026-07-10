@@ -7,7 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // (ui.addAutocompleteProvider wraps the autocomplete provider); the sort is
 // stable, so everything not listed keeps pi's original order after the
 // leaders. Org-tunable: edit TOP.
-const TOP = ["model", "mode", "context", "compact", "hotkeys", "scoped-models"];
+const TOP = ["mode", "context", "model", "compact", "hotkeys"];
 
 type Suggestions = { items: { label: string }[]; prefix: string } | null | undefined;
 interface ProviderLike {

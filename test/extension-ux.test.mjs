@@ -119,13 +119,12 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
   );
   const wrapped = wrap(base);
   const res = await wrapped.getSuggestions(["/"], 0, 1, {});
-  assert.deepEqual(res.items.slice(0, 6).map((i) => i.label), [
-    "model",
+  assert.deepEqual(res.items.slice(0, 5).map((i) => i.label), [
     "mode",
     "context",
+    "model",
     "compact",
     "hotkeys",
-    "scoped-models",
   ]);
   const typed = await wrapped.getSuggestions(["/set"], 0, 4, {});
   assert.equal(typed.items[0].label, "settings", "fuzzy ranking wins once letters are typed");
