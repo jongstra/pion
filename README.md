@@ -326,10 +326,10 @@ Two ways to run the CLI (same vendored binary, same `~/.context` store):
 - **inside pion**: the `/context` command — works in **any mode, any repo**.
   Slash commands are user-typed and run outside the agent sandbox, so
   installs have your normal network access; the *agent* still can't install
-  anything (it only gets offline reads). Tab completion offers full commands
-  — catalog languages for `install`, your installed packages for
-  `query`/`remove` — keep typing to filter, one Tab completes the whole
-  argument, and Enter on a bare subcommand shows its usage.
+  anything (it only gets offline reads). Tab-complete a subcommand and press
+  Enter: `install`, `remove`, and `query` open a **picker list** (catalog
+  languages / your installed packages); typing instead also completes names
+  inline.
 - **outside pion**: `pion-context` (installed next to `pion`) for shell use.
 
 Everyday use:
@@ -348,9 +348,10 @@ you get the latest the registry has.
 Managing doc coverage is the user's one job here (the agent does the
 querying), so the primary route is by name, no research required:
 
-1. **The catalog** — `/context install <tab>` lists languages and tools
-   Pion knows how to set up (python, go, rust, node, typescript, csharp,
-   react, kubernetes, …); each resolves to a maintained, known-good recipe:
+1. **The catalog** — `/context install` + Enter opens a picker of languages
+   and tools Pion knows how to set up (python, go, rust, java, node,
+   typescript, csharp, react, vue, kubernetes, …); each resolves to a
+   maintained, known-good recipe. Or skip the picker:
 
        /context install typescript         # one command, done
 

@@ -119,40 +119,17 @@ export default function (pi: ExtensionAPI) {
       "Manage offline API docs the agent can read: /context install|add|remove|list|browse|query …",
     getArgumentCompletions: (prefix: string) => {
       const [head = "", ...rest] = prefix.split(/\s+/);
-      // Still typing the subcommand. pi's editor cannot reopen a popup after
-      // a completion is applied (space and Tab are dead there; only letters
-      // and backspace re-trigger), so a two-stage subcommand→package flow
-      // strands the user after the first Tab. Instead, expand subcommands
-      // with enumerable arguments into full "subcommand package" combos: the
-      // popup stays open while typing/arrowing, and ONE Tab completes
-      // everything. Keep plain entries at the empty prefix (discoverability)
-      // and for free-form subcommands.
-      const plain = (s: string) => ({
-        value: s === "list" ? s : s + " ",
-        label: s,
-        description: SUBCOMMAND_HELP[s].blurb,
-      });
-      // Combos when the pool has entries, a documented plain entry otherwise
-      // (fresh machine: nothing to remove/query yet; everything installed:
-      // nothing left to install).
-      const orPlain = (s: string) => {
-        const combos = comboItems(s);
-        return combos.length > 0 ? combos : [plain(s)];
-      };
+      // Clean two-stage flow: the popup lists subcommands (with blurbs);
+      // package names appear at the argument stage. pi's editor cannot
+      // reopen a popup after a Tab applies, so the stranded state after
+      // tab-completing a subcommand is handled by the HANDLER: Enter on a
+      // bare install/remove/query opens a native picker list instead.
       if (rest.length === 0 && !prefix.endsWith(" ")) {
-        if (head === "") {
-          // The empty-prefix popup leads with installable packages: a Tab on
-          // a bare "install " entry would strand (no popup reopen after an
-          // apply), so there is no such entry — the packages ARE the menu,
-          // management verbs first.
-          return [
-            ...orPlain("install"),
-            ...["add", "browse", "list"].map(plain),
-            ...orPlain("remove"),
-            ...orPlain("query"),
-          ];
-        }
-        return SUBCOMMANDS.filter((s) => s.startsWith(head)).flatMap(orPlain);
+        return SUBCOMMANDS.filter((s) => s.startsWith(head)).map((s) => ({
+          value: s === "list" ? s : s + " ",
+          label: s,
+          description: SUBCOMMAND_HELP[s].blurb,
+        }));
       }
       // Package-name completion: installed set for remove/query, catalog for
       // install. Values carry the full "subcommand name" (the editor replaces
@@ -172,14 +149,10 @@ export default function (pi: ExtensionAPI) {
         );
         return;
       }
-      // Submitting a subcommand without its arguments shows usage instead of
-      // a CLI error — the completion popup cannot reopen after a Tab, so
-      // Enter on a bare subcommand is where users land when unsure.
       const [sub, ...subArgs] = argv;
       const help = SUBCOMMAND_HELP[sub];
-      const missingArgs =
-        (sub === "query" && subArgs.length < 2) || (sub !== "query" && subArgs.length === 0);
-      if (help?.usage && missingArgs) {
+      const showUsage = () => {
+        if (!help?.usage) return;
         const installed = installedPackages();
         ctx.ui.notify(
           help.usage
@@ -187,6 +160,44 @@ export default function (pi: ExtensionAPI) {
             .replace("{catalog}", CATALOG.map((e) => e.names[0]).join(", ") || "(none)"),
           "info",
         );
+      };
+      // Enter on a bare install/remove/query opens a native picker: the
+      // completion popup cannot reopen after a Tab applies, so this is where
+      // tab-completing a subcommand lands. Cancelling (or a UI-less mode,
+      // where select resolves undefined) falls back to usage text. The
+      // picked values feed argv so the normal run path below applies.
+      if (sub === "install" && subArgs.length === 0) {
+        const installed = new Set(installedPackages().map((p) => p.replace(/@.*$/, "")));
+        const pool = CATALOG.filter((e) => !installed.has(e.installName));
+        if (pool.length === 0) {
+          ctx.ui.notify(
+            "Everything in the catalog is installed. Registry packages: " +
+              `/context install <ecosystem>/<name> — index: ${REGISTRY_URL}`,
+            "info",
+          );
+          return;
+        }
+        const choice = await ctx.ui.select(
+          "Install offline docs (for the agent to query)",
+          pool.map((e) => `${e.names[0]} — ${e.blurb}`),
+        );
+        if (!choice) return showUsage();
+        subArgs.push(choice.split(" — ")[0]);
+      } else if (sub === "remove" && subArgs.length === 0) {
+        const choice = await ctx.ui.select("Remove doc package", installedPackages());
+        if (!choice) return showUsage();
+        subArgs.push(choice);
+      } else if (sub === "query" && subArgs.length < 2) {
+        const pkg =
+          subArgs[0] ?? (await ctx.ui.select("Query docs of", installedPackages()));
+        if (!pkg) return showUsage();
+        const topic = await ctx.ui.input("Search topic", "e.g. asyncio task groups");
+        if (!topic) return showUsage();
+        subArgs.length = 0;
+        subArgs.push(pkg, topic);
+      } else if (help?.usage && subArgs.length === 0 && sub !== "list") {
+        // Free-form subcommands (browse, add): nothing to enumerate — teach.
+        showUsage();
         return;
       }
       if (!existsSync(CONTEXT_BIN)) {
@@ -199,11 +210,16 @@ export default function (pi: ExtensionAPI) {
       }
       // Catalog names translate to their pinned recipes: `install python`
       // runs the known-good source build — users install by language name,
-      // never by researching a git URL.
-      let runArgs = argv;
+      // never by researching a git URL. (subArgs may have come from the
+      // picker above, so rebuild the arg list rather than reusing argv.)
+      let runArgs = [sub, ...subArgs];
+      let catalogResolved = false;
       if (sub === "install") {
         const entry = resolveCatalog(CATALOG, subArgs[0] ?? "");
-        if (entry) runArgs = entry.args;
+        if (entry) {
+          runArgs = entry.args;
+          catalogResolved = true;
+        }
       }
       // Source builds can take minutes; announce start, then report the tail.
       ctx.ui.notify(
@@ -223,7 +239,7 @@ export default function (pi: ExtensionAPI) {
           // name, so languages/tools usually miss there.)
           const missed =
             (sub === "browse" && /No packages found/i.test(out)) ||
-            (sub === "install" && code !== 0 && runArgs === argv);
+            (sub === "install" && code !== 0 && !catalogResolved);
           if (missed) {
             const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
             const catalogHit = resolveCatalog(CATALOG, subArgs[0] ?? "");
@@ -238,7 +254,7 @@ export default function (pi: ExtensionAPI) {
             }
             if (!catalogHit && local.length === 0) {
               tail +=
-                "\nNot in Pion's catalog (/context install <tab> lists it), and the registry" +
+                "\nNot in Pion's catalog (bare '/context install' lists it), and the registry" +
                 "\nsearch can miss packages that do exist — check the full index by name:" +
                 `\n  ${REGISTRY_URL}` +
                 "\n(found one? /context install <ecosystem>/<name>, e.g. install npm/playwright)" +
