@@ -46,7 +46,8 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
     usage:
       "Usage: /context browse <name>   (a library name: react, fastapi, npm/next …)\n" +
       "For languages, try the catalog first: /context install <tab>\n" +
-      `Registry index: ${REGISTRY_URL}`,
+      "The search can miss packages that do exist — the full index is at\n" +
+      `${REGISTRY_URL}`,
   },
   add: {
     blurb: "index docs from a git repo or llms.txt website",
@@ -235,9 +236,10 @@ export default function (pi: ExtensionAPI) {
             }
             if (!catalogHit && local.length === 0) {
               tail +=
-                "\nNot in Pion's catalog (/context install <tab> lists it). The registry indexes" +
-                "\nlibraries by package name (react, fastapi, npm/next) — full index:" +
+                "\nNot in Pion's catalog (/context install <tab> lists it), and the registry" +
+                "\nsearch can miss packages that do exist — check the full index by name:" +
                 `\n  ${REGISTRY_URL}` +
+                "\n(found one? /context install <ecosystem>/<name>, e.g. install npm/playwright)" +
                 "\nAnything else can be added from a docs repo: Enter on '/context add' shows how.";
             }
           }

@@ -5,20 +5,41 @@
 # Format (pipe-separated):  names | blurb | context CLI arguments
 #   names  comma-separated aliases, first one is canonical
 #   blurb  one line shown in /context install tab-completion
-#   args   passed to the vendored context CLI verbatim (add = source build,
-#          which clones the repo — first install can take minutes; install =
-#          pre-built registry package)
+#   args   passed to the vendored context CLI verbatim: `install` fetches a
+#          pre-built registry package (fast); `add` builds from source
+#          (clones the repo — first install can take minutes)
 #
-# Orgs: extend freely. Verify a recipe before adding it (repo + --path exist
-# on --tag). The default auto-installed set lives in context-packages.txt and
-# should stay a subset of this file.
+# Orgs: extend freely. Verify a recipe before adding it: registry ids must
+# actually install (the hosted search/index can disagree — test, don't
+# browse), and source recipes need repo + --path to exist on --tag. The full
+# registry index: https://github.com/neuledge/context/tree/main/registry
+# (npm/pip also cover 100+ libraries not listed here — install them directly
+# as e.g. `install npm/playwright`.) Maven ids are indexed but currently do
+# not resolve on the hosted server — excluded until that works.
+# The default auto-installed set lives in context-packages.txt and should
+# stay a subset of this file.
+#
+# --- languages ---
 python, py | official Python language + stdlib docs | add https://github.com/python/cpython --path Doc --name python/docs --tag main
 go, golang | official Go language docs | add https://github.com/golang/website --path _content --name go/docs --tag master
 rust | The Rust Programming Language book | add https://github.com/rust-lang/book --path src --name rust/book --tag main
+java, jdk | official Java SE + JDK docs (pre-built) | install java/java
 node, nodejs, javascript, js | official Node.js API docs | add https://github.com/nodejs/node --path doc/api --name node/docs --tag main
-typescript, ts | official TypeScript handbook + reference | add https://github.com/microsoft/TypeScript-Website --path packages/documentation/copy/en --name typescript/docs --tag v2
+typescript, ts | official TypeScript docs (pre-built) | install npm/typescript
 csharp, c#, dotnet | official C# docs (.NET docs, C# section) | add https://github.com/dotnet/docs --path docs/csharp --name csharp/docs --tag main
-react | React docs (pre-built registry package) | install npm/react
+elixir | official Elixir docs (pre-built) | install hex/elixir
+#
+# --- frameworks + libraries ---
+react | React docs (pre-built) | install npm/react
+vue | Vue.js docs (pre-built) | install npm/vue
+svelte | Svelte docs (pre-built) | install npm/svelte
+angular | Angular docs (pre-built) | install npm/angular
+next, nextjs | Next.js docs (pre-built) | install npm/next
+express | Express docs (pre-built) | install npm/express
+django | Django docs (pre-built) | install pip/django
+fastapi | FastAPI docs (pre-built) | install pip/fastapi
+flask | Flask docs (pre-built) | install pip/flask
+pydantic | Pydantic docs (pre-built) | install pip/pydantic
 pandas | pandas user guide + API docs | add https://github.com/pandas-dev/pandas --path doc/source --name pip/pandas --tag main
 kubernetes, k8s | official Kubernetes docs | add https://github.com/kubernetes/website --path content/en/docs --name kubernetes/docs --tag main
 helm | official Helm docs | add https://github.com/helm/helm-www --path docs --name helm/docs --tag main

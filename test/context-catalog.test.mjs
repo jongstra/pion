@@ -47,11 +47,17 @@ test("loadCatalog returns [] for a missing file and skips malformed lines", () =
 
 test("the shipped catalog parses and covers the org seed set", () => {
   const cat = loadCatalog(PKG_ROOT);
-  assert.ok(cat.length >= 6, "shipped catalog should have entries");
+  assert.ok(cat.length >= 15, "shipped catalog should have entries");
   for (const name of ["python", "go", "rust", "kubernetes", "helm", "pandas"]) {
     assert.ok(resolveCatalog(cat, name), `${name} missing from shipped catalog`);
+  }
+  // registry-backed language entries (install formats verified against the
+  // hosted server: java/, hex/, npm/, pip/)
+  for (const name of ["java", "elixir", "typescript", "vue", "django"]) {
+    assert.equal(resolveCatalog(cat, name)?.args[0], "install", `${name} should be registry-backed`);
   }
   // aliases work
   assert.equal(resolveCatalog(cat, "js"), resolveCatalog(cat, "node"));
   assert.equal(resolveCatalog(cat, "k8s"), resolveCatalog(cat, "kubernetes"));
+  assert.equal(resolveCatalog(cat, "jdk"), resolveCatalog(cat, "java"));
 });
