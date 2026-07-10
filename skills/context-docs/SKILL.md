@@ -25,12 +25,13 @@ Doc queries are local SQLite lookups (sub-10ms, offline). Always prefer them ove
    `context query 'python/docs@main' 'asyncio task groups'`.
 
 3. If the library has no installed doc package, do NOT try to install it
-   yourself in restricted mode — `context install` reaches an external
-   registry that is not allowlisted, so it fails silently. Instead tell the
-   user to run it outside the sandbox (plain `pi` or a normal shell):
-   `context install pip/<lib>` / `context install npm/<lib>` (registry) or
-   `context add <git-url>` (from source). Committed `.db` files in the repo
-   also work offline. Once a package is installed, querying works here
-   offline, including in restricted mode.
+   yourself — `context install` reaches an external registry that is not
+   allowlisted in the sandbox, so it fails silently. Instead tell the user to
+   type the slash command `/context install pip/<lib>` (or `npm/<lib>`), or
+   `/context add <git-url>` for sources the registry lacks — it runs outside
+   the sandbox with their normal network access, in any mode. (Outside pion,
+   `pion-context` is the same CLI.) Committed `.db` files in the repo also
+   work offline. Once a package is installed, querying works here offline,
+   including in restricted mode.
 
 Never invent APIs for a library that has an installed doc package.

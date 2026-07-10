@@ -9,6 +9,7 @@
     "extensions": [
       "./extensions/provider.ts",
       "./extensions/mode.ts",
+      "./extensions/context.ts",
       "./extensions/guard.ts",
       "./extensions/write-guard.ts",
       "./extensions/read-guard.ts",
@@ -23,16 +24,14 @@
     "adversarial": "node test/adversarial.mjs"
   },
   "dependencies": {
+    "@earendil-works/pi-coding-agent": "0.80.3",
+    "@neuledge/context": "1.2.0",
     "pi-sandbox": "0.4.3",
     "pi-native-search": "0.1.0",
     "@carderne/sandbox-runtime": "0.0.49"
   },
   "bundledDependencies": ["pi-sandbox", "pi-native-search", "@carderne/sandbox-runtime"],
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
-  },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "0.80.3",
     "@types/node": "^24",
     "typescript": "^5.9.0"
   }

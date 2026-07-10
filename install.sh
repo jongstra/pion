@@ -2,17 +2,17 @@
 # Pion bootstrap — builds the Pion runtime from this checkout and installs it.
 # Linux / macOS / WSL2. POSIX sh. Run from the repo root: sh install.sh
 #
-# Model: plain `pi` stays vanilla; the `pion` command launches the sandboxed
-# org harness (pi -e ~/.pion/dist). The runtime is COPIED to ~/.pion/dist —
-# after installing you can move or delete this checkout. Updating = git pull
-# here, then re-run sh install.sh (edits to the checkout do NOT take effect
-# until you do). For development, PION_DIR=<checkout> pion runs the checkout
-# in place instead (needs `npm install` there). Nothing is registered in pi's
-# global settings. Optional: set PION_REGISTRY to install packages from an
+# Model: the runtime is COPIED to ~/.pion/dist with its own pinned pi and
+# context vendored inside (package.json dependencies — single source of
+# truth). Nothing is installed globally and any pi/context you have via
+# npm/brew stays untouched and unused by pion. After installing you can move
+# or delete this checkout. Updating = git pull here, then re-run sh install.sh
+# (edits to the checkout do NOT take effect until you do). For development,
+# PION_DIR=<checkout> pion runs the checkout in place instead (needs
+# `npm install` there). Optional: set PION_REGISTRY to install from an
 # internal npm mirror.
 set -eu
 
-CONTEXT_VERSION="1.2.0"
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 
 if ! command -v node >/dev/null 2>&1; then
@@ -28,38 +28,26 @@ fi
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
 
-# The pi pin lives in package.json (devDependencies) — single source of truth.
-PI_VERSION="$(node -p 'require(process.argv[1] + "/package.json").devDependencies["@earendil-works/pi-coding-agent"]' "$PION_DIR")"
-
-if ! command -v pi >/dev/null 2>&1; then
-  echo "==> Installing pi ${PI_VERSION}"
-  # shellcheck disable=SC2086
-  npm install -g ${PION_REGISTRY:+--registry "$PION_REGISTRY"} "@earendil-works/pi-coding-agent@${PI_VERSION}"
+# Older Pion versions installed pi and context as npm globals; pion now runs
+# its own vendored copies and never uses the globals. Mention leftovers once
+# so nobody wonders what they are — but never remove them (they may be the
+# user's own tools).
+if command -v pi >/dev/null 2>&1; then
+  echo "NOTE: a global 'pi' is on your PATH. Pion no longer uses it (it vendors its own"
+  echo "      pinned copy). If nothing else needs it: npm rm -g @earendil-works/pi-coding-agent"
 fi
-if ! command -v context >/dev/null 2>&1; then
-  echo "==> Installing context ${CONTEXT_VERSION}"
-  # shellcheck disable=SC2086
-  npm install -g ${PION_REGISTRY:+--registry "$PION_REGISTRY"} "@neuledge/context@${CONTEXT_VERSION}"
+if command -v context >/dev/null 2>&1; then
+  echo "NOTE: a global 'context' is on your PATH. Pion no longer uses it (it vendors its own"
+  echo "      pinned copy). If nothing else needs it: npm rm -g @neuledge/context"
 fi
-
-# A pre-existing pi of a different version is kept (we never touch a working
-# install), but the pin is load-bearing — Pion's extensions and its pi-sandbox
-# regression tests are verified against exactly this version. So warn loudly.
-INSTALLED_PI="$(pi --version 2>/dev/null || echo unknown)"
-case "$INSTALLED_PI" in
-  *"$PI_VERSION"*) ;;
-  *)
-    echo "WARNING: installed pi reports '$INSTALLED_PI' but Pion is pinned to $PI_VERSION." >&2
-    echo "         Pion is only tested against the pin. Align with:" >&2
-    echo "         npm i -g @earendil-works/pi-coding-agent@$PI_VERSION" >&2
-    ;;
-esac
 
 # Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
 # checkout. Staged build + swap keeps the old runtime intact if npm ci fails,
 # and the dist path stays stable across updates (materialized sandbox profiles
-# embed its skills/ path). Only runtime deps are installed (--omit=dev): the
-# pi APIs extensions import are aliased to the running pi by pi's own loader.
+# embed its path). --omit=dev skips dev tooling; --omit=peer skips the
+# never-executed pi that pi-native-search/pi-sandbox declare as peers — at
+# runtime pi's loader aliases those imports to the running (vendored) pi, so
+# peers are literally "provided by the environment" here.
 PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
 DIST_NEW="$PION_DIST_DIR.new"
 DIST_OLD="$PION_DIST_DIR.old"
@@ -72,16 +60,29 @@ for item in bin lib extensions skills prompts templates uninstall.sh \
             org-config.json package.json package-lock.json tsconfig.json; do
   cp -R "$PION_DIR/$item" "$DIST_NEW/$item"
 done
-echo "==> Installing Pion's pinned runtime dependencies"
-(cd "$DIST_NEW" && npm ci --omit=dev --no-audit --no-fund --loglevel=error \
+echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + context)"
+(cd "$DIST_NEW" && npm ci --omit=dev --omit=peer --no-audit --no-fund --loglevel=error \
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
+
+# BUILD_INFO answers "what Pion am I running?" — pion --version reports pi's
+# version, not Pion's. Best-effort: a tarball without .git still installs.
+{
+  echo "version: $(node -p 'require(process.argv[1] + "/package.json").version' "$PION_DIR")"
+  echo "commit: $(git -C "$PION_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "$DIST_NEW/BUILD_INFO"
+
 [ -d "$PION_DIST_DIR" ] && mv "$PION_DIST_DIR" "$DIST_OLD"
 mv "$DIST_NEW" "$PION_DIST_DIR"
 rm -rf "$DIST_OLD"
 
-echo "==> Linking pion launcher into $BIN_DIR"
+echo "==> Linking pion + pion-context into $BIN_DIR"
 mkdir -p "$BIN_DIR"
 ln -sf "$PION_DIST_DIR/bin/pion" "$BIN_DIR/pion"
+# pion-context = the vendored context CLI for use outside pion sessions
+# (inside them, /context does the same). Namespaced so it can never shadow a
+# personal `context` install.
+ln -sf "$PION_DIST_DIR/node_modules/.bin/context" "$BIN_DIR/pion-context"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "NOTE: $BIN_DIR is not in your PATH — add it to your shell profile." >&2 ;;
@@ -148,9 +149,10 @@ done
 # with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos, so the first
 # run can take a few minutes and needs github.com (or your org's mirror).
 DOCS_FILE="$PION_DIST_DIR/templates/context-packages.txt"
+CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
 if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
   echo "==> Installing offline doc packages from templates/context-packages.txt"
-  INSTALLED_DOCS="$(context list 2>/dev/null || true)"
+  INSTALLED_DOCS="$("$CONTEXT_BIN" list 2>/dev/null || true)"
   while IFS= read -r entry; do
     case "$entry" in ""|"#"*) continue ;; esac
     # Name as `context list` shows it: the --name value for `add` entries,
@@ -165,17 +167,29 @@ if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
     fi
     echo "    context $entry"
     # shellcheck disable=SC2086
-    context $entry >/dev/null 2>&1 || \
-      echo "    WARNING: '$pkg' failed — retry later with: context $entry" >&2
+    "$CONTEXT_BIN" $entry >/dev/null 2>&1 || \
+      echo "    WARNING: '$pkg' failed — retry later with: pion-context $entry" >&2
   done < "$DOCS_FILE"
 fi
 
 echo "==> Sanity checks"
-pi --version
-context --version
+"$PION_DIST_DIR/node_modules/.bin/pi" --version
+"$CONTEXT_BIN" --version
 "$BIN_DIR/pion" --version
+cat "$PION_DIST_DIR/BUILD_INFO"
 
 echo "==> Done. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
-echo "    (plain 'pi' remains your unmodified upstream pi, using ~/.pi/agent)"
+echo "    (any pi/context you have via npm or brew stays untouched — pion runs its own pinned copies)"
 echo "    Pion runs from $PION_DIST_DIR — this checkout may be moved or deleted."
 echo "    To update later: git pull in the checkout, then re-run sh install.sh."
+echo
+# Offline API docs make the agent's code sturdier: it looks up real signatures
+# instead of guessing them. Show what's covered so users don't go searching.
+echo "==> Offline API docs available to the agent (queried locally, no egress):"
+"$CONTEXT_BIN" list 2>/dev/null | sed 's/^/    /' || echo "    (none yet)"
+echo "    Add more (any language/library — installed once, available in every repo):"
+echo "      inside pion:  /context install <name>   e.g. /context install npm/react"
+echo "      outside pion: pion-context install <name>"
+echo "    Discover names: /context browse <name>, or browse the registry online:"
+echo "      https://github.com/neuledge/context/tree/main/registry"
+echo "    Not in the registry? /context add <git-url|llms.txt-url> works too."

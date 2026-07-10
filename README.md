@@ -46,12 +46,15 @@ warns; escalate to IT.
     git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion && cd pion
     sh install.sh
 
-The bootstrap installs pi + context if missing (from `$PION_REGISTRY` when
-set), **copies the Pion runtime to `~/.pion/dist`** (override with
-`$PION_DIST_DIR`) with its pinned dependencies, links `pion` into
-`~/.local/bin` (override with `$PION_BIN_DIR`), and writes the restricted
-sandbox profile into Pion's own config dir (`~/.pion/agent`, override with
-`$PION_AGENT_DIR`). It does not touch `~/.pi` at all.
+The bootstrap **copies the Pion runtime to `~/.pion/dist`** (override with
+`$PION_DIST_DIR`) with **its own pinned pi and context vendored inside**
+(fetched from `$PION_REGISTRY` when set), links `pion` and `pion-context`
+into `~/.local/bin` (override with `$PION_BIN_DIR`), and writes the
+restricted sandbox profile into Pion's own config dir (`~/.pion/agent`,
+override with `$PION_AGENT_DIR`). It does not touch `~/.pi` at all — and it
+neither uses nor modifies any `pi`/`context` you have via npm or brew: pion
+always runs its own pinned copies (inside pion sessions they shadow PATH, so
+the tested configuration is enforced, not advised).
 
 Then configure your endpoint + key (see below) and run `pion`.
 
@@ -65,9 +68,11 @@ Notes:
   `sh install.sh` (see [Updating](#updating)).
 - Developing Pion itself? `PION_DIR=~/path/to/checkout pion` runs the
   checkout in place (after `npm install` there) — edits take effect on the
-  next launch, no reinstall loop.
+  next launch, no reinstall loop, same vendored pi.
 - `pion` sessions, trust decisions, and sandbox profile live under
   `~/.pion/agent`, separate from your `~/.pi` history.
+- `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
+  (`pion --version` reports pi's version, not Pion's).
 - Verify on your machine any time: `npm install && npm test && npm run adversarial`
   (in the checkout).
 
@@ -298,61 +303,77 @@ models from the most common self-inflicted failures:
 
 ## Offline documentation lookup
 
-Pion bundles a **local, offline** docs tool (`context`) so the agent looks up
-real library APIs instead of guessing. Doc packages are portable SQLite files;
-a query is a local read the agent runs through bash inside the sandbox — **no
-network**, so it works in restricted mode. A bundled skill tells the agent to
-consult it before using an unfamiliar API, so once packages are present the
-agent uses them on its own.
+Pion vendors a **local, offline** docs tool (`context`, pinned inside
+`~/.pion/dist`) so the agent looks up **real library APIs instead of guessing
+them** — that's the whole point of installing doc packages: the model reads
+actual signatures and semantics for your language/framework and produces more
+robust code. Doc packages are portable SQLite files; a query is a local read
+the agent runs through bash inside the sandbox — **no network**, so it works
+in restricted mode. A bundled skill tells the agent to consult it before
+using an unfamiliar API, so once packages are present the agent uses them on
+its own.
 
-`install.sh` installs the `context` CLI (the `pion` launcher does not) and
-seeds a **default doc set** from
+`install.sh` seeds a **default doc set** from
 [`templates/context-packages.txt`](templates/context-packages.txt): Python,
-Go, Rust, pandas, Kubernetes, and Helm (~60 MB total). Edit that file to
-match your org's stack, or skip the step with `PION_SKIP_DOC_PACKAGES=1`.
-Already-installed packages are never touched, and a failed entry only warns —
-re-run `sh install.sh` to retry.
+Go, Rust, pandas, Kubernetes, and Helm (~60 MB total), and prints the
+installed list when it finishes so you know what's already covered. Edit that
+file to match your org's stack, or skip the step with
+`PION_SKIP_DOC_PACKAGES=1`. Already-installed packages are never touched, and
+a failed entry only warns — re-run `sh install.sh` to retry.
 
-Everyday use, offline / restricted-mode friendly:
+Two ways to run the CLI (same vendored binary, same `~/.context` store):
 
-    context list                                    # what's installed
-    context query 'python/docs@main' 'asyncio task groups'
-    context query 'pip/pandas@main' 'dataframe groupby'
-    context query 'kubernetes/docs@main' 'pod disruption budget'
+- **inside pion**: the `/context` command — works in **any mode, any repo**.
+  Slash commands are user-typed and run outside the agent sandbox, so
+  installs have your normal network access; the *agent* still can't install
+  anything (it only gets offline reads). Tab completion suggests subcommands,
+  your installed packages, and the org's curated list.
+- **outside pion**: `pion-context` (installed next to `pion`) for shell use.
 
-Query with the exact `name@version` id that `context list` prints.
+Everyday use:
 
-### Adding more doc packages
+    /context list                                     # what's installed
+    /context query python/docs@main 'asyncio task groups'
+    /context query pip/pandas@main 'dataframe groupby'
 
-Adding needs the internet, and neither the registry nor github.com is
-allowlisted in restricted mode (and they won't auto-prompt — see the note
-under Modes). So run these in a **normal shell** (or plain `pi`), then query
-offline in `pion`. Two sources:
+Query with the exact `name@version` id that `list` prints. Versions are real:
+`install <package> [version]` pins one (libraries whose API shifted between
+majors can be installed at the version your project actually uses); omitted,
+you get the latest the registry has.
 
-1. **The registry** (fast, pre-built — check availability first):
+### Discovering and adding more doc packages
 
-       context browse pip/fastapi          # is it on the registry?
-       context install pip/fastapi         # npm/<lib> and pip/<lib>
+Any language or library, three routes:
+
+1. **Browse the registry online** —
+   [github.com/neuledge/context → `registry/`](https://github.com/neuledge/context/tree/main/registry)
+   is the full package index; find the `<ecosystem>/<name>` string there and
+   `/context install` it.
+
+2. **Search from the CLI** (matches package names, not topics):
+
+       /context browse react               # → npm/react — is it on the registry?
+       /context install npm/react          # npm/<lib> and pip/<lib>
 
    Coverage is curated, not complete: npm is broad, pip is selective
    (`fastapi`, `django`, `flask`, `pydantic` yes; `pandas`, `numpy` no —
    hence the source builds below).
 
-2. **Any git repo's docs folder** (works for languages, infra tools, and
+3. **Any git repo's docs folder** (works for languages, infra tools, and
    libraries the registry lacks — this is how the default set is built):
 
-       context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>
+       /context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>
 
    `--tag` (a branch or tag) is required non-interactively; `--name` is the
    id you'll query by. Find `<docs-dir>` by looking for the folder of `.md`
    files in the repo (e.g. `Doc` in cpython, `content/en/docs` in
    kubernetes/website). Websites that publish `llms.txt` work too:
-   `context add https://example-docs.dev`.
+   `/context add https://example-docs.dev`.
 
-Doc packages land in `~/.context` as portable SQLite `.db` files — you can
-also **commit them to a repo** so teammates get the docs with zero indexing,
-or allowlist the needed domain in `~/.pion/agent/sandbox.json`
-(`allowedDomains`) to add from inside `pion`.
+Doc packages land in `~/.context` as portable SQLite `.db` files — installed
+once, available in **every** repo and session. You can also **commit them to
+a repo** so teammates get the docs with zero indexing. Orgs with a docs
+mirror: `context` supports per-server config (`--server`); see its docs.
 
 ## What the sandbox does and does not protect against
 
@@ -407,10 +428,12 @@ pi, which doesn't load pi-sandbox). Use per-project grants until this is fixed
 upstream. Re-check on any pi-sandbox pin bump (`getConfigPaths` in its
 `index.ts`).
 
-**The project `.pi/` folder is shared with plain pi:** pi hardcodes `.pi` as
-the per-repo config dir name (it's a compile-time whitelabel setting, and
-pi-sandbox hardcodes it independently), so Pion cannot use a separate
-`.pion/` folder. Pion's per-repo files (`pion.json`, `sandbox.json`,
+**The project `.pi/` folder is shared with plain pi:** pi reads the per-repo
+config dir name from its own package.json (`piConfig.configDir`, default
+`.pi`) — but pi-sandbox hardcodes `.pi` independently, so flipping it in the
+vendored pi would split every repo into two dot-dirs (pi files in `.pion/`,
+sandbox profiles in `.pi/`). Pion therefore stays on the shared `.pi/`
+folder; revisit if upstream pi-sandbox adopts the configurable name. Pion's per-repo files (`pion.json`, `sandbox.json`,
 `policy.json`, the transient `pion-restart` marker) are visible to plain `pi`
 in that repo but inert there — vanilla pi loads none of them. Older Pion
 versions also wrote `packages` entries into `.pi/settings.json` (which plain
@@ -427,12 +450,15 @@ need a checkout to uninstall — and it always matches the layout of the
 version you actually installed. (Running `sh uninstall.sh` from a checkout
 works too.)
 
-Plain uninstall removes the `pion` launcher and the installed runtime
-(`~/.pion/dist`) but keeps `~/.pion/agent` — reinstalling later picks your
-config and sessions right back up. It never touches your `~/.pi` (plain pi)
-and never removes `pi` or `context` — those are shared, general-purpose
-tools. To remove them too, once you're sure nothing else uses them:
-`npm rm -g @earendil-works/pi-coding-agent @neuledge/context`. A Pion
+Plain uninstall removes the `pion` and `pion-context` launchers and the
+installed runtime (`~/.pion/dist`) — which contains the vendored pi and
+context, so **everything Pion installed goes in one go**. It keeps
+`~/.pion/agent` (config, sessions) so reinstalling later picks up where you
+left off, and `~/.context` (the doc store, shared with any context CLI). It
+never touches your `~/.pi` (plain pi) or any pi/context you installed
+yourself. (Older Pion versions installed pi + context as npm globals; if
+yours came from that era and nothing else needs them:
+`npm rm -g @earendil-works/pi-coding-agent @neuledge/context`.) A Pion
 checkout, if you kept one, you delete by hand.
 
 ## Built on

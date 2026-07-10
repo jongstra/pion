@@ -18,10 +18,6 @@ if [ "$NODE_MAJOR" -lt 22 ]; then
   echo "       Upgrade Node (e.g. 'nvm install 22' or your package manager) and retry." >&2
   exit 1
 fi
-if ! command -v pi >/dev/null 2>&1; then
-  echo "ERROR: pi not found. Run 'sh install.sh' from the Pion checkout to install the pinned version." >&2
-  exit 1
-fi
 
 # Preflight: the sandbox engine needs these binaries. Without them pi-sandbox
 # fails OPEN (the session would continue unsandboxed), so refuse to start.
@@ -51,12 +47,20 @@ if [ ! -f "$PION_DIR/org-config.json" ]; then
   echo "ERROR: Pion package not found at $PION_DIR — re-run 'sh install.sh' from a Pion checkout." >&2
   exit 1
 fi
-if [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
-  echo "ERROR: $PION_DIR has no node_modules." >&2
+# pi and context are vendored: pion runs its own pinned copies from the package
+# dir, never whatever pi/context happens to be on PATH (brew, npm, nvm switches
+# — all irrelevant). The .bin shims also shadow PATH inside sessions below.
+PI_BIN="$PION_DIR/node_modules/.bin/pi"
+if [ ! -x "$PI_BIN" ] || [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
+  echo "ERROR: $PION_DIR is missing its vendored dependencies." >&2
   echo "       Installed runtime: re-run 'sh install.sh' from a Pion checkout." >&2
   echo "       Dev checkout (\$PION_DIR): run 'npm install' in it first." >&2
   exit 1
 fi
+# Inside pion sessions (agent bash included), the vendored pinned tools win
+# over any personal installs on PATH.
+PATH="$PION_DIR/node_modules/.bin:$PATH"
+export PATH
 
 # Pion's own config home, isolated from the user's ~/.pi/agent.
 PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
@@ -137,9 +141,9 @@ while :; do
   # $RESUME is deliberately unquoted: empty on first launch, --continue after
   # a mode-switch restart (word-splitting is wanted; it is never multi-word).
   if [ "$MODE" = "open" ]; then
-    pi --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
+    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
   else
-    pi --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
+    "$PI_BIN" --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
   fi
   if [ -f "$RESTART_MARKER" ]; then
     rm -f "$RESTART_MARKER"

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { baseProfile, reconcileSandbox } from "../lib/profiles.mjs";
 
 const org = {
@@ -7,11 +8,12 @@ const org = {
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
 
-test("profile allows reading Pion's bundled skills (agent reads SKILL.md at use time)", () => {
+test("profile allows reading the package dir (agent reads SKILL.md and runs vendored context)", () => {
   const p = baseProfile("restricted", org);
-  const entry = p.filesystem.allowRead.find((x) => x.endsWith("/skills"));
-  assert.ok(entry, "skills dir missing from allowRead");
-  assert.ok(entry.startsWith("/"), "must be the absolute checkout path");
+  const entry = p.filesystem.allowRead.find(
+    (x) => x.startsWith("/") && existsSync(`${x}/skills`) && existsSync(`${x}/org-config.json`),
+  );
+  assert.ok(entry, "package root (skills + vendored tools) missing from allowRead");
 });
 
 test("restricted profile has org domains only, no DDG", () => {

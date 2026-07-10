@@ -25,23 +25,28 @@ PURGE=0
 
 echo "==> Pion uninstall"
 
-# 1. Remove the launcher symlink (only if it is ours).
-if [ -L "$LINK" ]; then
-  target="$(readlink "$LINK" 2>/dev/null || true)"
-  case "$target" in
-    */bin/pion)
-      rm -f "$LINK"
-      echo "    removed launcher: $LINK"
-      ;;
-    *)
-      echo "    left $LINK alone (symlink does not point at a pion launcher: $target)" >&2
-      ;;
-  esac
-elif [ -e "$LINK" ]; then
-  echo "    left $LINK alone (not a symlink — not created by install.sh)" >&2
-else
-  echo "    no launcher symlink at $LINK"
-fi
+# 1. Remove the launcher symlinks (only if they are ours).
+remove_link() {
+  link="$1" pattern="$2" what="$3"
+  if [ -L "$link" ]; then
+    target="$(readlink "$link" 2>/dev/null || true)"
+    case "$target" in
+      $pattern)
+        rm -f "$link"
+        echo "    removed $what: $link"
+        ;;
+      *)
+        echo "    left $link alone (symlink does not point at a pion $what: $target)" >&2
+        ;;
+    esac
+  elif [ -e "$link" ]; then
+    echo "    left $link alone (not a symlink — not created by install.sh)" >&2
+  else
+    echo "    no $what symlink at $link"
+  fi
+}
+remove_link "$LINK" "*/bin/pion" "launcher"
+remove_link "$BIN_DIR/pion-context" "*/node_modules/.bin/context" "context CLI link"
 
 # 2. Installed runtime (always) — install.sh rebuilds it from a checkout.
 for d in "$PION_DIST_DIR" "$PION_DIST_DIR.new" "$PION_DIST_DIR.old"; do
@@ -67,8 +72,13 @@ fi
 echo
 echo "Not touched (shared / general-purpose):"
 echo "    ~/.pi                    your personal pi config — untouched by design"
-echo "    pi, context (global)     still installed; if you no longer use pi at all:"
-echo "                             npm rm -g @earendil-works/pi-coding-agent @neuledge/context"
+echo "    ~/.context               offline doc packages (shared store; delete it"
+echo "                             yourself if nothing else uses the context CLI)"
+echo "    pi, context (global)     if present, those are YOUR installs — Pion vendored"
+echo "                             its own copies and never touched them. (Older Pion"
+echo "                             versions installed them globally; if yours came from"
+echo "                             that and nothing else needs them:"
+echo "                             npm rm -g @earendil-works/pi-coding-agent @neuledge/context)"
 echo "    node, ripgrep,           left installed — general-purpose tools you may"
 echo "    bubblewrap, socat        have had before Pion; remove them yourself only"
 echo "                             if nothing else needs them."
