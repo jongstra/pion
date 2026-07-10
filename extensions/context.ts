@@ -38,10 +38,12 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
       `Find names: /context browse <name>, or the index: ${REGISTRY_URL}`,
   },
   browse: {
-    blurb: "search the registry for installable packages, e.g. browse react",
+    blurb: "search the registry by library name, e.g. browse react",
     usage:
-      "Usage: /context browse <name>   (a package name: react, fastapi, npm/next …)\n" +
-      `Or browse the full index online: ${REGISTRY_URL}`,
+      "Usage: /context browse <name>   (a library name: react, fastapi, npm/next …)\n" +
+      "Languages/tools (python, rust, kubernetes …) are usually not registry packages —\n" +
+      `check the index (${REGISTRY_URL})\n` +
+      "or install from source: Enter on '/context add' shows an example.",
   },
   add: {
     blurb: "index docs from a git repo or llms.txt website",
@@ -172,7 +174,28 @@ export default function (pi: ExtensionAPI) {
         child.stdout.on("data", (d: Buffer) => (out += d.toString()));
         child.stderr.on("data", (d: Buffer) => (out += d.toString()));
         child.on("close", (code) => {
-          const tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
+          let tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
+          // A browse miss is technically correct but useless on its own: the
+          // registry indexes libraries by package name, so languages/tools
+          // (python, rust, kubernetes …) are usually absent even though their
+          // docs are obtainable — often already installed locally via the org
+          // seed. Answer the question the user actually asked.
+          if (sub === "browse" && /No packages found/i.test(out)) {
+            const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
+            const local = term
+              ? installedPackages().filter((p) => p.toLowerCase().includes(term))
+              : [];
+            if (local.length > 0) {
+              tail +=
+                `\nAlready installed locally: ${local.join(", ")}` +
+                `\n  → /context query ${local[0]} '<topic>'`;
+            }
+            tail +=
+              "\nNote: the registry indexes libraries by package name (react, fastapi, npm/next);" +
+              "\nlanguage and tool docs are usually not on it. Check the index:" +
+              `\n  ${REGISTRY_URL}` +
+              "\nor install from source — Enter on '/context add' shows an example.";
+          }
           ctx.ui.notify(tail, code === 0 ? "info" : "error");
           resolve();
         });
