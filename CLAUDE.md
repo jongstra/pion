@@ -1,0 +1,76 @@
+# Pion — agent notes
+
+Org-internal distribution of the pi coding agent: sandboxed, restricted by
+default, everything security-relevant pinned. Read the README for the user
+story; this file holds the invariants and workflows that are easy to get
+wrong.
+
+## Commands
+
+- `npm install` — needed once in a fresh checkout (dev deps include the pinned pi).
+- `npm test` — full suite (lib units + `test/extension-ux.test.mjs`, which
+  drives the REAL pi loader/provider/editor from the pinned devDependency).
+- `npx tsc --noEmit` — typecheck. Run it bare: piping through `tail`/`grep`
+  masks the exit code (this has shipped a type error before).
+- `npm run adversarial` — OS-sandbox acceptance drills. Only meaningful on a
+  real host; it self-skips under nested sandboxes (agent harnesses,
+  userns-less containers) where bwrap cannot start.
+- `sh install.sh` — build + deploy the runtime to `~/.pion/dist`. **Edits to
+  the checkout do nothing until this runs.** `~/.pion/dist/BUILD_INFO` shows
+  the deployed version/commit (`-dirty` = built from uncommitted changes).
+- Dev loop without reinstalling: `PION_DIR=$PWD pion` runs the checkout in
+  place.
+
+## Architecture invariants (do not break)
+
+- **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
+  before `node_modules/pi-sandbox/index.ts` (last). session_start handlers run
+  sequentially in that order; mode.ts materializes `.pi/sandbox.json` which
+  pi-sandbox then reads. Verified empirically — see test/extension-ux.test.mjs
+  for the harness pattern.
+- **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
+  wins silently). `extensions/completion-chain.ts` owns it; put any further
+  editor customization there.
+- **Vendored pins**: pi and context are real `dependencies`; dist installs
+  with `npm ci --omit=dev --omit=peer`. The peers (a full second pi declared
+  by pi-native-search/pi-sandbox) are dead weight — pi's extension loader
+  aliases all `@earendil-works/*` / `@mariozechner/*` imports to the RUNNING
+  pi, so the on-disk peer copy never executes.
+- **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
+  runs per keystroke. No subprocess, no network, no slow IO — e.g. installed
+  doc packages are read straight from `~/.context/packages/` filenames
+  (`<group>__<name>@<version>.db`), never via `context list` (~570ms).
+- **Slash commands run unsandboxed in the host process.** That is safe by
+  design: only the human can type them; the agent cannot invoke registered
+  commands. The sandbox constrains the agent, not the user. Never expose a
+  host-process code path to agent-controllable input.
+- **`~/.context` is agent-readable but never writable** — a writable doc
+  store would let generated content poison what future sessions read as
+  trusted documentation.
+- **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
+  base entries are re-added, user grants preserved; deny lists never shrink.
+- **Launcher restart marker** (`.pi/pion-restart`) carries a session id; the
+  launcher resumes with `--session-id` (find-or-create). NOT `--session`
+  (hard-errors on unknown ids) and NOT `--continue` (resumes the wrong
+  session when the live one was never persisted).
+
+## Verifying changes
+
+- Anything touching pi internals (editor, completions, providers) must be
+  verified against the pinned pi — extend `test/extension-ux.test.mjs`. In
+  ad-hoc harnesses, never emit `session_start` through the full extension
+  set: pi-sandbox initializes the real OS sandbox (hangs the process in
+  sandboxed environments); invoke individual extensions' handlers directly.
+- On a **pi pin bump**: `npm install`, full test suite, `npm run adversarial`
+  on a real host, and re-read the feature-detected integration points
+  (`CustomEditor.prototype.tryTriggerAutocomplete`, `addAutocompleteProvider`,
+  statusline of pi-sandbox's `getConfigPaths` — see README "known issues").
+
+## Known upstream quirks
+
+- context's hosted registry search misses packages that exist (check the
+  GitHub index: neuledge/context `registry/`); maven ids are indexed but do
+  not resolve. The catalog (`templates/context-catalog.txt`) works around
+  both — verify recipes by installing, not by searching.
+- pi-sandbox 0.4.3 writes "allow for all projects" grants to `~/.pi/agent/`
+  instead of Pion's config home (fail-closed; documented in README).

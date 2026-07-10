@@ -486,5 +486,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in open mode only.                                | MIT        |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
-Pion's own code (the `pion` launcher, org provider, `/mode` toggle, secret
-guard, sandbox profiles, skill, and prompt templates) lives in this repo.
+Pion's own code lives in this repo: the `pion` launcher, org provider,
+`/mode` toggle, `/context` doc manager + catalog, secret guard, read/write
+guards, sandbox profiles, completion chaining and slash-menu ordering
+(`extensions/`), and the skill and prompt templates.
