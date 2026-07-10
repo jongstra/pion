@@ -1,3 +1,7 @@
+// @ts-nocheck — this file deliberately drives pi's untyped internals (loaded
+// extensions, editor state, provider wrappers); the value is in the runtime
+// assertions against the pinned pi, not in static types.
+//
 // End-to-end UX tests for Pion's extensions, driven through the REAL pi
 // loader, autocomplete provider, and editor from the pinned devDependency.
 // These exist because the behavior depends on pi internals (popup lifecycle,
