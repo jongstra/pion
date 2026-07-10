@@ -64,7 +64,12 @@ export default function (pi: ExtensionAPI) {
       // Still typing the subcommand.
       if (rest.length === 0 && !prefix.endsWith(" ")) {
         return SUBCOMMANDS.filter((s) => s.startsWith(head)).map((s) => ({
-          value: s,
+          // Arg-taking subcommands complete WITH the trailing space: pi's
+          // editor never re-opens suggestions on a typed space (only letters,
+          // backspace, and Tab re-trigger), so landing the cursor after the
+          // space means the user's next letter — or a bare Tab — pops the
+          // package list instead of a dead zone.
+          value: s === "list" ? s : s + " ",
           label: s,
         }));
       }
