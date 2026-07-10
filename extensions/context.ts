@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,21 +18,27 @@ const CONTEXT_BIN = join(PKG_ROOT, "node_modules", ".bin", "context");
 
 const SUBCOMMANDS = ["install", "add", "remove", "list", "browse", "query"];
 
-/** Names of installed doc packages, e.g. "python/docs@main" (empty on any failure). */
+/**
+ * Names of installed doc packages, e.g. "python/docs@main" (empty on any
+ * failure). Completions call this on EVERY keystroke, so it must never block:
+ * spawning `context list` (~200ms, synchronous) froze the editor while
+ * typing/backspacing. The store layout is trivial — one
+ * <group>__<name>@<version>.db file per package — so read it directly.
+ */
 function installedPackages(): string[] {
   try {
-    const out = execFileSync(CONTEXT_BIN, ["list"], { encoding: "utf8", timeout: 10_000 });
-    return out
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/)[0])
-      .filter((w): w is string => !!w && w.includes("/"));
+    return readdirSync(join(homedir(), ".context", "packages"))
+      .filter((f) => f.endsWith(".db"))
+      .map((f) => f.slice(0, -3).replace("__", "/"));
   } catch {
     return [];
   }
 }
 
-/** Org-curated install suggestions from templates/context-packages.txt. */
+/** Org-curated install suggestions from templates/context-packages.txt (cached — keystroke path). */
+let curatedCache: string[] | undefined;
 function curatedPackages(): string[] {
+  if (curatedCache) return curatedCache;
   try {
     const lines = readFileSync(join(PKG_ROOT, "templates", "context-packages.txt"), "utf8");
     const names: string[] = [];
@@ -41,10 +48,11 @@ function curatedPackages(): string[] {
       const parts = line.split(/\s+/);
       if (parts[0] === "install" && parts[1]) names.push(parts[1]);
     }
-    return names;
+    curatedCache = names;
   } catch {
-    return [];
+    curatedCache = [];
   }
+  return curatedCache;
 }
 
 export default function (pi: ExtensionAPI) {
