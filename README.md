@@ -326,9 +326,10 @@ Two ways to run the CLI (same vendored binary, same `~/.context` store):
 - **inside pion**: the `/context` command — works in **any mode, any repo**.
   Slash commands are user-typed and run outside the agent sandbox, so
   installs have your normal network access; the *agent* still can't install
-  anything (it only gets offline reads). Tab completion suggests subcommands
-  and, for `query`/`remove`, full commands with your installed packages —
-  keep typing to filter, one Tab completes the whole argument.
+  anything (it only gets offline reads). Tab completion offers full commands
+  — catalog languages for `install`, your installed packages for
+  `query`/`remove` — keep typing to filter, one Tab completes the whole
+  argument, and Enter on a bare subcommand shows its usage.
 - **outside pion**: `pion-context` (installed next to `pion`) for shell use.
 
 Everyday use:
@@ -342,26 +343,34 @@ Query with the exact `name@version` id that `list` prints. Versions are real:
 majors can be installed at the version your project actually uses); omitted,
 you get the latest the registry has.
 
-### Discovering and adding more doc packages
+### Getting docs for your language: the catalog first
 
-Any language or library, three routes:
+Managing doc coverage is the user's one job here (the agent does the
+querying), so the primary route is by name, no research required:
 
-1. **Browse the registry online** —
-   [github.com/neuledge/context → `registry/`](https://github.com/neuledge/context/tree/main/registry)
-   is the full package index; find the `<ecosystem>/<name>` string there and
-   `/context install` it.
+1. **The catalog** — `/context install <tab>` lists languages and tools
+   Pion knows how to set up (python, go, rust, node, typescript, csharp,
+   react, kubernetes, …); each resolves to a maintained, known-good recipe:
 
-2. **Search from the CLI** (matches package names, not topics):
+       /context install typescript         # one command, done
 
-       /context browse react               # → npm/react — is it on the registry?
-       /context install npm/react          # npm/<lib> and pip/<lib>
+   The catalog ships in
+   [`templates/context-catalog.txt`](templates/context-catalog.txt) — orgs
+   extend it with their stack (verify a recipe's repo/path before adding).
 
-   Coverage is curated, not complete: npm is broad, pip is selective
-   (`fastapi`, `django`, `flask`, `pydantic` yes; `pandas`, `numpy` no —
-   hence the source builds below).
+2. **The registry** for *libraries* by package name
+   (`react`, `fastapi`, `npm/next` — not topics or languages):
 
-3. **Any git repo's docs folder** (works for languages, infra tools, and
-   libraries the registry lacks — this is how the default set is built):
+       /context browse fastapi             # is it on the registry?
+       /context install pip/fastapi
+
+   Full index online:
+   [github.com/neuledge/context → `registry/`](https://github.com/neuledge/context/tree/main/registry).
+   Coverage is curated, not complete — a miss tells you which of these
+   routes to try instead (including "it's in the catalog" when it is).
+
+3. **Any git repo's docs folder** — the escape hatch that covers everything
+   else (it's how the catalog's own source builds work):
 
        /context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>
 

@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadCatalog, resolveCatalog } from "../lib/context-catalog.mjs";
 
 // /context — passthrough to the VENDORED context CLI (never a PATH lookup).
 // It runs in the host pi process, outside the bash sandbox. That is deliberate
@@ -18,32 +19,34 @@ const CONTEXT_BIN = join(PKG_ROOT, "node_modules", ".bin", "context");
 
 const REGISTRY_URL = "https://github.com/neuledge/context/tree/main/registry";
 
+// Curated language/library catalog (templates/context-catalog.txt): the
+// primary management UX. Users think "install java docs", not "research a
+// git URL" — catalog names resolve to known-good recipes. Cached: the file
+// is immutable during a session and completions run per keystroke.
+const CATALOG = loadCatalog(PKG_ROOT);
+
 // One-line blurb (shown in the completion popup) and usage text (shown when
-// the subcommand is submitted without its arguments) per subcommand. The
-// editor cannot reopen the suggestion popup after a Tab completes, so the
-// popup teaches the shape up front and Enter-on-a-bare-subcommand explains
-// instead of erroring.
+// the subcommand is submitted without its arguments) per subcommand, in
+// user-priority order: managing doc packages comes first — the docs exist
+// for the AGENT to query; humans mostly install/remove them. The editor
+// cannot reopen the suggestion popup after a Tab completes, so the popup
+// teaches the shape up front and Enter-on-a-bare-subcommand explains instead
+// of erroring.
 const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
-  query: {
-    blurb: "search installed docs: query <package> <topic>",
-    usage:
-      "Usage: /context query <package> <topic>\n" +
-      "  e.g. /context query python/docs@main 'asyncio task groups'\n" +
-      "Installed packages: {installed}",
-  },
   install: {
-    blurb: "install a doc package from the registry, e.g. install npm/react",
+    blurb: "install docs by language/library name, e.g. install python",
     usage:
-      "Usage: /context install <ecosystem>/<name> [version]   e.g. /context install npm/react\n" +
-      `Find names: /context browse <name>, or the index: ${REGISTRY_URL}`,
+      "Usage: /context install <name>\n" +
+      "Catalog (tab-completes): {catalog}\n" +
+      "Registry packages work too: /context install npm/react — find them with\n" +
+      `/context browse <library>, or the index: ${REGISTRY_URL}`,
   },
   browse: {
     blurb: "search the registry by library name, e.g. browse react",
     usage:
       "Usage: /context browse <name>   (a library name: react, fastapi, npm/next …)\n" +
-      "Languages/tools (python, rust, kubernetes …) are usually not registry packages —\n" +
-      `check the index (${REGISTRY_URL})\n` +
-      "or install from source: Enter on '/context add' shows an example.",
+      "For languages, try the catalog first: /context install <tab>\n" +
+      `Registry index: ${REGISTRY_URL}`,
   },
   add: {
     blurb: "index docs from a git repo or llms.txt website",
@@ -52,11 +55,18 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
       "   or: /context add <https-url>   (site must publish llms.txt)\n" +
       "  e.g. /context add https://github.com/pallets/flask --path docs --name pip/flask --tag main",
   },
+  list: { blurb: "show installed doc packages" },
   remove: {
     blurb: "remove an installed doc package",
     usage: "Usage: /context remove <package>\nInstalled packages: {installed}",
   },
-  list: { blurb: "show installed doc packages" },
+  query: {
+    blurb: "search installed docs (the agent does this on its own)",
+    usage:
+      "Usage: /context query <package> <topic>\n" +
+      "  e.g. /context query python/docs@main 'asyncio task groups'\n" +
+      "Installed packages: {installed}",
+  },
 };
 const SUBCOMMANDS = Object.keys(SUBCOMMAND_HELP);
 
@@ -77,11 +87,30 @@ function installedPackages(): string[] {
   }
 }
 
-// No completion pool for `install`/`add`/`browse`: their arguments are
-// free-form registry names or URLs we cannot enumerate locally (the org seed
-// list is add-based source builds, not installable registry names), and
-// completions must never do network lookups on keystrokes — discovery is
-// `/context browse <name>` or the registry index on GitHub.
+/**
+ * Full "subcommand argument" completion items per subcommand: installed
+ * packages for remove/query, not-yet-installed catalog entries for install.
+ * add/browse stay empty — free-form URLs / registry names we cannot
+ * enumerate locally, and completions never do network lookups on keystrokes.
+ */
+function comboItems(s: string): { value: string; label: string; description?: string }[] {
+  if (s === "remove" || s === "query") {
+    return installedPackages().map((p) => ({
+      value: `${s} ${p}`,
+      label: `${s} ${p}`,
+      description: s === "query" ? "→ then type your search topic" : undefined,
+    }));
+  }
+  if (s === "install") {
+    const installed = new Set(installedPackages().map((p) => p.replace(/@.*$/, "")));
+    return CATALOG.filter((e) => !installed.has(e.installName)).map((e) => ({
+      value: `install ${e.names[0]}`,
+      label: `install ${e.names[0]}`,
+      description: e.blurb,
+    }));
+  }
+  return [];
+}
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("context", {
@@ -107,31 +136,28 @@ export default function (pi: ExtensionAPI) {
         }
         const items: { value: string; label: string; description?: string }[] = [];
         for (const s of SUBCOMMANDS.filter((s) => s.startsWith(head))) {
-          const pool = s === "remove" || s === "query" ? installedPackages() : [];
-          if (pool.length > 0) {
-            items.push(
-              ...pool.map((p) => ({
-                value: `${s} ${p}`,
-                label: `${s} ${p}`,
-                description: s === "query" ? "→ then type your search topic" : undefined,
-              })),
-            );
-          } else {
-            items.push({
-              value: s === "list" ? s : s + " ",
-              label: s,
-              description: SUBCOMMAND_HELP[s].blurb,
-            });
-          }
+          const pool = comboItems(s);
+          items.push(
+            ...(pool.length > 0
+              ? pool
+              : [
+                  {
+                    value: s === "list" ? s : s + " ",
+                    label: s,
+                    description: SUBCOMMAND_HELP[s].blurb,
+                  },
+                ]),
+          );
         }
         return items;
       }
+      // Package-name completion: installed set for remove/query, catalog for
+      // install. Values carry the full "subcommand name" (the editor replaces
+      // the whole argument prefix); labels show just the name.
       const argPrefix = rest.join(" ");
-      // Package-name completion from the installed set (remove/query only).
-      const pool = head === "remove" || head === "query" ? installedPackages() : [];
-      return pool
-        .filter((p) => p.startsWith(argPrefix))
-        .map((p) => ({ value: `${head} ${p}`, label: p }));
+      return comboItems(head)
+        .filter((i) => i.value.slice(head.length + 1).startsWith(argPrefix))
+        .map((i) => ({ ...i, label: i.value.slice(head.length + 1) }));
     },
     handler: async (args, ctx) => {
       const argv = (args ?? "").trim().split(/\s+/).filter(Boolean);
@@ -153,7 +179,9 @@ export default function (pi: ExtensionAPI) {
       if (help?.usage && missingArgs) {
         const installed = installedPackages();
         ctx.ui.notify(
-          help.usage.replace("{installed}", installed.length ? installed.join(", ") : "(none yet)"),
+          help.usage
+            .replace("{installed}", installed.length ? installed.join(", ") : "(none yet)")
+            .replace("{catalog}", CATALOG.map((e) => e.names[0]).join(", ") || "(none)"),
           "info",
         );
         return;
@@ -166,35 +194,52 @@ export default function (pi: ExtensionAPI) {
         );
         return;
       }
+      // Catalog names translate to their pinned recipes: `install python`
+      // runs the known-good source build — users install by language name,
+      // never by researching a git URL.
+      let runArgs = argv;
+      if (sub === "install") {
+        const entry = resolveCatalog(CATALOG, subArgs[0] ?? "");
+        if (entry) runArgs = entry.args;
+      }
       // Source builds can take minutes; announce start, then report the tail.
-      ctx.ui.notify(`context ${argv.join(" ")} — running (installs may take a few minutes)…`, "info");
+      ctx.ui.notify(
+        `context ${runArgs.join(" ")} — running (installs may take a few minutes)…`,
+        "info",
+      );
       await new Promise<void>((resolve) => {
-        const child = spawn(CONTEXT_BIN, argv, { stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(CONTEXT_BIN, runArgs, { stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         child.stdout.on("data", (d: Buffer) => (out += d.toString()));
         child.stderr.on("data", (d: Buffer) => (out += d.toString()));
         child.on("close", (code) => {
           let tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
-          // A browse miss is technically correct but useless on its own: the
-          // registry indexes libraries by package name, so languages/tools
-          // (python, rust, kubernetes …) are usually absent even though their
-          // docs are obtainable — often already installed locally via the org
-          // seed. Answer the question the user actually asked.
-          if (sub === "browse" && /No packages found/i.test(out)) {
+          // A miss on its own is useless — answer the question the user
+          // actually asked: is it in the catalog? already installed? and
+          // where to look next. (The registry indexes libraries by package
+          // name, so languages/tools usually miss there.)
+          const missed =
+            (sub === "browse" && /No packages found/i.test(out)) ||
+            (sub === "install" && code !== 0 && runArgs === argv);
+          if (missed) {
             const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
+            const catalogHit = resolveCatalog(CATALOG, subArgs[0] ?? "");
             const local = term
               ? installedPackages().filter((p) => p.toLowerCase().includes(term))
               : [];
-            if (local.length > 0) {
-              tail +=
-                `\nAlready installed locally: ${local.join(", ")}` +
-                `\n  → /context query ${local[0]} '<topic>'`;
+            if (catalogHit) {
+              tail += `\nIt IS in Pion's catalog: /context install ${catalogHit.names[0]} — ${catalogHit.blurb}`;
             }
-            tail +=
-              "\nNote: the registry indexes libraries by package name (react, fastapi, npm/next);" +
-              "\nlanguage and tool docs are usually not on it. Check the index:" +
-              `\n  ${REGISTRY_URL}` +
-              "\nor install from source — Enter on '/context add' shows an example.";
+            if (local.length > 0) {
+              tail += `\nAlready installed locally: ${local.join(", ")}`;
+            }
+            if (!catalogHit && local.length === 0) {
+              tail +=
+                "\nNot in Pion's catalog (/context install <tab> lists it). The registry indexes" +
+                "\nlibraries by package name (react, fastapi, npm/next) — full index:" +
+                `\n  ${REGISTRY_URL}` +
+                "\nAnything else can be added from a docs repo: Enter on '/context add' shows how.";
+            }
           }
           ctx.ui.notify(tail, code === 0 ? "info" : "error");
           resolve();

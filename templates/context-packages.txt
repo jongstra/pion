@@ -1,6 +1,8 @@
 # Default offline doc packages for the `context` CLI — installed by
 # install.sh (best-effort; skip entirely with PION_SKIP_DOC_PACKAGES=1).
-# Edit this list to match your org's stack.
+# Edit this list to match your org's stack. Keep entries in sync with
+# context-catalog.txt (the /context install <name> catalog) — this file is
+# the auto-installed subset of that catalog.
 #
 # Each non-comment line is passed verbatim as arguments to `context`:
 #   install <ecosystem>/<lib> [version]
