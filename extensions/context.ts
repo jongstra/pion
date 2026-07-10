@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,25 +35,11 @@ function installedPackages(): string[] {
   }
 }
 
-/** Org-curated install suggestions from templates/context-packages.txt (cached — keystroke path). */
-let curatedCache: string[] | undefined;
-function curatedPackages(): string[] {
-  if (curatedCache) return curatedCache;
-  try {
-    const lines = readFileSync(join(PKG_ROOT, "templates", "context-packages.txt"), "utf8");
-    const names: string[] = [];
-    for (const raw of lines.split("\n")) {
-      const line = raw.trim();
-      if (!line || line.startsWith("#")) continue;
-      const parts = line.split(/\s+/);
-      if (parts[0] === "install" && parts[1]) names.push(parts[1]);
-    }
-    curatedCache = names;
-  } catch {
-    curatedCache = [];
-  }
-  return curatedCache;
-}
+// No completion pool for `install`/`add`/`browse`: their arguments are
+// free-form registry names or URLs we cannot enumerate locally (the org seed
+// list is add-based source builds, not installable registry names), and
+// completions must never do network lookups on keystrokes — discovery is
+// `/context browse <name>` or the registry index on GitHub.
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("context", {
@@ -61,29 +47,32 @@ export default function (pi: ExtensionAPI) {
       "Manage offline API docs the agent can read: /context install|add|remove|list|browse|query …",
     getArgumentCompletions: (prefix: string) => {
       const [head = "", ...rest] = prefix.split(/\s+/);
-      // Still typing the subcommand.
+      // Still typing the subcommand. pi's editor cannot reopen a popup after
+      // a completion is applied (space and Tab are dead there; only letters
+      // and backspace re-trigger), so a two-stage subcommand→package flow
+      // strands the user after the first Tab. Instead, expand subcommands
+      // with enumerable arguments into full "subcommand package" combos: the
+      // popup stays open while typing/arrowing, and ONE Tab completes
+      // everything. Keep plain entries at the empty prefix (discoverability)
+      // and for free-form subcommands.
       if (rest.length === 0 && !prefix.endsWith(" ")) {
-        return SUBCOMMANDS.filter((s) => s.startsWith(head)).map((s) => ({
-          // Arg-taking subcommands complete WITH the trailing space: pi's
-          // editor never re-opens suggestions on a typed space (only letters,
-          // backspace, and Tab re-trigger), so landing the cursor after the
-          // space means the user's next letter — or a bare Tab — pops the
-          // package list instead of a dead zone.
-          value: s === "list" ? s : s + " ",
-          label: s,
-        }));
+        if (head === "") {
+          return SUBCOMMANDS.map((s) => ({ value: s === "list" ? s : s + " ", label: s }));
+        }
+        const items: { value: string; label: string }[] = [];
+        for (const s of SUBCOMMANDS.filter((s) => s.startsWith(head))) {
+          const pool = s === "remove" || s === "query" ? installedPackages() : [];
+          if (pool.length > 0) {
+            items.push(...pool.map((p) => ({ value: `${s} ${p}`, label: `${s} ${p}` })));
+          } else {
+            items.push({ value: s === "list" ? s : s + " ", label: s });
+          }
+        }
+        return items;
       }
       const argPrefix = rest.join(" ");
-      // Package-name completion: installed names for remove/query, the
-      // org-curated list for install. Deliberately NO live registry lookups
-      // here — completions must not cause network traffic on keystrokes; use
-      // `/context browse <name>` for registry discovery.
-      const pool =
-        head === "remove" || head === "query"
-          ? installedPackages()
-          : head === "install"
-            ? curatedPackages()
-            : [];
+      // Package-name completion from the installed set (remove/query only).
+      const pool = head === "remove" || head === "query" ? installedPackages() : [];
       return pool
         .filter((p) => p.startsWith(argPrefix))
         .map((p) => ({ value: `${head} ${p}`, label: p }));

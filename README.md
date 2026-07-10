@@ -326,8 +326,9 @@ Two ways to run the CLI (same vendored binary, same `~/.context` store):
 - **inside pion**: the `/context` command — works in **any mode, any repo**.
   Slash commands are user-typed and run outside the agent sandbox, so
   installs have your normal network access; the *agent* still can't install
-  anything (it only gets offline reads). Tab completion suggests subcommands,
-  your installed packages, and the org's curated list.
+  anything (it only gets offline reads). Tab completion suggests subcommands
+  and, for `query`/`remove`, full commands with your installed packages —
+  keep typing to filter, one Tab completes the whole argument.
 - **outside pion**: `pion-context` (installed next to `pion`) for shell use.
 
 Everyday use:
