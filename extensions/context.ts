@@ -16,7 +16,47 @@ import { fileURLToPath } from "node:url";
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTEXT_BIN = join(PKG_ROOT, "node_modules", ".bin", "context");
 
-const SUBCOMMANDS = ["install", "add", "remove", "list", "browse", "query"];
+const REGISTRY_URL = "https://github.com/neuledge/context/tree/main/registry";
+
+// One-line blurb (shown in the completion popup) and usage text (shown when
+// the subcommand is submitted without its arguments) per subcommand. The
+// editor cannot reopen the suggestion popup after a Tab completes, so the
+// popup teaches the shape up front and Enter-on-a-bare-subcommand explains
+// instead of erroring.
+const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
+  query: {
+    blurb: "search installed docs: query <package> <topic>",
+    usage:
+      "Usage: /context query <package> <topic>\n" +
+      "  e.g. /context query python/docs@main 'asyncio task groups'\n" +
+      "Installed packages: {installed}",
+  },
+  install: {
+    blurb: "install a doc package from the registry, e.g. install npm/react",
+    usage:
+      "Usage: /context install <ecosystem>/<name> [version]   e.g. /context install npm/react\n" +
+      `Find names: /context browse <name>, or the index: ${REGISTRY_URL}`,
+  },
+  browse: {
+    blurb: "search the registry for installable packages, e.g. browse react",
+    usage:
+      "Usage: /context browse <name>   (a package name: react, fastapi, npm/next …)\n" +
+      `Or browse the full index online: ${REGISTRY_URL}`,
+  },
+  add: {
+    blurb: "index docs from a git repo or llms.txt website",
+    usage:
+      "Usage: /context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>\n" +
+      "   or: /context add <https-url>   (site must publish llms.txt)\n" +
+      "  e.g. /context add https://github.com/pallets/flask --path docs --name pip/flask --tag main",
+  },
+  remove: {
+    blurb: "remove an installed doc package",
+    usage: "Usage: /context remove <package>\nInstalled packages: {installed}",
+  },
+  list: { blurb: "show installed doc packages" },
+};
+const SUBCOMMANDS = Object.keys(SUBCOMMAND_HELP);
 
 /**
  * Names of installed doc packages, e.g. "python/docs@main" (empty on any
@@ -57,15 +97,29 @@ export default function (pi: ExtensionAPI) {
       // and for free-form subcommands.
       if (rest.length === 0 && !prefix.endsWith(" ")) {
         if (head === "") {
-          return SUBCOMMANDS.map((s) => ({ value: s === "list" ? s : s + " ", label: s }));
+          return SUBCOMMANDS.map((s) => ({
+            value: s === "list" ? s : s + " ",
+            label: s,
+            description: SUBCOMMAND_HELP[s].blurb,
+          }));
         }
-        const items: { value: string; label: string }[] = [];
+        const items: { value: string; label: string; description?: string }[] = [];
         for (const s of SUBCOMMANDS.filter((s) => s.startsWith(head))) {
           const pool = s === "remove" || s === "query" ? installedPackages() : [];
           if (pool.length > 0) {
-            items.push(...pool.map((p) => ({ value: `${s} ${p}`, label: `${s} ${p}` })));
+            items.push(
+              ...pool.map((p) => ({
+                value: `${s} ${p}`,
+                label: `${s} ${p}`,
+                description: s === "query" ? "→ then type your search topic" : undefined,
+              })),
+            );
           } else {
-            items.push({ value: s === "list" ? s : s + " ", label: s });
+            items.push({
+              value: s === "list" ? s : s + " ",
+              label: s,
+              description: SUBCOMMAND_HELP[s].blurb,
+            });
           }
         }
         return items;
@@ -82,9 +136,22 @@ export default function (pi: ExtensionAPI) {
       if (argv.length === 0) {
         ctx.ui.notify(
           "Usage: /context <install|add|remove|list|browse|query> …\n" +
-            "Discover packages: /context browse <name> or the registry:\n" +
-            "https://github.com/neuledge/context/tree/main/registry\n" +
-            "Anything not in the registry: /context add <git-url|llms.txt-url>",
+            SUBCOMMANDS.map((s) => `  ${s.padEnd(8)} ${SUBCOMMAND_HELP[s].blurb}`).join("\n"),
+          "info",
+        );
+        return;
+      }
+      // Submitting a subcommand without its arguments shows usage instead of
+      // a CLI error — the completion popup cannot reopen after a Tab, so
+      // Enter on a bare subcommand is where users land when unsure.
+      const [sub, ...subArgs] = argv;
+      const help = SUBCOMMAND_HELP[sub];
+      const missingArgs =
+        (sub === "query" && subArgs.length < 2) || (sub !== "query" && subArgs.length === 0);
+      if (help?.usage && missingArgs) {
+        const installed = installedPackages();
+        ctx.ui.notify(
+          help.usage.replace("{installed}", installed.length ? installed.join(", ") : "(none yet)"),
           "info",
         );
         return;
