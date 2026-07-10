@@ -16,7 +16,7 @@ function setStatus(ctx: ExtensionContext, mode: string): void {
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.on("session_start", async (event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     let mode = getMode(ctx.cwd);
     if (mode === "open" && !openModeAllowed(ctx.cwd)) {
       mode = "restricted";
@@ -25,14 +25,12 @@ export default function (pi: ExtensionAPI) {
         "warning",
       );
     }
-    const { changed } = applyMode(ctx.cwd, mode);
+    // No restart needed after (re)materializing .pi/sandbox.json: session_start
+    // handlers run sequentially in package.json extension order, and pi-sandbox
+    // is listed after mode.ts — its SandboxManager.initialize() reads the config
+    // fresh AFTER applyMode wrote it (and per-call guards re-read it anyway).
+    applyMode(ctx.cwd, mode);
     setStatus(ctx, mode);
-    if (changed && event.reason === "startup") {
-      ctx.ui.notify(
-        "Pion (re)materialized this repo's sandbox profile. Restart pi to apply it fully.",
-        "warning",
-      );
-    }
   });
 
   pi.registerCommand("mode", {
