@@ -363,7 +363,7 @@ querying), so the primary route is by name, no research required:
 2. **The registry** for *libraries* by package name
    (`react`, `fastapi`, `npm/next` — not topics or languages):
 
-       /context browse fastapi             # is it on the registry?
+       /context search fastapi             # is it on the registry?
        /context install pip/fastapi
 
    Full index online:

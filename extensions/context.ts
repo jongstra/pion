@@ -40,12 +40,12 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
       "Usage: /context install <name>\n" +
       "Catalog (tab-completes): {catalog}\n" +
       "Registry packages work too: /context install npm/react — find them with\n" +
-      `/context browse <library>, or the index: ${REGISTRY_URL}`,
+      `/context search <library>, or the index: ${REGISTRY_URL}`,
   },
-  browse: {
-    blurb: "search the registry by library name, e.g. browse react",
+  search: {
+    blurb: "search the registry by library name, e.g. search react",
     usage:
-      "Usage: /context browse <name>   (a library name: react, fastapi, npm/next …)\n" +
+      "Usage: /context search <name>   (a library name: react, fastapi, npm/next …)\n" +
       "For languages, try the catalog first: /context install <tab>\n" +
       "The search can miss packages that do exist — the full index is at\n" +
       `${REGISTRY_URL}`,
@@ -92,7 +92,7 @@ function installedPackages(): string[] {
 /**
  * Full "subcommand argument" completion items per subcommand: installed
  * packages for remove/query, not-yet-installed catalog entries for install.
- * add/browse stay empty — free-form URLs / registry names we cannot
+ * add/search stay empty — free-form URLs / registry names we cannot
  * enumerate locally, and completions never do network lookups on keystrokes.
  */
 function comboItems(s: string): { value: string; label: string; description?: string }[] {
@@ -148,7 +148,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerCommand("context", {
     description:
-      "Manage offline API docs the agent can read: /context install|add|remove|list|browse|query …",
+      "Manage offline API docs the agent can read: /context install|add|remove|list|search|query …",
     getArgumentCompletions: (prefix: string) => {
       const [head = "", ...rest] = prefix.split(/\s+/);
       // Clean two-stage flow: the popup lists subcommands (with blurbs);
@@ -175,7 +175,7 @@ export default function (pi: ExtensionAPI) {
       const argv = (args ?? "").trim().split(/\s+/).filter(Boolean);
       if (argv.length === 0) {
         ctx.ui.notify(
-          "Usage: /context <install|add|remove|list|browse|query> …\n" +
+          "Usage: /context <install|add|remove|list|search|query> …\n" +
             SUBCOMMANDS.map((s) => `  ${s.padEnd(8)} ${SUBCOMMAND_HELP[s].blurb}`).join("\n"),
           "info",
         );
@@ -228,7 +228,7 @@ export default function (pi: ExtensionAPI) {
         subArgs.length = 0;
         subArgs.push(pkg, topic);
       } else if (help?.usage && subArgs.length === 0 && sub !== "list") {
-        // Free-form subcommands (browse, add): nothing to enumerate — teach.
+        // Free-form subcommands (search, add): nothing to enumerate — teach.
         showUsage();
         return;
       }
@@ -244,7 +244,9 @@ export default function (pi: ExtensionAPI) {
       // runs the known-good source build — users install by language name,
       // never by researching a git URL. (subArgs may have come from the
       // picker above, so rebuild the arg list rather than reusing argv.)
-      let runArgs = [sub, ...subArgs];
+      // `search` is Pion's name for the CLI's `browse` verb.
+      const cliSub = sub === "search" ? "browse" : sub;
+      let runArgs = [cliSub, ...subArgs];
       let catalogResolved = false;
       if (sub === "install") {
         const entry = resolveCatalog(CATALOG, subArgs[0] ?? "");
@@ -270,7 +272,7 @@ export default function (pi: ExtensionAPI) {
           // where to look next. (The registry indexes libraries by package
           // name, so languages/tools usually miss there.)
           const missed =
-            (sub === "browse" && /No packages found/i.test(out)) ||
+            (cliSub === "browse" && /No packages found/i.test(out)) ||
             (sub === "install" && code !== 0 && !catalogResolved);
           if (missed) {
             const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
