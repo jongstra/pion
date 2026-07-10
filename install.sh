@@ -65,10 +65,16 @@ echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + con
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
 
 # BUILD_INFO answers "what Pion am I running?" — pion --version reports pi's
-# version, not Pion's. Best-effort: a tarball without .git still installs.
+# version, not Pion's. A dirty tree gets a "-dirty" suffix so the stamp never
+# claims commit X while shipping uncommitted code. Best-effort: a tarball
+# without .git still installs.
+PION_COMMIT="$(git -C "$PION_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [ "$PION_COMMIT" != "unknown" ] && [ -n "$(git -C "$PION_DIR" status --porcelain 2>/dev/null)" ]; then
+  PION_COMMIT="$PION_COMMIT-dirty"
+fi
 {
   echo "version: $(node -p 'require(process.argv[1] + "/package.json").version' "$PION_DIR")"
-  echo "commit: $(git -C "$PION_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  echo "commit: $PION_COMMIT"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$DIST_NEW/BUILD_INFO"
 
