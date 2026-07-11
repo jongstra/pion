@@ -77,7 +77,9 @@ Notes:
   side: edits to the checkout (or a `git pull`) do nothing until you re-run
   `sh install.sh` (see [Updating](#updating)).
 - `pion` sessions, trust decisions, and sandbox profile live under
-  `~/.pion/agent`, separate from your `~/.pi` history.
+  `~/.pion/agent`, separate from your `~/.pi` history. The launcher keeps
+  that dir `chmod 700` and denies the agent all access to it — session
+  transcripts contain everything the model saw.
 - `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
   (`pion --version` reports pi's version, not Pion's).
 - Hacking on Pion itself, or want to verify it on your machine? See
@@ -99,7 +101,11 @@ drift is impossible by construction), re-links the launchers, and seeds any
 config or doc packages you don't have yet (never overwriting ones you've
 edited). The launcher self-heals the rest on every start: sandbox profiles —
 the global one and each repo's — are reconciled with the current org
-defaults while preserving grants you made.
+defaults while preserving grants you made. (Because grants are preserved,
+merely *deleting* a domain from the org config cannot revoke it on existing
+installs — the merge can't tell an org leftover from a user grant. To
+retract a domain fleet-wide, list it under `retractedDomains` in
+`org-config.json`.)
 
 One thing deliberately does **not** auto-propagate: your edited config files
 (`models.json`, `auth.json`, `settings.json`). If a new Pion version changes
@@ -197,8 +203,11 @@ pi insists on a non-empty key, but a **local LM Studio server ignores it**, so
 the scaffolded `"unused"` is exactly what it says. A value may be a
 **`!command`** instead of a literal — pi runs it and uses the output:
 `"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or any
-secret-manager CLI. The agent can never read `auth.json` — the secret guard
-blocks it. (Env override for a quick run: `<PROVIDER>_API_KEY`, e.g.
+secret-manager CLI. The agent can never read `auth.json`: the secret guard
+blocks the file tools, and the OS sandbox denies bash reads of the whole
+`~/.pion/agent` dir (reads are otherwise default-allow — see Known gaps).
+The launcher also keeps the dir `chmod 700` and the file `chmod 600`, so
+other local users can't read them either. (Env override for a quick run: `<PROVIDER>_API_KEY`, e.g.
 `YOUR_ORG_API_KEY`.)
 
 ### Default model and curation (`settings.json`)
@@ -272,8 +281,11 @@ Access to secret-looking paths (`.env*`, `*.pem`/`*.key`/`*.p12`,
 `~/.docker`, `~/.config/gcloud`, `~/.git-credentials`, `~/.config/gh`)
 through the agent's file tools —
 read/edit/write and the search tools (grep/find/ls), all of which run
-unsandboxed in the host process — triggers a **confirmation prompt**;
-allowing grants access for that file, for that tool, for the current session
+unsandboxed in the host process — triggers a **confirmation prompt**.
+File-name patterns match **anywhere on the filesystem**, not just inside the
+repo — a key file in `~/Downloads` is as gated as one in the project.
+Allowing
+grants access for that file, for that tool, for the current session
 only (memory-only, resets on exit, not readable by the agent). Sessions
 without a UI (print/RPC) fail closed.
 
@@ -421,6 +433,16 @@ but a shell command the agent runs (e.g. `cat .env`) is not blocked at the OS
 layer on macOS. Linux/bubblewrap may enforce this more tightly — validation
 on WSL2 is still open. **Treat local `.env` secrets as visible to bash in the
 current macOS build.**
+
+**Bash reads are default-allow outside denied regions:** The OS sandbox
+denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
+`~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.git-credentials`,
+`~/.config/gh`, `~/.pion/agent`, `.env`); everything else on disk is readable
+from bash. The `*.pem`/`*.key`-style name patterns are deliberately
+**tool-layer only** — an OS-level glob deny would break legitimate builds
+that read their own certificates — so a shell command can read key files
+that live outside the denied directories. Corollary for sensitive work: keep
+live secrets out of working trees and inside the denied regions.
 
 **Symlink gap:** The secret guard matches paths lexically and does not follow
 symlinks. A symlink pointing at a secret file can be read via the symlink path
