@@ -18,6 +18,7 @@
 add https://github.com/python/cpython --path Doc --name python/docs --tag main
 add https://github.com/golang/website --path _content --name go/docs --tag master
 add https://github.com/rust-lang/book --path src --name rust/book --tag main
+add https://github.com/nodejs/node --path doc/api --name node/docs --tag main
 
 # Libraries & infra
 add https://github.com/pandas-dev/pandas --path doc/source --name pip/pandas --tag main

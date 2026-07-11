@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCatalog, resolveCatalog } from "../lib/context-catalog.mjs";
@@ -43,6 +43,26 @@ test("loadCatalog returns [] for a missing file and skips malformed lines", () =
   assert.deepEqual(loadCatalog(mkdtempSync(join(tmpdir(), "pion-nocat-"))), []);
   const root = scratchCatalog("just some text without pipes\nname | only-two-fields\n");
   assert.deepEqual(loadCatalog(root), []);
+});
+
+test("the auto-installed seed set is a verbatim subset of the catalog", () => {
+  // context-packages.txt promises to stay a subset of context-catalog.txt —
+  // enforce it: every seed recipe must appear as some catalog entry's args,
+  // so /context install <name> can always refresh a seeded package.
+  const seedLines = readFileSync(join(PKG_ROOT, "templates", "context-packages.txt"), "utf8")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  const recipes = new Set(loadCatalog(PKG_ROOT).map((e) => e.args.join(" ")));
+  for (const line of seedLines) {
+    assert.ok(recipes.has(line), `seed entry not in catalog: ${line}`);
+  }
+  // Node.js ships in the default set — its API docs are among the most
+  // queried by coding agents.
+  assert.ok(
+    seedLines.some((l) => l.includes("--name node/docs")),
+    "node/docs missing from the default seed set",
+  );
 });
 
 test("the shipped catalog parses and covers the org seed set", () => {
