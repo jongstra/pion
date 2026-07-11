@@ -27,11 +27,13 @@ Doc queries are local SQLite lookups (sub-10ms, offline). Always prefer them ove
 3. If the library has no installed doc package, do NOT try to install it
    yourself — `context install` reaches an external registry that is not
    allowlisted in the sandbox, so it fails silently. Instead tell the user to
-   type the slash command `/context install pip/<lib>` (or `npm/<lib>`), or
-   `/context add <git-url>` for sources the registry lacks — it runs outside
-   the sandbox with their normal network access, in any mode. (Outside pion,
-   `pion-context` is the same CLI.) Committed `.db` files in the repo also
-   work offline. Once a package is installed, querying works here offline,
-   including in restricted mode.
+   type the slash command `/context install <name>`: languages and common
+   frameworks resolve by name from the org catalog (e.g. `/context install
+   node`), registry ids work too (`/context install npm/<lib>` or
+   `pip/<lib>`), and `/context add <git-url>` covers sources the registry
+   lacks. Slash commands run outside the sandbox with the user's normal
+   network access, in any mode. (Outside pion, `pion-context` is the same
+   CLI.) Committed `.db` files in the repo also work offline. Once a package
+   is installed, querying works here offline, including in restricted mode.
 
 Never invent APIs for a library that has an installed doc package.
