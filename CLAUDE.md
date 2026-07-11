@@ -49,10 +49,16 @@ wrong.
   trusted documentation.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
   base entries are re-added, user grants preserved; deny lists never shrink.
-- **Launcher restart marker** (`.pi/pion-restart`) carries a session id; the
-  launcher resumes with `--session-id` (find-or-create). NOT `--session`
-  (hard-errors on unknown ids) and NOT `--continue` (resumes the wrong
-  session when the live one was never persisted).
+  The one deliberate exception: a domain listed in org-config
+  `retractedDomains` is removed everywhere — deletion alone can't revoke,
+  because a deleted org domain is indistinguishable from a user grant.
+- **Launcher restart marker** (`.pi/pion-restart`) carries the session id
+  (line 1) and the owning launcher's pid (line 2, from $PION_LAUNCHER_PID);
+  with two pion sessions in one repo, each launcher consumes only its own
+  marker. The launcher resumes with `--session-id` (find-or-create). NOT
+  `--session` (hard-errors on unknown ids) and NOT `--continue` (resumes the
+  wrong session when the live one was never persisted). Ids are validated to
+  [A-Za-z0-9-]; anything else falls back to `--continue`.
 
 ## Verifying changes
 
