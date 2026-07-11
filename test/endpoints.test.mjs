@@ -11,7 +11,37 @@ test("loadEndpoints returns [] when models.json is absent or corrupt", () => {
   assert.deepEqual(loadEndpoints(dir()), []);
   const d = dir();
   writeFileSync(join(d, "models.json"), "{ not json");
-  assert.deepEqual(loadEndpoints(d), []);
+  assert.deepEqual(loadEndpoints(d, () => {}), []);
+});
+
+test("loadEndpoints warns on a corrupt models.json but stays silent when absent", () => {
+  /** @type {string[]} */
+  const warnings = [];
+  const warn = (/** @type {string} */ msg) => warnings.push(msg);
+  assert.deepEqual(loadEndpoints(dir(), warn), []);
+  assert.deepEqual(warnings, []);
+  const d = dir();
+  // Inline comments are NOT supported (only whole-line // comments) — the
+  // easiest real-world way to corrupt the file. The user must hear about it.
+  writeFileSync(
+    join(d, "models.json"),
+    '{ "providers": { "lmstudio": { "baseUrl": "http://localhost:1234/v1" } // oops\n} }',
+  );
+  assert.deepEqual(loadEndpoints(d, warn), []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /models\.json/);
+});
+
+test("loadEndpoints normalizes trailing slashes off baseUrl", () => {
+  const d = dir();
+  writeFileSync(
+    join(d, "models.json"),
+    '{ "providers": { "a": { "baseUrl": "http://localhost:1234/v1/" }, "b": { "baseUrl": "https://h/v1//" } } }',
+  );
+  assert.deepEqual(loadEndpoints(d), [
+    { id: "a", baseUrl: "http://localhost:1234/v1" },
+    { id: "b", baseUrl: "https://h/v1" },
+  ]);
 });
 
 test("loadEndpoints reads providers with baseUrls and ignores // comment lines", () => {
