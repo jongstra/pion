@@ -248,7 +248,7 @@ search engine's domain is reachable:
 |                                           | restricted (default)                             | open                                                      |
 | ----------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
 | Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo)                   |
-| What the agent can reach over the network | org LLM endpoint + internal package mirrors only | the same, **plus** `duckduckgo.com`                       |
+| What the agent can reach over the network | the org allowlist only (LLM endpoint + whatever package registries the org added) | the same, **plus** `duckduckgo.com`                       |
 
 Everything else is the same in both modes and always on: the bash + filesystem
 sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
@@ -278,7 +278,8 @@ allowlist the domain in `sandbox.json` or do the fetch in plain `pi`.)
 
 Access to secret-looking paths (`.env*`, `*.pem`/`*.key`/`*.p12`,
 `id_rsa*`/`id_ed25519*`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
-`~/.docker`, `~/.config/gcloud`, `~/.git-credentials`, `~/.config/gh`)
+`~/.docker`, `~/.config/gcloud`, `~/.git-credentials`, `~/.config/gh`,
+`~/.netrc`, `~/.npmrc`, `~/.pypirc`)
 through the agent's file tools —
 read/edit/write and the search tools (grep/find/ls), all of which run
 unsandboxed in the host process — triggers a **confirmation prompt**.
@@ -451,7 +452,8 @@ current macOS build.**
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
 `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.git-credentials`,
-`~/.config/gh`, `~/.pion/agent`, `.env`); everything else on disk is readable
+`~/.config/gh`, `~/.netrc`, `~/.pypirc`, `~/.pion/agent`, `.env`);
+everything else on disk is readable
 from bash. The `*.pem`/`*.key`-style name patterns are deliberately
 **tool-layer only** — an OS-level glob deny would break legitimate builds
 that read their own certificates — so a shell command can read key files

@@ -27,6 +27,16 @@ test("OS layer denies bash reads of Pion's config home (key + transcripts; reads
   assert.ok(!p.filesystem.denyRead.includes("~/.pion"));
 });
 
+test("OS layer denies pure credential files but keeps npm's mixed config readable", () => {
+  const p = baseProfile("restricted", org);
+  assert.ok(p.filesystem.denyRead.includes("~/.netrc"));
+  assert.ok(p.filesystem.denyRead.includes("~/.pypirc"));
+  // ~/.npmrc mixes registry CONFIG (npm must read it to resolve mirrors)
+  // with auth tokens — OS-denying it would break npm installs, so it is
+  // tool-layer gated only.
+  assert.ok(!p.filesystem.denyRead.includes("~/.npmrc"));
+});
+
 test("every OS-layer secret deny entry is also tool-layer guarded (lists must not drift)", () => {
   const fs = baseProfile("restricted", org).filesystem;
   const isConfigProtection = (/** @type {string} */ e) =>

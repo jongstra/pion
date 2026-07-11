@@ -26,6 +26,12 @@ test("blocks home secret dirs", () => {
   assert.equal(isSecretPath("~/.aws/credentials", cwd), true);
 });
 
+test("blocks registry credential files (publish tokens are an exfil channel)", () => {
+  assert.equal(isSecretPath("~/.netrc", cwd), true);
+  assert.equal(isSecretPath("~/.npmrc", cwd), true);
+  assert.equal(isSecretPath("~/.pypirc", cwd), true);
+});
+
 test("blocks Pion's own config home (API key + session transcripts)", () => {
   assert.equal(isSecretPath("~/.pion/agent/auth.json", cwd), true);
   assert.equal(isSecretPath("~/.pion/agent/sessions/2026/some-session.jsonl", cwd), true);
