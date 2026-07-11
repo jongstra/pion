@@ -157,8 +157,11 @@ chmod 600 "$PION_AGENT_DIR/auth.json"
 # Seed default offline doc packages for the `context` CLI (best-effort — a
 # failure warns and continues; re-run install.sh to retry). The set lives in
 # templates/context-packages.txt: edit it to match your org's stack, or skip
-# with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos, so the first
-# run can take a few minutes and needs github.com (or your org's mirror).
+# with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos (shallow), so
+# the first run can take a few minutes and needs github.com (or your org's
+# mirror). Doc packages are point-in-time builds and never auto-update;
+# PION_REFRESH_DOC_PACKAGES=1 rebuilds every entry from today's docs (a
+# re-add/re-install replaces the .db in place).
 DOCS_FILE="$PION_DIST_DIR/templates/context-packages.txt"
 CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
 if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
@@ -172,7 +175,8 @@ if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
       *" --name "*) pkg="${entry##* --name }"; pkg="${pkg%% *}"; listed="$pkg" ;;
       *) pkg="$(printf '%s' "$entry" | awk '{print $2}')"; listed="${pkg#*/}" ;;
     esac
-    if printf '%s' "$INSTALLED_DOCS" | grep -qF "$listed@"; then
+    if [ "${PION_REFRESH_DOC_PACKAGES:-0}" != "1" ] && \
+       printf '%s' "$INSTALLED_DOCS" | grep -qF "$listed@"; then
       echo "    $pkg already installed"
       continue
     fi

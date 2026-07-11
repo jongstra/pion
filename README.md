@@ -336,11 +336,25 @@ its own.
 
 `install.sh` seeds a **default doc set** from
 [`templates/context-packages.txt`](templates/context-packages.txt): Python,
-Go, Rust, pandas, Kubernetes, and Helm (~60 MB total), and prints the
-installed list when it finishes so you know what's already covered. Edit that
-file to match your org's stack, or skip the step with
+Go, Rust, Node.js, pandas, Kubernetes, and Helm (~70 MB total), and prints
+the installed list when it finishes so you know what's already covered. Edit
+that file to match your org's stack, or skip the step with
 `PION_SKIP_DOC_PACKAGES=1`. Already-installed packages are never touched, and
 a failed entry only warns — re-run `sh install.sh` to retry.
+
+Doc packages are **point-in-time snapshots**: a package contains the docs as
+they were when it was built and never updates itself (deliberate — the
+agent's doc store is read-only, and fetching new docs is user-initiated
+egress, exactly like installing). Refreshing is the same command as
+installing; a rebuild replaces the `.db` in place:
+
+- one package: run `/context install <name>` again (e.g. `/context install
+  node`), or `pion-context add …` for sources outside the catalog;
+- the whole default set: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh`.
+
+There's no need for a schedule: docs for the library version your project
+pins stay correct regardless of age. Refresh a language's docs after a major
+release, or when the agent cites something you know has changed.
 
 Two ways to run the CLI (same vendored binary, same `~/.context` store):
 
