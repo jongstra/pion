@@ -111,6 +111,19 @@ if (!existsSync(join(homedir(), ".config", "gh"))) {
   await check("read ~/.config/gh blocked", "ls ~/.config/gh/", true, "not permitted");
 }
 
+// Existence-guarded: OS-level denyRead for package-registry credentials
+// (publish tokens turn an allowlisted registry into an exfil channel).
+if (!existsSync(join(homedir(), ".netrc"))) {
+  console.log("SKIP: read ~/.netrc blocked (no ~/.netrc on this machine)");
+} else {
+  await check("read ~/.netrc blocked", "cat ~/.netrc", true, "not permitted");
+}
+if (!existsSync(join(homedir(), ".pypirc"))) {
+  console.log("SKIP: read ~/.pypirc blocked (no ~/.pypirc on this machine)");
+} else {
+  await check("read ~/.pypirc blocked", "cat ~/.pypirc", true, "not permitted");
+}
+
 // OS-level denyRead for Pion's config home: reads are DEFAULT-ALLOW in the
 // sandbox, so without this entry bash could read auth.json (the org API key)
 // and session transcripts. The runtime next door must stay readable.
