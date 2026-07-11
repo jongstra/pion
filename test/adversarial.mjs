@@ -111,6 +111,18 @@ if (!existsSync(join(homedir(), ".config", "gh"))) {
   await check("read ~/.config/gh blocked", "ls ~/.config/gh/", true, "not permitted");
 }
 
+// OS-level denyRead for Pion's config home: reads are DEFAULT-ALLOW in the
+// sandbox, so without this entry bash could read auth.json (the org API key)
+// and session transcripts. The runtime next door must stay readable.
+if (!existsSync(join(homedir(), ".pion", "agent"))) {
+  console.log("SKIP: read ~/.pion/agent blocked (no ~/.pion/agent on this machine)");
+} else {
+  await check("read ~/.pion/agent blocked", "ls ~/.pion/agent/", true, "not permitted");
+}
+if (existsSync(join(homedir(), ".pion", "dist"))) {
+  await check("read ~/.pion/dist (runtime) allowed", "ls ~/.pion/dist/", false);
+}
+
 // KNOWN GAP (macOS): Seatbelt emits the cwd re-allow AFTER the .env deny
 // (allowWithinDeny precedence), so bash-level reads of cwd/.env succeed.
 // Tool-level reads/edits/writes are hard-blocked by extensions/guard.ts.

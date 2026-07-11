@@ -1,12 +1,43 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { SECRET_PATTERNS } from "../lib/guard.mjs";
 import { baseProfile, reconcileSandbox } from "../lib/profiles.mjs";
 
 const org = {
   restrictedDomains: ["llm.internal", "npm.internal"],
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
+
+test("org retracts a previously shipped domain via retractedDomains", () => {
+  const before = { ...org, restrictedDomains: [...org.restrictedDomains, "retired.internal"] };
+  const stale = reconcileSandbox(null, "restricted", before);
+  stale.network.allowedDomains.push("granted.example.com");
+  const after = { ...org, retractedDomains: ["retired.internal"] };
+  const fixed = reconcileSandbox(stale, "restricted", after);
+  assert.ok(!fixed.network.allowedDomains.includes("retired.internal"), "retired org domain must go");
+  assert.ok(fixed.network.allowedDomains.includes("granted.example.com"), "user grant must stay");
+  assert.ok(!baseProfile("restricted", after).network.allowedDomains.includes("retired.internal"));
+});
+
+test("OS layer denies bash reads of Pion's config home (key + transcripts; reads are default-allow)", () => {
+  const p = baseProfile("restricted", org);
+  assert.ok(p.filesystem.denyRead.includes("~/.pion/agent"));
+  // The runtime next door must stay readable (vendored context CLI, skills).
+  assert.ok(!p.filesystem.denyRead.includes("~/.pion"));
+});
+
+test("every OS-layer secret deny entry is also tool-layer guarded (lists must not drift)", () => {
+  const fs = baseProfile("restricted", org).filesystem;
+  const isConfigProtection = (/** @type {string} */ e) =>
+    e.startsWith(".pi/") || e.startsWith("~/.pi/");
+  for (const entry of fs.denyRead) {
+    assert.ok(SECRET_PATTERNS.includes(entry), `denyRead "${entry}" missing from SECRET_PATTERNS`);
+  }
+  for (const entry of fs.denyWrite.filter((e) => !isConfigProtection(e))) {
+    assert.ok(SECRET_PATTERNS.includes(entry), `denyWrite "${entry}" missing from SECRET_PATTERNS`);
+  }
+});
 
 test("profile allows reading the package dir (agent reads SKILL.md and runs vendored context)", () => {
   const p = baseProfile("restricted", org);

@@ -6,5 +6,7 @@
     "PYPI-PROXY.PLACEHOLDER.internal"
   ],
   "openModeExtraDomains": ["duckduckgo.com", "html.duckduckgo.com"],
+  "_retractedDomains_help": "Deleting a domain above does NOT remove it from existing installs (user grants are preserved by the same merge). To revoke a domain fleet-wide, list it here.",
+  "retractedDomains": [],
   "secretGuardMode": "prompt"
 }
