@@ -9,6 +9,14 @@ function tempSettings() {
   return join(mkdtempSync(join(tmpdir(), "pion-")), ".pi", "settings.json");
 }
 
+test("removePackagesBySuffix keeps (not crashes on) entries without a source field", () => {
+  const p = tempSettings();
+  writeJson(p, { packages: [{ enabled: true }, { source: "/a/node_modules/pi-mem" }, 42] });
+  assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), true);
+  const s = JSON.parse(readFileSync(p, "utf8"));
+  assert.deepEqual(s.packages, [{ enabled: true }, 42]);
+});
+
 test("removePackagesBySuffix removes matching entries only, handles missing file", () => {
   const p = tempSettings();
   assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), false);
