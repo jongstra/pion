@@ -321,10 +321,12 @@ Two tool-level guards, adapted from
 [little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
 models from the most common self-inflicted failures:
 
-- **Overwrite guard** — `write` refuses paths that already exist and
-  redirects the model to `edit`, preventing a whole file from being replaced
-  by a shorter hallucinated "rewrite". Creating new files is unaffected;
-  models recover from the structured refusal nearly universally.
+- **Overwrite guard** — `write` refuses to blindly replace a file the model
+  has **not read or edited this session**, the failure mode where a whole
+  file is clobbered by a shorter hallucinated "rewrite". Once the content has
+  passed through context (via `read`/`edit`), a wholesale rewrite is allowed —
+  so a model that hits `edit` failing on overlapping regions can fall back to
+  `write` rather than dead-ending. Creating new files is always allowed.
 - **Read-overflow guard** — a `read` result too large for the model's
   remaining context window (as discovered per model) is trimmed to the first
   30 lines plus instructions to grep or read a narrower range, instead of
