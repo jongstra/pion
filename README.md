@@ -24,6 +24,7 @@ point. On org machines the rule is simple: **use `pion`, not `pi`** — plain
 [Updating](#updating) · [Sessions](#sessions) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Offline docs](#offline-documentation-lookup) ·
+[Skills](#adding-skills) ·
 [Threat model](#what-the-sandbox-does-and-does-not-protect-against) ·
 [Uninstall](#uninstall) · [Developing](#developing-pion) ·
 [Built on](#built-on)
@@ -428,6 +429,41 @@ Doc packages land in `~/.context` as portable SQLite `.db` files — installed
 once, available in **every** repo and session. You can also **commit them to
 a repo** so teammates get the docs with zero indexing. Orgs with a docs
 mirror: `context` supports per-server config (`--server`); see its docs.
+
+## Adding skills
+
+Skills are markdown instruction files (`SKILL.md`) that pi advertises to the
+model (name + description in every session's system prompt; the model reads
+the full file when a task matches). Pion bundles its own in
+[`skills/`](skills/) — org-reviewed, shipped with the runtime. To add more —
+your own, or ecosystem ones via the [`skills` CLI](https://github.com/vercel-labs/skills)
+(`npx skills add <owner>/<repo>`) — pion reads these locations:
+
+| Where | Scope | Notes |
+|---|---|---|
+| `.pi/skills/` in a repo | that repo | what `npx skills add` (pi target, project scope) writes; loads once the repo is **trusted** |
+| `.agents/skills/` in a repo | that repo | cross-harness project layout; also trust-gated |
+| `~/.agents/skills/` | every pion **and** plain-pi session | the cross-harness personal location — best for machine-wide skills |
+| `skills/` in this repo | every install, org-wide | the reviewed-and-pinned route, like `context-docs` |
+
+Two pion-specific caveats:
+
+- The `skills` CLI's **global** pi target (`~/.pi/agent/skills`) is
+  deliberately **not** read by pion — that's plain pi's config home, and the
+  isolation is the point. For machine-wide skills, use `~/.agents/skills/`.
+- Don't put skills in `~/.pion/agent/skills/`: the config-home lockdown
+  gates every read there (the model gets a secret-file prompt per skill
+  file, and skill scripts are unreadable from bash).
+
+Why skills are user-manageable while extension loading is closed-world: an
+extension is code running **unsandboxed in the pi host process**; a skill is
+instructions. A malicious skill can steer the model — treat installing one
+like adding an `AGENTS.md` you didn't write, and skim what you install — but
+everything it makes the model do still runs through the sandbox and guards.
+Also mind the context budget: each skill costs system-prompt tokens in every
+session (name + description), which adds up fast on small local models.
+Skills written for other harnesses may reference tools pi doesn't have
+(subagents, plugin commands); plain instruction-style skills port cleanly.
 
 ## What the sandbox does and does not protect against
 
