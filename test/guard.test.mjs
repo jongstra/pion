@@ -26,10 +26,39 @@ test("blocks home secret dirs", () => {
   assert.equal(isSecretPath("~/.aws/credentials", cwd), true);
 });
 
+test("blocks Pion's own config home (API key + session transcripts)", () => {
+  assert.equal(isSecretPath("~/.pion/agent/auth.json", cwd), true);
+  assert.equal(isSecretPath("~/.pion/agent/sessions/2026/some-session.jsonl", cwd), true);
+  assert.equal(isSecretPath("~/.pion/dist/package.json", cwd), false); // runtime stays readable
+});
+
 test("blocks git HTTPS credentials, not lookalike dirs", () => {
   assert.equal(isSecretPath("~/.git-credentials", cwd), true);
   assert.equal(isSecretPath("~/.config/gh/hosts.yml", cwd), true);
   assert.equal(isSecretPath("~/.config/ghostty/config", cwd), false);
+});
+
+test("blocks secret-named files OUTSIDE the repo cwd (patterns are not cwd-anchored)", () => {
+  assert.equal(isSecretPath(join(homedir(), "Downloads/server.pem"), cwd), true);
+  assert.equal(isSecretPath(join(homedir(), "other-proj/.env"), cwd), true);
+  assert.equal(isSecretPath("/anywhere/else/deploy.key", cwd), true);
+  assert.equal(isSecretPath(join(homedir(), ".env.production"), cwd), true);
+  assert.equal(isSecretPath(join(homedir(), "backup/id_rsa.old"), cwd), true);
+});
+
+test("still allows normal files outside the repo cwd", () => {
+  assert.equal(isSecretPath(join(homedir(), "other-proj/README.md"), cwd), false);
+  assert.equal(isSecretPath("/anywhere/else/notes.txt", cwd), false);
+});
+
+test("blocks files nested under a directory with a secret name", () => {
+  assert.equal(isSecretPath("/repo/.env/config", cwd), true);
+});
+
+test("treats regex metacharacters in wildcard patterns as literals (incl. ?)", () => {
+  assert.equal(isSecretPath("confg.txt", cwd, ["conf?g*"]), false);
+  assert.equal(isSecretPath("cong.txt", cwd, ["conf?g*"]), false);
+  assert.equal(isSecretPath("conf?g.txt", cwd, ["conf?g*"]), true);
 });
 
 test("allows normal project files", () => {
