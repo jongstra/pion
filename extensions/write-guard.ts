@@ -1,6 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { shouldBlockWrite, writeKey, writeRefusal } from "../lib/write-guard.mjs";
 
 // Overwrite guard, pattern adapted from little-coder (MIT). The destructive
@@ -27,7 +26,10 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName !== "write") return;
     const path = (event.input as { path?: unknown }).path;
     if (typeof path !== "string") return;
-    const exists = existsSync(resolve(ctx.cwd, path));
+    // writeKey for BOTH checks: pi's write tool expands ~ (utils/paths.js),
+    // so a plain resolve() would miss an existing ~/file and wave a blind
+    // overwrite through as a "new file".
+    const exists = existsSync(writeKey(path, ctx.cwd));
     if (!shouldBlockWrite({ exists, seen: seen.has(writeKey(path, ctx.cwd)) })) return;
     return { block: true, reason: writeRefusal(path) };
   });
