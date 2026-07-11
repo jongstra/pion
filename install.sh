@@ -148,6 +148,11 @@ for f in models.json auth.json settings.json; do
     echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
   fi
 done
+# auth.json holds the real org API key: owner-only, always (a plain cp
+# inherits the umask — 644 on most machines). The dir itself too: session
+# transcripts (everything the model saw) live here.
+chmod 700 "$PION_AGENT_DIR"
+chmod 600 "$PION_AGENT_DIR/auth.json"
 
 # Seed default offline doc packages for the `context` CLI (best-effort — a
 # failure warns and continues; re-run install.sh to retry). The set lives in

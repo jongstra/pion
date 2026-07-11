@@ -81,18 +81,23 @@ test("applyMode repairs damaged deny lists on reconcile", () => {
   assert.ok(readPi(cwd, "sandbox.json").filesystem.denyWrite.includes(".env"));
 });
 
-test("requestRestart writes the session id into the launcher marker", () => {
+test("requestRestart writes the session id and owning launcher pid into the marker", () => {
   const cwd = repo();
-  requestRestart(cwd, "0199c3a7-1111-2222-3333-444455556666");
+  process.env.PION_LAUNCHER_PID = "12345";
+  try {
+    requestRestart(cwd, "0199c3a7-1111-2222-3333-444455556666");
+  } finally {
+    delete process.env.PION_LAUNCHER_PID;
+  }
   assert.ok(existsSync(join(cwd, ".pi", "pion-restart")));
   assert.equal(
     readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"),
-    "0199c3a7-1111-2222-3333-444455556666\n",
+    "0199c3a7-1111-2222-3333-444455556666\n12345\n",
   );
 });
 
-test("requestRestart without a session id writes an empty marker (--continue fallback)", () => {
+test("requestRestart outside a pion launcher writes an unowned marker", () => {
   const cwd = repo();
   requestRestart(cwd);
-  assert.equal(readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"), "\n");
+  assert.equal(readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"), "\n\n");
 });

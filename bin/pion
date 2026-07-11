@@ -77,6 +77,11 @@ for f in models.json auth.json settings.json; do
     cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
   fi
 done
+# auth.json holds the real org API key: owner-only, every launch (a plain cp
+# inherits the umask — 644 on most machines — and old installs predate this).
+# The dir itself too: session transcripts (everything the model saw) live here.
+chmod 700 "$PION_AGENT_DIR"
+chmod 600 "$PION_AGENT_DIR/auth.json"
 
 # Reconcile the global restricted sandbox profile on every launch (seeds it
 # when absent). New org deny entries propagate to existing installs; extras a
@@ -124,10 +129,32 @@ export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
 # smuggle an extension into the harness. The cost: a running pi cannot change
 # its -e set, so /mode open|restricted writes .pi/pion-restart and shuts pi
 # down — we then recompute the set (websearch only in open mode, and only when
-# .pi/policy.json allows it) and resume the same session with --continue.
+# .pi/policy.json allows it) and resume the exact session with
+# --session-id <id> (--continue only as fallback for a marker without a
+# usable id).
 SEARCH_PKG="${PION_SEARCH_PKG:-$PION_DIR/node_modules/pi-native-search}"
 RESTART_MARKER=".pi/pion-restart"
-rm -f "$RESTART_MARKER" # a stale marker must not hijack the first exit
+
+# Restart markers are owned: line 1 is the session id, line 2 the pid of the
+# launcher whose session wrote it (requestRestart reads $PION_LAUNCHER_PID).
+# With two pion sessions in the same repo, each launcher consumes only its own
+# restart request — never a concurrent session's. Unowned markers (no pid:
+# legacy format, or written outside a launcher) and leftovers from dead
+# launchers are fair game.
+PION_LAUNCHER_PID=$$
+export PION_LAUNCHER_PID
+marker_is_ours() {
+  [ -f "$RESTART_MARKER" ] || return 1
+  MARKER_PID="$(sed -n '2p' "$RESTART_MARKER" 2>/dev/null | tr -cd '0-9')"
+  [ -z "$MARKER_PID" ] && return 0
+  [ "$MARKER_PID" = "$$" ] && return 0
+  if kill -0 "$MARKER_PID" 2>/dev/null; then return 1; fi # a live launcher's
+  return 0 # dead owner: stale leftover
+}
+
+# A stale marker must not hijack the first exit — but a live concurrent
+# launcher's pending restart is left alone.
+if marker_is_ours; then rm -f "$RESTART_MARKER"; fi
 RESUME=""
 trap "" INT # pi owns the terminal; Ctrl+C is pi's to handle, not the loop's
 while :; do
@@ -139,14 +166,15 @@ while :; do
   ' 2>/dev/null || echo restricted)"
   CODE=0
   # $RESUME is deliberately unquoted: empty on first launch; after a
-  # mode-switch restart it is "--session <id>" (or "--continue" fallback) and
-  # the word-splitting is wanted — the id is sanitized to [A-Za-z0-9-] above.
+  # mode-switch restart it is "--session-id <id>" (or "--continue" fallback)
+  # and the word-splitting is wanted — ids are validated to [A-Za-z0-9-]
+  # below; anything else falls back to --continue.
   if [ "$MODE" = "open" ]; then
     "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
   else
     "$PI_BIN" --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
   fi
-  if [ -f "$RESTART_MARKER" ]; then
+  if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.
     # --session-id <id> resumes exactly that session — or starts FRESH with
     # that id if it was never persisted (a fresh session picks up
@@ -154,14 +182,15 @@ while :; do
     # that flag hard-errors on unknown ids ("No session found matching …").
     # And NOT --continue: it resumes the most recent persisted session in
     # this project — for an unsaved session that is some OLD conversation
-    # with a stale model. Empty marker: --continue fallback.
-    RESUME_ID="$(head -n1 "$RESTART_MARKER" 2>/dev/null | tr -cd 'A-Za-z0-9-')"
+    # with a stale model. Empty or corrupt id (anything outside
+    # [A-Za-z0-9-]): --continue — never a mangled id that could name the
+    # wrong session.
+    RESUME_ID="$(head -n1 "$RESTART_MARKER" 2>/dev/null)"
     rm -f "$RESTART_MARKER"
-    if [ -n "$RESUME_ID" ]; then
-      RESUME="--session-id $RESUME_ID"
-    else
-      RESUME="--continue"
-    fi
+    case "$RESUME_ID" in
+      "" | *[!A-Za-z0-9-]*) RESUME="--continue" ;;
+      *) RESUME="--session-id $RESUME_ID" ;;
+    esac
     continue
   fi
   exit "$CODE"

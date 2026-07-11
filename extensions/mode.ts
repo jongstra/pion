@@ -5,7 +5,8 @@ import { applyMode, getMode, openModeAllowed, requestRestart } from "../lib/mode
 // starts pi with --no-extensions and passes -e flags for Pion plus — in open
 // mode only — the bundled websearch package. A running pi cannot change its
 // -e set, so switching mode writes .pi/pion-restart and shuts pi down; the
-// launcher recomputes the set and resumes the session with --continue.
+// launcher recomputes the set and resumes the exact session with
+// --session-id <id> (--continue only as fallback when the marker has no id).
 
 function setStatus(ctx: ExtensionContext, mode: string): void {
   const text =

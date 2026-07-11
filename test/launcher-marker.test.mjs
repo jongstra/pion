@@ -1,0 +1,110 @@
+// End-to-end tests for bin/pion's restart-marker protocol, using a stub pi.
+// The launcher must: consume only markers its own session wrote (ownership =
+// line 2 pid), leave a live concurrent launcher's marker alone, clean up dead
+// owners' leftovers, and never resume a mangled session id.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// A pion package dir the launcher accepts, with pi replaced by a stub that
+// logs its argv and (once, when PI_STUB_FLAG exists) writes a restart marker
+// the way extensions/mode.ts would — inheriting $PION_LAUNCHER_PID.
+function fixture() {
+  const pkg = mkdtempSync(join(tmpdir(), "pion-launch-pkg-"));
+  cpSync(join(CHECKOUT, "lib"), join(pkg, "lib"), { recursive: true });
+  cpSync(join(CHECKOUT, "templates", "agent"), join(pkg, "templates", "agent"), { recursive: true });
+  cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
+  mkdirSync(join(pkg, "node_modules", "pi-sandbox"), { recursive: true });
+  mkdirSync(join(pkg, "node_modules", ".bin"), { recursive: true });
+  const stub = join(pkg, "node_modules", ".bin", "pi");
+  writeFileSync(
+    stub,
+    '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$PI_LOG"\n' +
+      'if [ -n "${PI_STUB_FLAG:-}" ] && [ -f "$PI_STUB_FLAG" ] && [ ! -f .pi/pion-restart ]; then\n' +
+      '  rm -f "$PI_STUB_FLAG"\n  mkdir -p .pi\n' +
+      '  printf \'%s\\n%s\\n\' "$PI_STUB_SESSION" "${PI_STUB_OWNER:-$PION_LAUNCHER_PID}" > .pi/pion-restart\n' +
+      "fi\nexit 0\n",
+  );
+  chmodSync(stub, 0o755);
+  const repo = mkdtempSync(join(tmpdir(), "pion-launch-repo-"));
+  const log = join(repo, "pi-args.log");
+  return { pkg, repo, log };
+}
+
+/** @param {ReturnType<typeof fixture>} f  @param {Record<string, string>} extraEnv */
+function runLauncher(f, extraEnv = {}) {
+  const res = spawnSync("sh", [join(CHECKOUT, "bin", "pion")], {
+    cwd: f.repo,
+    env: {
+      ...process.env,
+      PION_DIR: f.pkg,
+      PION_AGENT_DIR: join(f.pkg, "agent-home"),
+      PION_AUTOSTART_LMS: "0",
+      PI_LOG: f.log,
+      ...extraEnv,
+    },
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  const runs = existsSync(f.log) ? readFileSync(f.log, "utf8").trim().split("\n") : [];
+  return { status: res.status, stderr: res.stderr, runs };
+}
+
+test("launcher resumes its own restart marker via --session-id", () => {
+  const f = fixture();
+  const flag = join(f.repo, "stub-writes-marker");
+  writeFileSync(flag, "");
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "sid-123" });
+  assert.equal(status, 0);
+  assert.equal(runs.length, 2, "pi must be relaunched exactly once");
+  assert.match(runs[1], /--session-id sid-123/);
+  assert.ok(!existsSync(join(f.repo, ".pi", "pion-restart")), "marker must be consumed");
+  // Seeded credential store must be owner-only regardless of umask, and so
+  // must the config home itself (session transcripts live there).
+  const mode = statSync(join(f.pkg, "agent-home", "auth.json")).mode & 0o777;
+  assert.equal(mode, 0o600, "auth.json must be chmod 600 after seeding");
+  const dirMode = statSync(join(f.pkg, "agent-home")).mode & 0o777;
+  assert.equal(dirMode, 0o700, "agent dir must be chmod 700");
+});
+
+test("launcher leaves a live concurrent launcher's marker alone", () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, ".pi"), { recursive: true });
+  const marker = join(f.repo, ".pi", "pion-restart");
+  // Owned by a live pid that is not the launcher: this test process.
+  writeFileSync(marker, `sid-999\n${process.pid}\n`);
+  const { status, runs } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.equal(runs.length, 1, "no relaunch off a foreign marker");
+  assert.ok(!runs[0].includes("--session"), "foreign session id must not be resumed");
+  assert.equal(readFileSync(marker, "utf8"), `sid-999\n${process.pid}\n`, "marker left intact");
+});
+
+test("launcher cleans up a dead launcher's stale marker without resuming it", () => {
+  const f = fixture();
+  const dead = spawnSync("true").pid; // exited by the time spawnSync returns
+  mkdirSync(join(f.repo, ".pi"), { recursive: true });
+  writeFileSync(join(f.repo, ".pi", "pion-restart"), `sid-000\n${dead}\n`);
+  const { status, runs } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.equal(runs.length, 1, "a stale marker must not trigger a relaunch");
+  assert.ok(!runs[0].includes("--session"));
+  assert.ok(!existsSync(join(f.repo, ".pi", "pion-restart")), "stale marker cleaned up");
+});
+
+test("launcher falls back to --continue on a corrupt session id (never a mangled one)", () => {
+  const f = fixture();
+  const flag = join(f.repo, "stub-writes-marker");
+  writeFileSync(flag, "");
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "bad!id" });
+  assert.equal(status, 0);
+  assert.equal(runs.length, 2);
+  assert.match(runs[1], /--continue/);
+  assert.ok(!runs[1].includes("--session"), "a mangled id must never be resumed");
+});
