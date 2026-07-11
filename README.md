@@ -249,19 +249,31 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
 
 ## Modes
 
-The mode toggles exactly one thing — **web search** — and, with it, whether the
-search engine's domain is reachable:
+The mode toggles **web search** and, with it, a curated set of everyday
+web destinations:
 
 |                                           | restricted (default)                             | open                                                      |
 | ----------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
 | Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo)                   |
-| What the agent can reach over the network | the org allowlist only (LLM endpoint + whatever package registries the org added) | the same, **plus** `duckduckgo.com`                       |
+| What the agent can reach over the network | the org allowlist only (LLM endpoint + whatever package registries the org added) | the same, **plus** a curated dev/data set: DuckDuckGo, GitHub + GitLab, PyPI (+ pythonhosted, pytorch), Hugging Face, Google Drive |
+
+The open-mode set lives in `org-config.json` (`openModeExtraDomains`) — edit
+it to fit your org; add on request. It covers the common cases (clone a
+public repo, `pip`/`uv` install, pull a dataset from Drive or Hugging Face)
+so they work without per-command prompts.
 
 Everything else is the same in both modes and always on: the bash + filesystem
 sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
-means "web search is allowed", not "guard down" — a fetched web page is
-untrusted input, so bash stays sandboxed to stop a page from talking the agent
-into exfiltrating your data.
+widens *where the agent can reach*, not the guards — a fetched web page is
+untrusted input, so bash stays sandboxed. **This is a deliberate exfiltration
+surface:** every open-mode domain is somewhere an injected agent could send
+repo or dataset contents, which is why the set is curated (accountable,
+auditable services) rather than "all domains", and why restricted stays the
+default for sensitive work. A few honest limits of open mode: `git push`
+needs an HTTPS token via env/helper (SSH keys and `~/.git-credentials` are
+denyRead); `apt`-style system installs won't work (they need root and write
+outside the sandbox); and tools that fetch a domain *not* on the list fail
+closed with no prompt — add the domain rather than expecting a prompt.
 
 `/mode open` (asks confirmation) — persists **for the current repo** until
 `/mode restricted`. A repo can forbid open mode entirely with
@@ -535,9 +547,13 @@ ends. Bash network egress stays sandbox-gated throughout.
 grant prompts. Under Pion such a grant is written where Pion never reads it:
 the grant silently doesn't stick (you'll be prompted again — fail-closed), and
 a stray `sandbox.json` appears in your plain-pi config dir (inert for vanilla
-pi, which doesn't load pi-sandbox). Use per-project grants until this is fixed
-upstream. Re-check on any pi-sandbox pin bump (`getConfigPaths` in its
-`index.ts`).
+pi, which doesn't load pi-sandbox). The launcher **detects this on startup**
+and prints which domains got stranded and where to put them so they persist
+(`openModeExtraDomains` for the open-mode set, or `~/.pion/agent/sandbox.json`
+for this install) — it never modifies `~/.pi`. Until this is fixed upstream,
+choose "Allow for **this project**" (writes to `.pi/sandbox.json`, which pion
+reads correctly), or add the domain to one of those two files by hand.
+Re-check on any pi-sandbox pin bump (`getConfigPaths` in its `index.ts`).
 
 **The project `.pi/` folder is shared with plain pi:** pi reads the per-repo
 config dir name from its own package.json (`piConfig.configDir`, default

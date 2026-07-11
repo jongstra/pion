@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { SECRET_PATTERNS } from "../lib/guard.mjs";
-import { baseProfile, reconcileSandbox } from "../lib/profiles.mjs";
+import { baseProfile, reconcileSandbox, strandedDomains } from "../lib/profiles.mjs";
 
 const org = {
   restrictedDomains: ["llm.internal", "npm.internal"],
@@ -18,6 +18,19 @@ test("org retracts a previously shipped domain via retractedDomains", () => {
   assert.ok(!fixed.network.allowedDomains.includes("retired.internal"), "retired org domain must go");
   assert.ok(fixed.network.allowedDomains.includes("granted.example.com"), "user grant must stay");
   assert.ok(!baseProfile("restricted", after).network.allowedDomains.includes("retired.internal"));
+});
+
+test("strandedDomains reports stray grants pion cannot reach, ignoring known ones", () => {
+  // The pi-sandbox 0.4.3 "allow for all projects" bug writes grants to
+  // ~/.pi/agent/sandbox.json, which pion never reads. This flags the ones
+  // that would otherwise be silently lost — but not ones already covered.
+  const stray = { network: { allowedDomains: ["evil.example", "github.com", "pypi.org"] } };
+  assert.deepEqual(strandedDomains(stray, ["github.com", "pypi.org", "llm.internal"]), ["evil.example"]);
+  assert.deepEqual(strandedDomains(stray, []), ["evil.example", "github.com", "pypi.org"]);
+  // Malformed / absent stray profile is not an error — nothing stranded.
+  assert.deepEqual(strandedDomains(null, ["x"]), []);
+  assert.deepEqual(strandedDomains({}, ["x"]), []);
+  assert.deepEqual(strandedDomains({ network: {} }, ["x"]), []);
 });
 
 test("OS layer denies bash reads of Pion's config home (key + transcripts; reads are default-allow)", () => {

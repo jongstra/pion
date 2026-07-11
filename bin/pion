@@ -97,6 +97,32 @@ PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-
   if (JSON.stringify(existing) !== JSON.stringify(next)) writeJson(process.env.PION_SEED_PATH, next);
 '
 
+# Surface grants stranded in plain-pi's config by the pi-sandbox 0.4.3 bug:
+# "Allow for all projects" writes to ~/.pi/agent/sandbox.json, which pion
+# never reads, so those grants silently don't stick. READ-ONLY — we never
+# modify ~/.pi. Tell the user which domains, and where to put them so they
+# persist (open-mode set = org-config openModeExtraDomains; per-install =
+# ~/.pion/agent/sandbox.json). Only domains pion can't already reach show up.
+PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" PION_STRAY_PATH="$HOME/.pi/agent/sandbox.json" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
+  const [{ baseProfile, loadOrgConfig, strandedDomains }, { readJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+  const stray = readJson(process.env.PION_STRAY_PATH, null);
+  if (!stray) process.exit(0);
+  const org = loadOrgConfig();
+  const known = [...baseProfile("open", org).network.allowedDomains, ...(readJson(process.env.PION_SEED_PATH, {})?.network?.allowedDomains ?? [])];
+  const lost = strandedDomains(stray, known);
+  if (lost.length) {
+    process.stderr.write(
+      "NOTE: " + lost.length + " domain grant(s) landed in ~/.pi/agent/sandbox.json (an upstream\n" +
+      "      pi-sandbox bug in \"allow for all projects\") where pion never reads them:\n" +
+      "        " + lost.join(", ") + "\n" +
+      "      To use them in pion, add to openModeExtraDomains in org-config.json (open mode,\n" +
+      "      org-wide) or to ~/.pion/agent/sandbox.json network.allowedDomains (this install).\n",
+    );
+  }
+' 2>&1 || true
+
 # Dev convenience: when the effective endpoint is localhost and LM Studio's
 # CLI is available, make sure its server is up (no-op if already running).
 # Never triggers on org machines (non-localhost endpoint / no lms on PATH).

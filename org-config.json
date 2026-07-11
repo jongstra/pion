@@ -5,7 +5,14 @@
     "NPM-REGISTRY.PLACEHOLDER.internal",
     "PYPI-PROXY.PLACEHOLDER.internal"
   ],
-  "openModeExtraDomains": ["duckduckgo.com", "html.duckduckgo.com"],
+  "_openModeExtraDomains_help": "Reachable in OPEN mode only (restricted stays locked to restrictedDomains). This is the deliberate exfiltration surface — every host here is somewhere an injected agent could POST repo/dataset contents, so keep it to accountable, auditable services and add on request. Restricted-mode package installs need domains in restrictedDomains instead (org mirrors).",
+  "openModeExtraDomains": [
+    "duckduckgo.com", "html.duckduckgo.com",
+    "github.com", "api.github.com", "raw.githubusercontent.com", "gitlab.com",
+    "pypi.org", "files.pythonhosted.org", "download.pytorch.org",
+    "huggingface.co",
+    "drive.google.com", "drive.usercontent.google.com"
+  ],
   "_retractedDomains_help": "Deleting a domain above does NOT remove it from existing installs (user grants are preserved by the same merge). To revoke a domain fleet-wide, list it here.",
   "retractedDomains": [],
   "secretGuardMode": "prompt"
