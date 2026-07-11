@@ -497,6 +497,14 @@ re-run `install.sh`:
     npm run adversarial              # OS-sandbox drills — real host only
     sh install.sh                    # deploy your changes to ~/.pion/dist
 
+**LM Studio is the default test backend for now.** The scaffolded config
+points `pion` at a local [LM Studio](https://lmstudio.ai) server
+(`localhost:1234`), and that's what Pion development and manual end-to-end
+testing run against. The test suite above needs no live LLM — but to try
+`pion` interactively, have LM Studio running with a model loaded (if the
+`lms` CLI is installed, the launcher starts the server for you; disable
+that with `PION_AUTOSTART_LMS=0`).
+
 [`CLAUDE.md`](CLAUDE.md) documents the invariants that are easy to break
 (extension ordering, the single editor-component owner, why dist installs
 with `--omit=peer`, the completion keystroke-path rule) and the pi pin-bump
