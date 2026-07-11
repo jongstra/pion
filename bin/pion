@@ -72,7 +72,7 @@ mkdir -p "$PION_AGENT_DIR"
 # a stray GEMINI_API_KEY/GROQ_API_KEY in the environment would then route
 # sessions to external providers. Seeding keeps the org/local posture even
 # when install.sh was skipped (e.g. after a fresh git pull on a new machine).
-for f in models.json auth.json settings.json; do
+for f in models.json auth.json settings.json AGENTS.md; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
     cp "$PION_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
   fi

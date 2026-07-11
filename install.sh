@@ -133,14 +133,15 @@ else
 fi
 
 # Scaffold editable config templates (never overwrite existing files).
-# Config lives in three files under ~/.pion/agent (review them in
+# Config lives in four files under ~/.pion/agent (review them in
 # templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
-# endpoint), settings.json (default model + curation). Models are discovered
+# endpoint), settings.json (default model + curation), AGENTS.md (global
+# agent instructions pi injects into every session). Models are discovered
 # from each endpoint automatically. Defaults target a local LM Studio server
 # (http://localhost:1234/v1) so a fresh install works immediately; pointing
 # at the org is a two-line edit (models.json URL + auth.json key).
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
-for f in models.json auth.json settings.json; do
+for f in models.json auth.json settings.json AGENTS.md; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
     cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"

@@ -129,8 +129,9 @@ See `pion --help` for the full set (all inherited from pi).
 The mental model is small: **you define one or more endpoints in `models.json`;
 Pion discovers each endpoint's models for you; `auth.json` holds each
 endpoint's key; `settings.json` picks the default and (optionally) curates the
-list.** Three files, one job each, all in **`~/.pion/agent/`** — Pion's own
-config home, separate from your personal `~/.pi/agent`.
+list; `AGENTS.md` holds instructions the agent reads.** Four files, one job
+each, all in **`~/.pion/agent/`** — Pion's own config home, separate from
+your personal `~/.pi/agent`.
 
 `install.sh` copies them from [`templates/agent/`](templates/agent/) in this
 repo (review them there) with working local-LM-Studio values, and never
@@ -141,6 +142,11 @@ overwrites files you've edited:
 | `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
 | `auth.json` | one API key per provider id | both `"unused"` |
 | `settings.json` | default model + model allowlist | `lmstudio` / `qwen3.6-27b`, sessions limited to your endpoints |
+| `AGENTS.md` | global agent instructions, injected into **every** session's context | sandbox etiquette + a context-docs reminder (kept short on purpose — it costs context tokens every session) |
+
+A repo's own `AGENTS.md`/`CLAUDE.md` still loads *in addition* to the global
+one — keep repo files for repo-specific knowledge, the global file for
+machine/org posture.
 
 The `pion` launcher re-seeds any of these that are missing (never overwriting
 existing files), so even a dev checkout run via `$PION_DIR` works when

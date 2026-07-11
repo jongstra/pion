@@ -71,6 +71,12 @@ test("launcher resumes its own restart marker via --session-id", () => {
   assert.equal(mode, 0o600, "auth.json must be chmod 600 after seeding");
   const dirMode = statSync(join(f.pkg, "agent-home")).mode & 0o777;
   assert.equal(dirMode, 0o700, "agent dir must be chmod 700");
+  // Global agent instructions: pi loads <agentDir>/AGENTS.md into every
+  // session's context, so the launcher must seed it with the org scaffold.
+  assert.ok(
+    existsSync(join(f.pkg, "agent-home", "AGENTS.md")),
+    "AGENTS.md must be seeded into the agent dir",
+  );
 });
 
 test("launcher leaves a live concurrent launcher's marker alone", () => {
