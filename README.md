@@ -441,19 +441,27 @@ your own, or ecosystem ones via the [`skills` CLI](https://github.com/vercel-lab
 
 | Where | Scope | Notes |
 |---|---|---|
-| `.pi/skills/` in a repo | that repo | what `npx skills add` (pi target, project scope) writes; loads once the repo is **trusted** |
-| `.agents/skills/` in a repo | that repo | cross-harness project layout; also trust-gated |
-| `~/.agents/skills/` | every pion **and** plain-pi session | the cross-harness personal location — best for machine-wide skills |
+| `~/.agents/skills/` | every pion **and** plain-pi session | **the recommended personal route** — `npx skills add -g <repo>` lands here (it's the CLI's canonical store, whatever agent you pick), and `skills update`/`ls -g`/`remove` manage it |
+| `.agents/skills/` or `.pi/skills/` in a repo | that repo | `npx skills add` (project scope) writes here; loads once the repo is **trusted**; committable, so teammates get them |
 | `skills/` in this repo | every install, org-wide | the reviewed-and-pinned route, like `context-docs` |
 
-Two pion-specific caveats:
+The sharing semantics of `~/.agents/skills` cut **both ways** — that's the
+price of the convenience: a skill you install globally *for any other
+harness* also appears in every pion session (the CLI always materializes the
+skill in the canonical store), and skills you add "for pion" feed plain pi
+and other `.agents`-reading harnesses. On sensitive machines, review
+`npx skills ls -g` now and then, prune what you don't use, and never approve
+a write prompt into a skills directory (a written skill would reload in
+every future session).
 
-- The `skills` CLI's **global** pi target (`~/.pi/agent/skills`) is
-  deliberately **not** read by pion — that's plain pi's config home, and the
-  isolation is the point. For machine-wide skills, use `~/.agents/skills/`.
-- Don't put skills in `~/.pion/agent/skills/`: the config-home lockdown
-  gates every read there (the model gets a secret-file prompt per skill
-  file, and skill scripts are unreadable from bash).
+Two locations deliberately do **not** work:
+
+- `~/.pion/dist/skills/` — that's the installed runtime, rebuilt from
+  scratch by every `sh install.sh`: anything you add there is silently wiped
+  on update. Org skills go in this repo's `skills/` and arrive via install.
+- `~/.pion/agent/skills/` — the config-home lockdown gates every read there
+  (the model gets a secret-file prompt per skill file, and skill scripts are
+  unreadable from bash).
 
 Why skills are user-manageable while extension loading is closed-world: an
 extension is code running **unsandboxed in the pi host process**; a skill is
