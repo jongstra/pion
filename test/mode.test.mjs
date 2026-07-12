@@ -16,8 +16,18 @@ const readPi = (cwd, f) => JSON.parse(readFileSync(join(cwd, ".pi", f), "utf8"))
 
 test("default mode is restricted; policy defaults to allowed", () => {
   const cwd = repo();
-  assert.equal(getMode(cwd), "restricted");
+  assert.equal(getMode(cwd), "closed");
   assert.equal(openModeAllowed(cwd), true);
+});
+
+test("getMode reads the three modes and falls back to closed on anything else", () => {
+  const cwd = repo();
+  for (const m of ["closed", "restricted", "open"]) {
+    writeJson(join(cwd, ".pi", "pion.json"), { mode: m });
+    assert.equal(getMode(cwd), m);
+  }
+  writeJson(join(cwd, ".pi", "pion.json"), { mode: "bogus" });
+  assert.equal(getMode(cwd), "closed");
 });
 
 test("policy file forbids open mode", () => {
@@ -26,20 +36,32 @@ test("policy file forbids open mode", () => {
   assert.equal(openModeAllowed(cwd), false);
 });
 
-test("applyMode open materializes pion.json and sandbox with DDG domains", () => {
+test("applyMode open materializes pion.json and an unbounded ('*') sandbox", () => {
   const cwd = repo();
   const { changed } = applyMode(cwd, "open", org);
   assert.equal(changed, true);
   assert.equal(getMode(cwd), "open");
-  assert.ok(readPi(cwd, "sandbox.json").network.allowedDomains.includes("duckduckgo.com"));
+  assert.ok(readPi(cwd, "sandbox.json").network.allowedDomains.includes("*"));
 });
 
-test("applyMode restricted removes DDG domains", () => {
+test("applyMode restricted has curated domains but not '*'", () => {
   const cwd = repo();
   applyMode(cwd, "open", org);
   const { changed } = applyMode(cwd, "restricted", org);
   assert.equal(changed, true);
-  assert.ok(!readPi(cwd, "sandbox.json").network.allowedDomains.includes("duckduckgo.com"));
+  const domains = readPi(cwd, "sandbox.json").network.allowedDomains;
+  assert.ok(domains.includes("duckduckgo.com"));
+  assert.ok(!domains.includes("*"));
+});
+
+test("applyMode closed strips curated domains and '*'", () => {
+  const cwd = repo();
+  applyMode(cwd, "open", org);
+  applyMode(cwd, "closed", org);
+  const domains = readPi(cwd, "sandbox.json").network.allowedDomains;
+  assert.ok(!domains.includes("*"));
+  assert.ok(!domains.includes("duckduckgo.com"));
+  assert.ok(domains.includes("llm.internal"));
 });
 
 test("applyMode never writes package entries (websearch loads via launcher -e)", () => {

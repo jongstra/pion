@@ -5,7 +5,7 @@
     "NPM-REGISTRY.PLACEHOLDER.internal",
     "PYPI-PROXY.PLACEHOLDER.internal"
   ],
-  "_openModeExtraDomains_help": "Reachable in OPEN mode only (restricted stays locked to restrictedDomains). This is the deliberate exfiltration surface — every host here is somewhere an injected agent could POST repo/dataset contents, so keep it to accountable, auditable services and add on request. Restricted-mode package installs need domains in restrictedDomains instead (org mirrors).",
+  "_openModeExtraDomains_help": "The curated dev/data set. Reachable in RESTRICTED and OPEN modes (added on top of restrictedDomains); NOT in CLOSED mode, which is org endpoints only. This is a deliberate exfiltration surface — every host here is somewhere an injected agent could POST repo/dataset contents, so keep it to accountable, auditable services and add on request. OPEN mode additionally allowlists '*' (all domains). Domains needed even in closed mode go in restrictedDomains instead.",
   "openModeExtraDomains": [
     "duckduckgo.com", "html.duckduckgo.com",
     "github.com", "api.github.com", "raw.githubusercontent.com", "gitlab.com",

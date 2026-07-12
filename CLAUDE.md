@@ -1,9 +1,17 @@
 # Pion — agent notes
 
-Org-internal distribution of the pi coding agent: sandboxed, restricted by
+Org-internal distribution of the pi coding agent: sandboxed, locked down by
 default, everything security-relevant pinned. Read the README for the user
 story; this file holds the invariants and workflows that are easy to get
 wrong.
+
+Modes are a three-tier network-reach ladder (`lib/mode.mjs`): **closed**
+(default; org endpoints only, no web search), **restricted** (org + curated
+`openModeExtraDomains`, web search on), **open** (`*` all domains, web search
+on). The launcher loads pi-native-search in restricted+open (not closed) and
+reconciles the global `~/.pion/agent/sandbox.json` as **closed**; per-repo
+`.pi/sandbox.json` (materialized by `applyMode`) elevates from there. Unknown
+modes fall back to closed (fail-safe).
 
 ## Commands
 

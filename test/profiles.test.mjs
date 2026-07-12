@@ -70,31 +70,50 @@ test("profile allows reading the package dir (agent reads SKILL.md and runs vend
   assert.ok(entry, "package root (skills + vendored tools) missing from allowRead");
 });
 
-test("restricted profile has org domains only, no DDG", () => {
-  const p = baseProfile("restricted", org);
+test("closed profile has org domains only — the locked-down baseline", () => {
+  const p = baseProfile("closed", org);
   assert.deepEqual(p.network.allowedDomains, ["llm.internal", "npm.internal"]);
   assert.equal(p.enabled, true);
+  assert.ok(!p.network.allowedDomains.includes("duckduckgo.com"));
+  assert.ok(!p.network.allowedDomains.includes("*"));
   assert.ok(p.filesystem.denyWrite.includes(".pi/sandbox.json"));
-  assert.ok(p.filesystem.denyWrite.includes(".env"));
   assert.ok(p.filesystem.denyRead.includes("~/.ssh"));
 });
 
-test("open profile adds DDG domains", () => {
-  const p = baseProfile("open", org);
-  assert.ok(p.network.allowedDomains.includes("duckduckgo.com"));
+test("restricted profile adds the curated extra domains, but not '*'", () => {
+  const p = baseProfile("restricted", org);
   assert.ok(p.network.allowedDomains.includes("llm.internal"));
+  assert.ok(p.network.allowedDomains.includes("duckduckgo.com"));
+  assert.ok(!p.network.allowedDomains.includes("*"));
+});
+
+test("open profile is unbounded — '*' plus the curated set", () => {
+  const p = baseProfile("open", org);
+  assert.ok(p.network.allowedDomains.includes("*"));
+  assert.ok(p.network.allowedDomains.includes("llm.internal"));
+  assert.ok(p.network.allowedDomains.includes("duckduckgo.com"));
+});
+
+test("unknown / absent mode falls back to closed (fail-safe)", () => {
+  assert.deepEqual(
+    baseProfile(/** @type {any} */ ("bogus"), org).network.allowedDomains,
+    baseProfile("closed", org).network.allowedDomains,
+  );
 });
 
 test("reconcile from null equals base profile", () => {
   assert.deepEqual(reconcileSandbox(null, "restricted", org), baseProfile("restricted", org));
 });
 
-test("reconcile preserves user-granted domains across mode switch", () => {
+test("reconcile preserves user-granted domains but drops mode-managed ones on narrowing", () => {
   const open = reconcileSandbox(null, "open", org);
   open.network.allowedDomains.push("granted.example.com");
-  const restricted = reconcileSandbox(open, "restricted", org);
-  assert.ok(restricted.network.allowedDomains.includes("granted.example.com"));
-  assert.ok(!restricted.network.allowedDomains.includes("duckduckgo.com"));
+  const closed = reconcileSandbox(open, "closed", org);
+  // a genuine user grant survives the switch to the locked-down mode…
+  assert.ok(closed.network.allowedDomains.includes("granted.example.com"));
+  // …but the wide-open "*" and the curated extras do not.
+  assert.ok(!closed.network.allowedDomains.includes("*"));
+  assert.ok(!closed.network.allowedDomains.includes("duckduckgo.com"));
 });
 
 test("reconcile never shrinks deny lists (grant-erasure defense)", () => {

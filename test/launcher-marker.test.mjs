@@ -114,3 +114,30 @@ test("launcher falls back to --continue on a corrupt session id (never a mangled
   assert.match(runs[1], /--continue/);
   assert.ok(!runs[1].includes("--session"), "a mangled id must never be resumed");
 });
+
+test("launcher loads web search in restricted + open, never in closed", () => {
+  for (const [mode, expectSearch] of [
+    ["closed", false],
+    ["restricted", true],
+    ["open", true],
+  ]) {
+    const f = fixture();
+    mkdirSync(join(f.repo, ".pi"), { recursive: true });
+    writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode }));
+    const { status, runs } = runLauncher(f);
+    assert.equal(status, 0, `${mode}: launcher exits cleanly`);
+    const loaded = runs[0].includes("pi-native-search");
+    assert.equal(loaded, expectSearch, `${mode}: search-loaded should be ${expectSearch}`);
+  }
+});
+
+test("launcher forbids open (policy) and falls back to restricted", () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, ".pi"), { recursive: true });
+  writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode: "open" }));
+  writeFileSync(join(f.repo, ".pi", "policy.json"), JSON.stringify({ allowOpenMode: false }));
+  const { status, runs } = runLauncher(f);
+  assert.equal(status, 0);
+  // Falls back to restricted: search still loads (restricted has it).
+  assert.ok(runs[0].includes("pi-native-search"), "forbidden-open falls back to restricted (search on)");
+});

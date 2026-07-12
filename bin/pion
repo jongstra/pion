@@ -93,7 +93,9 @@ PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-
   const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
   const [{ reconcileSandbox, loadOrgConfig }, { readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
   const existing = readJson(process.env.PION_SEED_PATH, null);
-  const next = reconcileSandbox(existing, "restricted", loadOrgConfig());
+  // "closed" = the locked-down baseline (org endpoints only). Per-repo modes
+  // elevate from here via the project .pi/sandbox.json that applyMode writes.
+  const next = reconcileSandbox(existing, "closed", loadOrgConfig());
   if (JSON.stringify(existing) !== JSON.stringify(next)) writeJson(process.env.PION_SEED_PATH, next);
 '
 
@@ -115,10 +117,11 @@ PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" PION_STRAY_PA
   if (lost.length) {
     process.stderr.write(
       "NOTE: " + lost.length + " domain grant(s) landed in ~/.pi/agent/sandbox.json (an upstream\n" +
-      "      pi-sandbox bug in \"allow for all projects\") where pion never reads them:\n" +
-      "        " + lost.join(", ") + "\n" +
-      "      To use them in pion, add to openModeExtraDomains in org-config.json (open mode,\n" +
-      "      org-wide) or to ~/.pion/agent/sandbox.json network.allowedDomains (this install).\n",
+      "      pi-sandbox bug in \"allow for all projects\") where pion never reads them.\n" +
+      "      To make them stick, paste into the \"allowedDomains\" array in\n" +
+      "      ~/.pion/agent/sandbox.json (reconcile preserves them across launches):\n" +
+      "        " + lost.map((d) => JSON.stringify(d)).join(", ") + "\n" +
+      "      or add to openModeExtraDomains in org-config.json for the org-wide open-mode set.\n",
     );
   }
 ' 2>&1 || true
@@ -153,11 +156,11 @@ export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
 # pi loads: repo-level .pi/extensions and package entries in any settings.json
 # (global or project) are never auto-discovered, so a cloned repo cannot
 # smuggle an extension into the harness. The cost: a running pi cannot change
-# its -e set, so /mode open|restricted writes .pi/pion-restart and shuts pi
-# down — we then recompute the set (websearch only in open mode, and only when
-# .pi/policy.json allows it) and resume the exact session with
-# --session-id <id> (--continue only as fallback for a marker without a
-# usable id).
+# its -e set, so /mode writes .pi/pion-restart and shuts pi down — we then
+# recompute the set (websearch in restricted + open, never in closed; open's
+# unbounded "*" requires .pi/policy.json to allow it) and resume the exact
+# session with --session-id <id> (--continue only as fallback for a marker
+# without a usable id).
 SEARCH_PKG="${PION_SEARCH_PKG:-$PION_DIR/node_modules/pi-native-search}"
 RESTART_MARKER=".pi/pion-restart"
 
@@ -184,21 +187,26 @@ if marker_is_ours; then rm -f "$RESTART_MARKER"; fi
 RESUME=""
 trap "" INT # pi owns the terminal; Ctrl+C is pi's to handle, not the loop's
 while :; do
+  # Effective mode: getMode, but a forbidden open (policy) falls back to
+  # restricted — mirroring mode.ts's session_start. Fail-safe default: closed.
   MODE="$(PION_DIR="$PION_DIR" node --input-type=module -e '
     import { pathToFileURL } from "node:url";
     const { getMode, openModeAllowed } = await import(pathToFileURL(process.env.PION_DIR + "/lib/mode.mjs").href);
     const cwd = process.cwd();
-    console.log(getMode(cwd) === "open" && openModeAllowed(cwd) ? "open" : "restricted");
-  ' 2>/dev/null || echo restricted)"
+    let m = getMode(cwd);
+    if (m === "open" && !openModeAllowed(cwd)) m = "restricted";
+    console.log(m);
+  ' 2>/dev/null || echo closed)"
   CODE=0
   # $RESUME is deliberately unquoted: empty on first launch; after a
   # mode-switch restart it is "--session-id <id>" (or "--continue" fallback)
   # and the word-splitting is wanted — ids are validated to [A-Za-z0-9-]
   # below; anything else falls back to --continue.
-  if [ "$MODE" = "open" ]; then
-    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
-  else
+  # Web search loads in every mode except closed.
+  if [ "$MODE" = "closed" ]; then
     "$PI_BIN" --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
+  else
+    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
   fi
   if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.

@@ -20,7 +20,7 @@ writeFileSync(join(repo, "readable.txt"), "ok\n");
 mkdirSync(join(repo, ".pi"), { recursive: true });
 process.chdir(repo);
 
-const profile = reconcileSandbox(null, "restricted", org);
+const profile = reconcileSandbox(null, "closed", org);
 await SandboxManager.initialize(
   { ...profile, enableWeakerNetworkIsolation: true },
   async ({ host }) => profile.network.allowedDomains.includes(host),

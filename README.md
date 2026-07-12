@@ -1,7 +1,7 @@
 # Pion
 
 Org-internal distribution of the [Pi](https://pi.dev) coding agent:
-sandboxed, restricted-by-default, preconfigured for the org LLM endpoint.
+sandboxed, locked-down by default, preconfigured for the org LLM endpoint.
 
 **`pion` is self-contained.** Installing it builds a runtime at
 `~/.pion/dist` with a **pinned copy of pi vendored inside**, plus the
@@ -14,7 +14,7 @@ to install: no pi required.
 writes your personal pi — not the npm/brew binary, not `~/.pi/agent`
 (settings, packages, skills, auth, models). Nothing leaks in either
 direction: what you installed into plain pi (websearch included) does not
-load under `pion`, so restricted mode is genuinely websearch-free — and
+load under `pion`, so closed mode is genuinely websearch-free — and
 `pion` doesn't inherit your pi login, custom models, or global skills; it
 uses its own endpoints (see below) and bundled skills. That isolation is the
 point. On org machines the rule is simple: **use `pion`, not `pi`** — plain
@@ -241,7 +241,8 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
   your shell, and pi's LLM calls are host-process requests that **bypass the
   bash sandbox's network allowlist**. Without this allowlist, a leftover
   `GEMINI_API_KEY` would offer — and, if your default model is unavailable,
-  silently fall back to — an external provider in restricted mode. Keep the
+  silently fall back to — an external provider, even in closed mode (LLM
+  calls bypass the network allowlist regardless of mode). Keep the
   patterns in sync with your `models.json` provider ids when renaming;
   widen them only deliberately. (`pion --list-models` still lists keyed
   catalog providers — the allowlist gates sessions, not that listing.) You
@@ -249,49 +250,82 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
 
 ## Modes
 
-The mode toggles **web search** and, with it, a curated set of everyday
-web destinations:
+There are **three** modes, a ladder of network reach. Each repo remembers its
+own; the default is `closed`.
 
-|                                           | restricted (default)                             | open                                                      |
-| ----------------------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
-| Web search & fetch tools                  | not available                                    | `web_search` + `web_fetch` (DuckDuckGo)                   |
-| What the agent can reach over the network | the org allowlist only (LLM endpoint + whatever package registries the org added) | the same, **plus** a curated dev/data set: DuckDuckGo, GitHub + GitLab, PyPI (+ pythonhosted, pytorch), Hugging Face, Google Drive |
+|                                           | closed (default)                    | restricted                                                                 | open                                          |
+| ----------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------- |
+| Web search & fetch tools                  | not available                       | `web_search` + `web_fetch` (DuckDuckGo)                                    | `web_search` + `web_fetch` (DuckDuckGo)       |
+| What the agent can reach over the network | org endpoints only (LLM + any registries the org added) | the same **plus** a curated dev/data set: GitHub + GitLab, PyPI (+ pythonhosted, pytorch), Hugging Face, Google Drive | **everything** (`*`) — any host |
 
-The open-mode set lives in `org-config.json` (`openModeExtraDomains`) — edit
-it to fit your org; add on request. It covers the common cases (clone a
-public repo, `pip`/`uv` install, pull a dataset from Drive or Hugging Face)
-so they work without per-command prompts.
+The curated set lives in `org-config.json` (`openModeExtraDomains`) — edit it
+to fit your org; add on request. It covers the common cases (clone a public
+repo, `pip`/`uv` install, pull a dataset from Drive or Hugging Face) without
+per-command prompts. **`open` adds `*`, so the agent can reach any host** —
+maximal convenience, maximal exfiltration exposure.
 
-Everything else is the same in both modes and always on: the bash + filesystem
-sandbox, the secret-file guard, and offline docs lookup (`context`). Open mode
-widens *where the agent can reach*, not the guards — a fetched web page is
-untrusted input, so bash stays sandboxed. **This is a deliberate exfiltration
-surface:** every open-mode domain is somewhere an injected agent could send
-repo or dataset contents, which is why the set is curated (accountable,
-auditable services) rather than "all domains", and why restricted stays the
-default for sensitive work. A few honest limits of open mode: `git push`
-needs an HTTPS token via env/helper (SSH keys and `~/.git-credentials` are
-denyRead); `apt`-style system installs won't work (they need root and write
-outside the sandbox); and tools that fetch a domain *not* on the list fail
-closed with no prompt — add the domain rather than expecting a prompt.
+The guards are identical in all three modes and always on: the bash +
+filesystem sandbox, the secret-file guard, and offline docs (`context`). Modes
+change only *where the agent can reach on the network*, never the guards — a
+fetched page is untrusted input, so bash stays sandboxed. The network
+allowlist is the one thing bounding exfiltration, which is why `restricted`
+keeps it to accountable, auditable services and `closed` stays the default for
+sensitive work; `open`'s `*` gives that up deliberately. A few honest limits
+once you're reaching out: `git push` needs an HTTPS token via env/helper (SSH
+keys and `~/.git-credentials` are denyRead); `apt`-style system installs won't
+work (they need root and write outside the sandbox); and in `restricted`, a
+tool that fetches a domain *not* on the curated list fails closed with no
+prompt — add the domain (see below) rather than expecting a prompt.
 
-`/mode open` (asks confirmation) — persists **for the current repo** until
-`/mode restricted`. A repo can forbid open mode entirely with
-`.pi/policy.json`: `{"allowOpenMode": false}`.
+- **`/mode`** shows the current mode; **`/mode closed|restricted|open`**
+  switches. Entering `restricted` or `open` asks for confirmation (`open`'s is
+  a stronger warning); `closed` switches without asking.
+- A repo can forbid the unbounded `open` mode with `.pi/policy.json`:
+  `{"allowOpenMode": false}` (it falls back to `restricted`).
+- Switching restarts pi under the hood: a running pi cannot load or unload
+  launcher-passed extensions, so `pion` writes `.pi/pion-restart` (carrying the
+  live session's id), pi shuts down, and the launcher relaunches with the new
+  extension set and resumes **exactly that session** — a couple of seconds,
+  same conversation. (If the session had no messages yet, you get a fresh one
+  with your current `settings.json` defaults.)
 
-Switching mode restarts pi under the hood: a running pi cannot load or unload
-launcher-passed extensions, so `pion` writes `.pi/pion-restart` (carrying the
-live session's id), pi shuts down, and the launcher relaunches with the new
-extension set and resumes **exactly that session** — a couple of seconds,
-same conversation. If the session had no messages yet (nothing persisted),
-you get a fresh one instead, with your current `settings.json` defaults.
+One-off access to a specific URL doesn't need a mode switch: when the agent
+runs a command that literally names a URL (e.g. `curl https://host/…`), the
+sandbox asks whether to allow that domain. (Tools that reach a domain
+*internally*, like a package install against a non-allowlisted registry, don't
+name a URL in the command, so they're blocked with no prompt — allowlist the
+domain, below, or do the fetch in plain `pi`.)
 
-One-off access to a specific URL in restricted mode doesn't need a mode switch:
-when the agent runs a command that names a URL (e.g. `curl https://host/…`),
-the sandbox asks whether to allow that domain for the session. (Tools that
-reach a domain *internally*, like a package install against a non-allowlisted
-registry, don't name a URL in the command, so they're blocked with no prompt —
-allowlist the domain in `sandbox.json` or do the fetch in plain `pi`.)
+### Adding allowed domains by hand
+
+To make a domain reachable **permanently**, edit the `network.allowedDomains`
+array in `~/.pion/agent/sandbox.json` (Pion's global profile):
+
+```jsonc
+// ~/.pion/agent/sandbox.json
+{
+  "network": {
+    "allowedDomains": [
+      "LLM-ENDPOINT.your-org.internal",
+      "internal-datasets.your-org.internal"   // ← add your host here
+    ],
+    "deniedDomains": []
+  },
+  "filesystem": { /* … leave as-is … */ }
+}
+```
+
+The launcher **reconciles** this file on every start: it re-adds the org base
+entries and repairs the deny lists, but **preserves any domains you added** —
+so your host survives updates and mode switches (this is the reliable
+"permanent allow", unlike the interactive "Allow for all projects" button,
+which an upstream bug misfiles — see [Known gaps](#known-gaps-and-limitations)).
+A domain added here is reachable in **every** mode, including `closed`; for a
+domain that should only be reachable in `restricted`/`open`, add it to
+`openModeExtraDomains` in `org-config.json` instead. Per-repo instead of
+global? Choose **"Allow for this project"** at the sandbox prompt, or edit that
+repo's `.pi/sandbox.json` the same way. (`"*"` is a valid entry and means "all
+domains" — the same thing `open` mode adds.)
 
 ### Secret files: prompt by default, hard-block by policy
 
@@ -320,12 +354,13 @@ Orgs can turn the prompt into an unconditional hard-block:
 The launcher starts pi with `--no-extensions`, so the **only** code that
 loads is what `bin/pion` itself passes: Pion's package, plus the bundled
 websearch package (`pi-native-search`) when — and only when — the repo is in
-open mode and `.pi/policy.json` allows it. Packages registered in any
+`restricted` or `open` mode (never `closed`; `open`'s unbounded reach also
+needs `.pi/policy.json` to allow it). Packages registered in any
 `settings.json` (your personal `~/.pi`, Pion's own config home, or the
 repo's `.pi/`) and extensions dropped into a repo's `.pi/extensions/` are
 never auto-discovered — a cloned repo cannot smuggle unsandboxed extension
 code into the harness, and nothing you install into plain `pi` can leak
-websearch into restricted mode.
+websearch into closed mode.
 
 ### Guardrails against agent mistakes
 
@@ -352,7 +387,7 @@ them** — that's the whole point of installing doc packages: the model reads
 actual signatures and semantics for your language/framework and produces more
 robust code. Doc packages are portable SQLite files; a query is a local read
 the agent runs through bash inside the sandbox — **no network**, so it works
-in restricted mode. A bundled skill tells the agent to consult it before
+even in closed mode. A bundled skill tells the agent to consult it before
 using an unfamiliar API, so once packages are present the agent uses them on
 its own.
 
@@ -626,7 +661,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.80.3  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.4.3   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
 | [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.49  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in open mode only.                                | MIT        |
+| [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in restricted + open modes (not closed).           | MIT        |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,

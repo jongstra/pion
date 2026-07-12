@@ -89,7 +89,7 @@ test("completion-chain: Tab chains command → subcommand → package", async ()
   assert.match(editor.getText(), /^\/context install \S+$/, "Tab #3 completes a package");
 });
 
-test("completion-chain: /mode Tab shows open/restricted", async () => {
+test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   const editor = chainFactory(tui, themeStub, { matches: () => false });
   editor.setAutocompleteProvider(
     new CombinedAutocompleteProvider([{ name: "mode", ...ext("mode.ts").commands.get("mode") }], cwd),
@@ -103,7 +103,7 @@ test("completion-chain: /mode Tab shows open/restricted", async () => {
   assert.equal(editor.getText(), "/mode ");
   assert.ok(editor.autocompleteState, "mode options popup opens after Tab");
   const labels = editor.autocompleteList.items.map((i) => i.label);
-  assert.deepEqual(labels, ["open", "restricted"]);
+  assert.deepEqual(labels, ["closed", "restricted", "open"]);
 });
 
 test("menu-order: '/' leads with the curated commands, typed queries untouched", async () => {
