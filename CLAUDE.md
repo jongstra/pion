@@ -88,6 +88,16 @@ modes fall back to closed (fail-safe).
   both — verify recipes by installing, not by searching.
 - pi-sandbox 0.4.3 writes "allow for all projects" grants to `~/.pi/agent/`
   instead of Pion's config home (fail-closed; documented in README).
+- pi-sandbox 0.4.3 never calls `SandboxManager.cleanupAfterCommand()` — it
+  only force-cleans on a grant/`session_shutdown`/`sandbox-disable`. So on
+  Linux the bwrap mount-point placeholders (empty `.bashrc`/`.gitconfig`/
+  `.git/config`… that bwrap must materialize to deny non-existent paths)
+  accumulate in the repo for the whole session. `extensions/sandbox-cleanup.ts`
+  reinstates the intended per-command sweep on `tool_execution_end` for the
+  `bash` tool (no-op on macOS/Seatbelt; shares the sandbox-runtime singleton so
+  it cleans the files pi-sandbox's wrap created). **Delete that extension** (and
+  its package.json entry + extension-ux tests) once a pinned pi-sandbox calls
+  `cleanupAfterCommand` itself — check on every pi-sandbox pin bump.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine —
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`

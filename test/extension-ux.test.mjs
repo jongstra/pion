@@ -147,3 +147,54 @@ test("/context completions: subcommand menu and package stages stay non-blocking
   assert.ok(install.length > 0, "catalog names complete after install");
   assert.match(install[0].value, /^install \S+$/);
 });
+
+// The same @carderne/sandbox-runtime singleton the loaded extension bound to —
+// resolved by explicit path so the spy below lands on the object the handler
+// calls. cleanupAfterCommand() itself is safe here (no-op with nothing tracked).
+const { SandboxManager } = await import(
+  pathToFileURL(join(PKG_ROOT, "node_modules/@carderne/sandbox-runtime/dist/index.js")).href,
+);
+
+/** Invoke every tool_execution_end handler the extension registered. */
+async function fireToolEnd(toolName) {
+  const handlers = ext("sandbox-cleanup.ts").handlers.get("tool_execution_end") ?? [];
+  for (const h of handlers) {
+    await h(
+      { type: "tool_execution_end", toolCallId: "t", toolName, result: {}, isError: false },
+      { cwd },
+    );
+  }
+}
+
+test("sandbox-cleanup: only bash completion triggers the per-command mount sweep", async () => {
+  const handlers = ext("sandbox-cleanup.ts").handlers.get("tool_execution_end") ?? [];
+  assert.equal(handlers.length, 1, "extension registers exactly one tool_execution_end handler");
+
+  const original = SandboxManager.cleanupAfterCommand;
+  let calls = 0;
+  SandboxManager.cleanupAfterCommand = () => {
+    calls++;
+  };
+  try {
+    await fireToolEnd("read");
+    await fireToolEnd("edit");
+    assert.equal(calls, 0, "non-bash tools never create mount points, so must not sweep");
+
+    await fireToolEnd("bash");
+    assert.equal(calls, 1, "each bash completion sweeps exactly once (paired 1:1 with the wrap)");
+  } finally {
+    SandboxManager.cleanupAfterCommand = original;
+  }
+});
+
+test("sandbox-cleanup: a throwing sweep never escapes the handler", async () => {
+  const original = SandboxManager.cleanupAfterCommand;
+  SandboxManager.cleanupAfterCommand = () => {
+    throw new Error("boom");
+  };
+  try {
+    await assert.doesNotReject(fireToolEnd("bash"), "housekeeping failure must not disrupt the session");
+  } finally {
+    SandboxManager.cleanupAfterCommand = original;
+  }
+});

@@ -15,6 +15,7 @@
       "./extensions/guard.ts",
       "./extensions/write-guard.ts",
       "./extensions/read-guard.ts",
+      "./extensions/sandbox-cleanup.ts",
       "./node_modules/pi-sandbox/index.ts"
     ],
     "skills": ["./skills"],
