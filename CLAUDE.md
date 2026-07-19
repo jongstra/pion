@@ -88,3 +88,10 @@ modes fall back to closed (fail-safe).
   both — verify recipes by installing, not by searching.
 - pi-sandbox 0.4.3 writes "allow for all projects" grants to `~/.pi/agent/`
   instead of Pion's config home (fail-closed; documented in README).
+- npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
+  vendored `node_modules/.bin/pi` shim even though the package installs fine —
+  the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
+  recreates it from the pi package's own `bin` manifest when `.bin/pi` is
+  missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**
+  — update it on a pi rename/pin bump. The same block also `chmod +x`es
+  `bin/pion`, since zip/tarball extraction strips the execute bit.

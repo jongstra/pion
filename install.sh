@@ -122,9 +122,14 @@ command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
 if [ "$(uname -s)" = "Linux" ]; then
   command -v bwrap >/dev/null 2>&1 || MISSING="$MISSING bubblewrap"
   command -v socat >/dev/null 2>&1 || MISSING="$MISSING socat"
-  USERNS="$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)"
-  if [ "$USERNS" != "1" ]; then
-    echo "WARNING: unprivileged user namespaces disabled — bash sandbox will NOT work. Contact IT." >&2
+  # bwrap needs working unprivileged user namespaces. The old
+  # kernel.unprivileged_userns_clone sysctl is gone on current kernels (incl.
+  # WSL2) and Ubuntu 24.04 gates userns via AppArmor instead, so test the real
+  # capability rather than a sysctl that may not exist.
+  if command -v unshare >/dev/null 2>&1 && ! unshare -Ur true 2>/dev/null; then
+    echo "WARNING: unprivileged user namespaces are blocked — the bash sandbox will NOT start." >&2
+    echo "         Fix: Ubuntu 24.04 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0';" >&2
+    echo "         older kernels 'sudo sysctl -w kernel.unprivileged_userns_clone=1'; or escalate to IT." >&2
   fi
 fi
 if [ -n "$MISSING" ]; then

@@ -47,16 +47,23 @@ egress-free (on Debian/Ubuntu the package is `fd-find` and its binary is
 | **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat fd-find` — plus Node ≥ 22 + npm (see note) |
 | **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat fd-find nodejs npm` |
 
-Node note (Debian/Ubuntu/WSL): the `apt` `nodejs` is usually too old (and its
-npm ships separately). Get Node ≥ 22 — which bundles npm — from
-[NodeSource](https://github.com/nodesource/distributions) —
+Node note (Debian/Ubuntu/WSL): **don't `apt install nodejs`** — Debian/Ubuntu
+ship Node older than 22 (bookworm 18, trixie 20, Ubuntu 24.04 18) and package
+its `npm` separately, so Pion's `Node ≥ 22` check rejects it. This floor is
+pi's, not Pion's (pi requires **Node ≥ 22.19**), so it can't be lowered.
+Instead install Node ≥ 22 — which bundles npm — from
+[NodeSource](https://github.com/nodesource/distributions):
 `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs`
 — or [`nvm`](https://github.com/nvm-sh/nvm) (`nvm install 22`). On an org
 machine your internal mirror may provide these instead.
 
-WSL only: the sandbox needs **unprivileged user namespaces** enabled
-(`bwrap --help` should run without error). If it's disabled, `install.sh`
-warns; escalate to IT.
+WSL / Linux: the bubblewrap sandbox needs **unprivileged user namespaces**
+enabled. Real test: `unshare -Ur true` exits 0 — `bwrap --help` does *not*
+prove it (it prints help even when userns is blocked). WSL2 kernels allow it by
+default; it's usually restricted only on locked-down machines — e.g.
+`kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 24.04, or the older
+`kernel.unprivileged_userns_clone=0` (that sysctl is gone on current kernels).
+If it's off, the bash sandbox can't start — enable it or escalate to IT.
 
 ## Install
 
