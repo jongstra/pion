@@ -31,19 +31,25 @@ point. On org machines the rule is simple: **use `pion`, not `pi`** — plain
 
 ## Requirements
 
-Pion needs **Node ≥ 22** and the binaries that power the sandbox: **ripgrep**
-everywhere, plus **bubblewrap** and **socat** on Linux/WSL (macOS uses its
-built-in `sandbox-exec`, so it needs neither). `pion` refuses to start if any
-are missing — it won't run unsandboxed. Install them first:
+Pion needs **Node ≥ 22** (with **npm** — `install.sh` uses `npm ci`) and a few
+binaries. The sandbox ones are **mandatory**: **ripgrep** everywhere, plus
+**bubblewrap** and **socat** on Linux/WSL (macOS uses its built-in
+`sandbox-exec`, so it needs neither). `pion` refuses to start if any are
+missing — it won't run unsandboxed. **fd** is **recommended but optional**: the
+agent uses it for file listing/search, and if it's absent pi downloads a pinned
+build from GitHub on first run — installing it up front keeps the install
+egress-free (on Debian/Ubuntu the package is `fd-find` and its binary is
+`fdfind`, which pi recognizes). Install everything first:
 
 | System | One-liner |
 |---|---|
-| **macOS** ([Homebrew](https://brew.sh)) | `brew install node ripgrep` |
-| **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat` — and Node ≥ 22 (see note) |
-| **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat nodejs` |
+| **macOS** ([Homebrew](https://brew.sh)) | `brew install node ripgrep fd` |
+| **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat fd-find` — plus Node ≥ 22 + npm (see note) |
+| **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat fd-find nodejs npm` |
 
-Node note (Debian/Ubuntu/WSL): the `apt` `nodejs` is usually too old. Get
-Node ≥ 22 from [NodeSource](https://github.com/nodesource/distributions) —
+Node note (Debian/Ubuntu/WSL): the `apt` `nodejs` is usually too old (and its
+npm ships separately). Get Node ≥ 22 — which bundles npm — from
+[NodeSource](https://github.com/nodesource/distributions) —
 `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs`
 — or [`nvm`](https://github.com/nvm-sh/nvm) (`nvm install 22`). On an org
 machine your internal mirror may provide these instead.
@@ -142,7 +148,7 @@ overwrites files you've edited:
 |---|---|---|
 | `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
 | `auth.json` | one API key per provider id | both `"unused"` |
-| `settings.json` | default model + model allowlist | `lmstudio` / `qwen3.6-27b`, sessions limited to your endpoints |
+| `settings.json` | default model + model allowlist | `lmstudio` / `bonsai-8b`, sessions limited to your endpoints |
 | `AGENTS.md` | global agent instructions, injected into **every** session's context | sandbox etiquette + a context-docs reminder (kept short on purpose — it costs context tokens every session) |
 
 A repo's own `AGENTS.md`/`CLAUDE.md` still loads *in addition* to the global
@@ -222,15 +228,20 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
 ```json
 {
   "defaultProvider": "lmstudio",
-  "defaultModel": "qwen3.6-27b",
+  "defaultModel": "bonsai-8b",
   "enabledModels": ["lmstudio/*", "your_org/*"]
 }
 ```
 
 - `defaultProvider` + `defaultModel` — the startup model. Both are required
   (pi ignores one without the other), and `defaultModel` is the **bare model
-  id** (no `lmstudio/` prefix) as shown by `pion --list-models`. If it isn't
-  available, pi falls back to the first available model.
+  id** (no `lmstudio/` prefix) as shown by `pion --list-models`. For a local
+  LM Studio endpoint this is the model's **API Model Identifier** (the string
+  LM Studio shows in its server/Developer panel, and what `lms ps` prints) —
+  the scaffold ships `bonsai-8b`. The model must be **loaded in LM Studio (or
+  JIT-loadable) with the server running** for it to be available; if it isn't,
+  pi falls back to the first available model. Change this line to use a
+  different local model.
 - `enabledModels` — a glob allowlist gating which models sessions may use
   (it feeds both the `/model` picker and the session's model scope). Patterns
   match case-insensitively against both `provider/id` and the bare id.
@@ -642,9 +653,32 @@ re-run `install.sh`:
 points `pion` at a local [LM Studio](https://lmstudio.ai) server
 (`localhost:1234`), and that's what Pion development and manual end-to-end
 testing run against. The test suite above needs no live LLM — but to try
-`pion` interactively, have LM Studio running with a model loaded (if the
-`lms` CLI is installed, the launcher starts the server for you; disable
-that with `PION_AUTOSTART_LMS=0`).
+`pion` interactively, LM Studio must be **running with its local server
+started and a model loaded**. For local testing we recommend
+**`bonsai-8b`** — a small, fast model — which is the scaffolded `defaultModel`
+in `settings.json`; download it in LM Studio (or `lms get bonsai-8b`) and load
+it. `defaultModel` must match the model's **API Model Identifier** (what LM
+Studio shows in its server panel / `lms ps`); to use a different local model,
+change `defaultModel` accordingly (see
+[Default model and curation](#default-model-and-curation-settingsjson)). If the
+`lms` CLI is installed, the launcher starts the server for you on launch
+(disable with `PION_AUTOSTART_LMS=0`) — but it does not load a model, so either
+load one in LM Studio or enable its "Just-In-Time" model loading so the first
+request loads it.
+
+**WSL → LM Studio on Windows.** Running Pion in WSL while LM Studio runs on the
+Windows host? Don't install a second copy inside WSL — point Pion at the
+Windows server. With WSL **mirrored** networking (`networkingMode=mirrored` in
+`%UserProfile%\.wslconfig`, Windows 11) WSL and Windows share `localhost`, so
+the scaffolded `http://localhost:1234/v1` reaches the Windows LM Studio
+unchanged: just start its server (Developer tab → Start Server, or
+`lms server start`) with a model loaded, then confirm from WSL with
+`curl http://localhost:1234/v1/models`. On default (NAT) networking instead,
+turn on LM Studio's **"Serve on Local Network"** (binds `0.0.0.0`) and set the
+provider `baseUrl` to the Windows host IP
+(`ip route show default | awk '{print $3}'`). Either way the launcher's `lms`
+autostart is a harmless no-op in WSL (no `lms` on PATH) — you start the server
+on the Windows side.
 
 [`CLAUDE.md`](CLAUDE.md) documents the invariants that are easy to break
 (extension ordering, the single editor-component owner, why dist installs

@@ -1,6 +1,6 @@
 {
   "_help": "pi settings. defaultProvider+defaultModel pick the startup model (provider ids come from models.json; defaultModel is the bare model id from: pion --list-models). enabledModels is a glob allowlist gating which models sessions may use — keep it in sync with your models.json provider ids (rename a provider there, rename it here). It also keeps pi's built-in catalog (google, groq, ... unlocked by stray *_API_KEY env vars) out of Pion sessions; widen it only deliberately.",
   "defaultProvider": "lmstudio",
-  "defaultModel": "qwen3.6-27b",
+  "defaultModel": "bonsai-8b",
   "enabledModels": ["lmstudio/*", "your_org/*"]
 }

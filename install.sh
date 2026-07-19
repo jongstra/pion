@@ -60,9 +60,30 @@ for item in bin lib extensions skills prompts templates uninstall.sh \
             org-config.json package.json package-lock.json tsconfig.json; do
   cp -R "$PION_DIR/$item" "$DIST_NEW/$item"
 done
+# The launcher may be checked in without a git-tracked execute bit (and cp -R
+# preserves whatever the checkout has); force it so the installed copy is
+# runnable regardless of how the tree was obtained (clone, tarball, zip).
+chmod +x "$DIST_NEW/bin/pion"
 echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + context)"
 (cd "$DIST_NEW" && npm ci --omit=dev --omit=peer --no-audit --no-fund --loglevel=error \
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
+
+# Safety net: some npm versions (seen on 9.x) with --omit=peer skip creating the
+# vendored pi bin shim even though the package installs fine — context/srt/etc.
+# get linked, .bin/pi silently does not — which breaks the sanity check below
+# and the launcher's PI_BIN check. Recreate it from the package's own bin
+# manifest when missing; a no-op on npm versions that link it correctly.
+if [ ! -e "$DIST_NEW/node_modules/.bin/pi" ]; then
+  echo "==> Repairing missing pi bin shim (npm --omit=peer quirk)"
+  PI_PKG="$DIST_NEW/node_modules/@earendil-works/pi-coding-agent"
+  PI_REL="$(node -p 'const b=require(process.argv[1]+"/package.json").bin; typeof b==="string"?b:b.pi' "$PI_PKG" 2>/dev/null || true)"
+  if [ -n "$PI_REL" ] && [ -f "$PI_PKG/$PI_REL" ]; then
+    chmod +x "$PI_PKG/$PI_REL"
+    ln -sf "../@earendil-works/pi-coding-agent/$PI_REL" "$DIST_NEW/node_modules/.bin/pi"
+  else
+    echo "    WARNING: could not resolve pi's bin path — re-run install or check npm." >&2
+  fi
+fi
 
 # BUILD_INFO answers "what Pion am I running?" — pion --version reports pi's
 # version, not Pion's. A dirty tree gets a "-dirty" suffix so the stamp never
@@ -112,6 +133,18 @@ if [ -n "$MISSING" ]; then
     echo "         pion will refuse to start until you run: sudo apt install bubblewrap socat ripgrep" >&2
   else
     echo "         pion will refuse to start until you run: brew install ripgrep" >&2
+  fi
+fi
+
+# fd powers the agent's file listing/search. Unlike the sandbox deps above it's
+# optional, not fatal: when absent, pi fetches a pinned build from GitHub on
+# first run (it accepts a system `fd` or Debian's `fdfind`). That download is
+# egress a locked-down/offline machine may block, so flag it up front.
+if ! command -v fd >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1; then
+  if [ "$(uname -s)" = "Linux" ]; then
+    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress with: sudo apt install fd-find" >&2
+  else
+    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress with: brew install fd" >&2
   fi
 fi
 
