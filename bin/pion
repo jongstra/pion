@@ -83,6 +83,19 @@ done
 chmod 700 "$PION_AGENT_DIR"
 chmod 600 "$PION_AGENT_DIR/auth.json"
 
+# Migrate stale single-star enabledModels globs (`lmstudio/*`) to globstars
+# (`lmstudio/**`) on every launch. minimatch's `*` never crosses a `/`, so the
+# old default silently dropped namespaced ids (lmstudio/google/gemma-4-12b) out
+# of scope and started sessions on the wrong model. Idempotent; only rewrites
+# when needed. Path via env so paths with spaces/quotes can't break the JS.
+PION_DIR="$PION_DIR" PION_SETTINGS_PATH="$PION_AGENT_DIR/settings.json" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { widenModelGlobs } = await import(pathToFileURL(process.env.PION_DIR + "/lib/settings.mjs").href);
+  if (widenModelGlobs(process.env.PION_SETTINGS_PATH)) {
+    process.stderr.write("NOTE: widened enabledModels globs to \"provider/**\" so namespaced model ids resolve.\n");
+  }
+' 2>&1 || true
+
 # Reconcile the global restricted sandbox profile on every launch (seeds it
 # when absent). New org deny entries propagate to existing installs; extras a
 # user granted are preserved — the same monotonic merge applyMode uses for

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJson, removePackagesBySuffix, writeJson } from "../lib/settings.mjs";
+import { readJson, removePackagesBySuffix, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 
 function tempSettings() {
   return join(mkdtempSync(join(tmpdir(), "pion-")), ".pi", "settings.json");
@@ -32,4 +32,30 @@ test("removePackagesBySuffix removes matching entries only, handles missing file
 
 test("readJson returns fallback for missing or corrupt file", () => {
   assert.deepEqual(readJson("/nonexistent/x.json", { a: 1 }), { a: 1 });
+});
+
+test("widenModelGlobs rewrites trailing single-star globs to globstars", () => {
+  const p = tempSettings();
+  writeJson(p, { theme: "dark", enabledModels: ["lmstudio/*", "your_org/*"] });
+  assert.equal(widenModelGlobs(p), true);
+  const s = JSON.parse(readFileSync(p, "utf8"));
+  assert.deepEqual(s.enabledModels, ["lmstudio/**", "your_org/**"]);
+  assert.equal(s.theme, "dark"); // other keys preserved
+});
+
+test("widenModelGlobs preserves :thinking suffixes and non-star entries", () => {
+  const p = tempSettings();
+  writeJson(p, { enabledModels: ["lmstudio/*:high", "anthropic/claude-opus-4-8", "*sonnet*"] });
+  assert.equal(widenModelGlobs(p), true);
+  const s = JSON.parse(readFileSync(p, "utf8"));
+  assert.deepEqual(s.enabledModels, ["lmstudio/**:high", "anthropic/claude-opus-4-8", "*sonnet*"]);
+});
+
+test("widenModelGlobs is idempotent and a no-op on already-globstar or missing config", () => {
+  const p = tempSettings();
+  writeJson(p, { enabledModels: ["lmstudio/**", "your_org/**"] });
+  assert.equal(widenModelGlobs(p), false);
+  const q = tempSettings();
+  writeJson(q, { theme: "dark" }); // no enabledModels key at all
+  assert.equal(widenModelGlobs(q), false);
 });

@@ -185,9 +185,11 @@ discovery.
 
 The scaffold ships `lmstudio` (your local server, the default) and a `your_org`
 placeholder that stays invisible until it's reachable and keyed — so a fresh
-local install just works, and pointing at the org is a two-line edit. Add,
-rename, or delete providers freely; `pion --list-models` shows what each one
-served.
+local install just works. Pointing at the org is a small edit: set its
+`baseUrl` here, add its key to `auth.json`, and add its `provider/**` pattern
+to `enabledModels` in `settings.json` (otherwise its models stay out of scope).
+Add, rename, or delete providers freely; `pion --list-models` shows what each
+one served.
 
 **Only configure local or org-internal endpoints here.** Everything the agent
 works with — your prompts, file contents, diffs — is sent to whatever endpoint
@@ -236,7 +238,7 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
 {
   "defaultProvider": "lmstudio",
   "defaultModel": "bonsai-8b",
-  "enabledModels": ["lmstudio/*", "your_org/*"]
+  "enabledModels": ["lmstudio/**"]
 }
 ```
 
@@ -251,9 +253,17 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
   different local model.
 - `enabledModels` — a glob allowlist gating which models sessions may use
   (it feeds both the `/model` picker and the session's model scope). Patterns
-  match case-insensitively against both `provider/id` and the bare id.
+  match case-insensitively against both `provider/id` and the bare id. Use the
+  **globstar** `provider/**`, not `provider/*`: pi matches with minimatch,
+  whose `*` does not cross a `/`, so `lmstudio/*` silently excludes namespaced
+  ids like `lmstudio/google/gemma-4-12b` (common for LM Studio's HF-style
+  repos). An excluded model can't be your default — pi drops it from scope and
+  starts on the first in-scope model instead, with no warning. The launcher
+  auto-migrates any lingering single-star entries to globstars on start.
 
-  The scaffolded `["lmstudio/*", "your_org/*"]` is a security default, not
+  The scaffold ships only `["lmstudio/**"]`; when you wire up an org endpoint
+  in `models.json`, add its `provider/**` pattern here too, or its models stay
+  out of scope. This allowlist is a security default, not
   just tidiness: pi ships a built-in provider catalog (Google, Groq,
   Cerebras, …) whose providers activate on `*_API_KEY` env vars found in
   your shell, and pi's LLM calls are host-process requests that **bypass the
