@@ -572,9 +572,20 @@ and files under the project directory succeed due to a Seatbelt
 `allowWithinDeny` precedence limitation. The agent's read/edit/write **tools**
 are still gated on secrets by Pion's guard (`extensions/guard.ts`),
 but a shell command the agent runs (e.g. `cat .env`) is not blocked at the OS
-layer on macOS. Linux/bubblewrap may enforce this more tightly — validation
-on WSL2 is still open. **Treat local `.env` secrets as visible to bash in the
+layer on macOS. Linux/bubblewrap enforces this tightly (verified on WSL2:
+`cat .env` is denied). **Treat local `.env` secrets as visible to bash in the
 current macOS build.**
+
+**Linux glob write-denies:** On Linux, bwrap enforces write-denies by
+mounting over concrete paths, so the glob entries in the profile
+(`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …) are not OS-enforceable — a shell
+command can create or overwrite files matching those patterns inside the
+project (verified on WSL2; macOS compiles the same globs to Seatbelt regex
+rules and blocks both). Concrete-path denies (`.env`, `.pi/*.json`) are
+enforced on both platforms. The agent's own write/edit tools remain gated by
+Pion's guards regardless, and exfiltration still has to cross the network
+allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
+checks so a platform change is noticed.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
