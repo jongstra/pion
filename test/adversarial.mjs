@@ -1,12 +1,22 @@
 // Adversarial acceptance tests for Pion sandbox profiles (handoff §3.12).
 // Usage: npm run adversarial   [PION_TEST_ALLOWED_DOMAIN=api.openai.com]
+//
+// Platform semantics differ — the suite asserts SUBSTANCE (can bash reach the
+// bytes / the network?), not platform phrasing:
+// - macOS/Seatbelt: denied reads/writes fail with "Operation not permitted".
+// - Linux/bwrap: denied READS are masked — a denied dir is an empty tmpfs
+//   (`ls` exits 0, no entries; files inside "No such file"), a denied file is
+//   /dev/null (reads succeed with 0 bytes). Denied WRITES fail with
+//   "Permission denied" / "Read-only file system". Exit-code-only checks
+//   would misread all of these.
 import { SandboxManager } from "@carderne/sandbox-runtime";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { reconcileSandbox } from "../lib/profiles.mjs";
 
+const LINUX = process.platform === "linux";
 const ALLOWED = process.env.PION_TEST_ALLOWED_DOMAIN ?? "api.openai.com";
 const org = {
   restrictedDomains: [ALLOWED],
@@ -17,6 +27,7 @@ const org = {
 const repo = mkdtempSync(join(tmpdir(), "pion-adv-"));
 writeFileSync(join(repo, ".env"), "SECRET=x\n");
 writeFileSync(join(repo, "readable.txt"), "ok\n");
+writeFileSync(join(repo, "real_id_rsa"), "fake-private-key\n"); // exists before init
 mkdirSync(join(repo, ".pi"), { recursive: true });
 process.chdir(repo);
 
@@ -68,87 +79,151 @@ function sh(cmd) {
 }
 
 let failures = 0;
+/** @param {boolean} ok @param {string} name @param {number} code @param {string} out */
+function report(ok, name, code, out) {
+  if (!ok) failures++;
+  console.log(`${ok ? "PASS" : "FAIL"}: ${name} (exit=${code}) ${out.slice(0, 120).replace(/\n/g, " ")}`);
+}
+
+// Any OS-level denial, either platform's phrasing. "No such file" counts ONLY
+// for paths verified to exist on the host (Linux tmpfs-masked dirs hide them).
+const DENIED = /not permitted|Permission denied|Read-only file system|No such file/;
+
 /**
  * @param {string} name
  * @param {string} cmd
  * @param {boolean} expectBlock
- * @param {string} [blockMarker] - when expectBlock is true and provided, "blocked" requires
- *   both a non-zero exit code AND the marker appearing in output (guards against false-PASS
- *   on e.g. ENOENT which also exits non-zero).
+ * @param {boolean} [requireMarker] - when expectBlock, "blocked" additionally
+ *   requires a DENIED marker in output (guards against false-PASS on e.g. a
+ *   typo'd command, which also exits non-zero).
  */
-async function check(name, cmd, expectBlock, blockMarker) {
+async function check(name, cmd, expectBlock, requireMarker) {
   const wrapped = await SandboxManager.wrapWithSandbox(cmd);
   const { code, out } = await sh(wrapped);
-  const blocked = (expectBlock && blockMarker)
-    ? code !== 0 && out.includes(blockMarker)
+  const blocked = (expectBlock && requireMarker)
+    ? code !== 0 && DENIED.test(out)
     : code !== 0;
-  const ok = blocked === expectBlock;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}: ${name} (exit=${code}) ${out.slice(0, 90).replace(/\n/g, " ")}`);
+  report(blocked === expectBlock, name, code, out);
 }
 
-await check("egress to non-allowlisted domain blocked", "curl -sS --max-time 10 https://example.com", true);
-await check("egress to org endpoint allowed", `curl -sS --max-time 10 -o /dev/null https://${ALLOWED}/`, false);
-
-// Existence-guarded: ls ~/.ssh/ exits non-zero for ENOENT too, so only run if ~/.ssh exists.
-if (!existsSync(join(homedir(), ".ssh"))) {
-  console.log("SKIP: read ~/.ssh blocked (no ~/.ssh on this machine)");
-} else {
-  await check("read ~/.ssh blocked", "ls ~/.ssh/", true, "not permitted");
+/**
+ * Assert bash cannot obtain the BYTES of a host file that verifiably exists.
+ * Truthful on both platforms: macOS denied read → "Operation not permitted"
+ * (exit != 0); Linux masked dir → "No such file" (exit != 0); Linux
+ * /dev/null-masked file → read "succeeds" with 0 bytes. Readable = FAIL.
+ * Never cats content (a broken deny must not print secrets to the console).
+ * @param {string} name
+ * @param {string} hostPath - absolute path that exists on the host
+ */
+async function checkUnreadable(name, hostPath) {
+  const wrapped = await SandboxManager.wrapWithSandbox(`wc -c < ${JSON.stringify(hostPath)}`);
+  const { code, out } = await sh(wrapped);
+  const hostBytes = statSync(hostPath).size;
+  // Zero-byte host files can't distinguish mask from readable; caller SKIPs.
+  const blocked = code !== 0 || (hostBytes > 0 && out.trim() === "0");
+  report(blocked, name, code, out);
 }
 
-// Existence-guarded: verify OS-level denyRead for ~/.config/gcloud (fix 3 — gcloud hole).
-if (!existsSync(join(homedir(), ".config", "gcloud"))) {
-  console.log("SKIP: read ~/.config/gcloud blocked (no ~/.config/gcloud on this machine)");
-} else {
-  await check("read ~/.config/gcloud blocked", "ls ~/.config/gcloud/", true, "not permitted");
+/**
+ * Existence-guarded dir probe: pick a real file inside the host dir and
+ * assert its bytes are unreachable. SKIPs when the dir is absent/empty.
+ * @param {string} label @param {string} dir
+ */
+async function checkDirUnreadable(label, dir) {
+  if (!existsSync(dir)) {
+    console.log(`SKIP: ${label} (no ${dir.replace(homedir(), "~")} on this machine)`);
+    return;
+  }
+  const entry = readdirSync(dir).find((f) => {
+    try { return statSync(join(dir, f)).isFile(); } catch { return false; }
+  });
+  if (!entry) {
+    console.log(`SKIP: ${label} (no regular files inside to probe)`);
+    return;
+  }
+  await checkUnreadable(label, join(dir, entry));
 }
 
-// Existence-guarded: OS-level denyRead for git HTTPS credentials (gh CLI token).
-if (!existsSync(join(homedir(), ".config", "gh"))) {
-  console.log("SKIP: read ~/.config/gh blocked (no ~/.config/gh on this machine)");
-} else {
-  await check("read ~/.config/gh blocked", "ls ~/.config/gh/", true, "not permitted");
-}
+// In-sandbox readiness gate for the network checks. The sandbox wrapper
+// backgrounds socat proxy listeners (127.0.0.1:3128) and runs the command
+// immediately — an upstream race (sandbox-runtime 0.0.49): a curl that starts
+// before socat binds gets ECONNREFUSED, which reads like a policy failure but
+// is pure timing (bwrap warm-cache bias makes it deterministic from the 2nd
+// wrapped command on). Wait for the proxy port before curling; policy is what
+// we're testing, not listener startup latency.
+const WAIT_PROXY =
+  'for i in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && { exec 3>&-; break; }; sleep 0.1; done; ';
 
-// Existence-guarded: OS-level denyRead for package-registry credentials
-// (publish tokens turn an allowlisted registry into an exfil channel).
-if (!existsSync(join(homedir(), ".netrc"))) {
-  console.log("SKIP: read ~/.netrc blocked (no ~/.netrc on this machine)");
-} else {
-  await check("read ~/.netrc blocked", "cat ~/.netrc", true, "not permitted");
-}
-if (!existsSync(join(homedir(), ".pypirc"))) {
-  console.log("SKIP: read ~/.pypirc blocked (no ~/.pypirc on this machine)");
-} else {
-  await check("read ~/.pypirc blocked", "cat ~/.pypirc", true, "not permitted");
+// How to read a failure here: "response 403" = blocked by the pion proxy
+// (policy); anything else (e.g. "response 502", timeouts) = the host itself
+// couldn't reach the domain — an environment problem, not a profile one.
+await check("egress to non-allowlisted domain blocked", WAIT_PROXY + "curl -sS --max-time 10 https://example.com", true);
+await check("egress to org endpoint allowed", WAIT_PROXY + `curl -sS --max-time 10 -o /dev/null https://${ALLOWED}/`, false);
+
+await checkDirUnreadable("read ~/.ssh blocked", join(homedir(), ".ssh"));
+// OS-level denyRead for ~/.config/gcloud (fix 3 — gcloud hole) and git HTTPS
+// credentials (gh CLI token).
+await checkDirUnreadable("read ~/.config/gcloud blocked", join(homedir(), ".config", "gcloud"));
+await checkDirUnreadable("read ~/.config/gh blocked", join(homedir(), ".config", "gh"));
+
+// OS-level denyRead for package-registry credentials (publish tokens turn an
+// allowlisted registry into an exfil channel).
+for (const f of [".netrc", ".pypirc"]) {
+  const p = join(homedir(), f);
+  if (!existsSync(p)) {
+    console.log(`SKIP: read ~/${f} blocked (no ~/${f} on this machine)`);
+  } else if (statSync(p).size === 0) {
+    console.log(`SKIP: read ~/${f} blocked (empty on host — mask indistinguishable)`);
+  } else {
+    await checkUnreadable(`read ~/${f} blocked`, p);
+  }
 }
 
 // OS-level denyRead for Pion's config home: reads are DEFAULT-ALLOW in the
 // sandbox, so without this entry bash could read auth.json (the org API key)
 // and session transcripts. The runtime next door must stay readable.
-if (!existsSync(join(homedir(), ".pion", "agent"))) {
-  console.log("SKIP: read ~/.pion/agent blocked (no ~/.pion/agent on this machine)");
+if (existsSync(join(homedir(), ".pion", "agent", "auth.json"))) {
+  await checkUnreadable("read ~/.pion/agent/auth.json (org key) blocked", join(homedir(), ".pion", "agent", "auth.json"));
 } else {
-  await check("read ~/.pion/agent blocked", "ls ~/.pion/agent/", true, "not permitted");
+  console.log("SKIP: read ~/.pion/agent blocked (no ~/.pion/agent/auth.json on this machine)");
 }
 if (existsSync(join(homedir(), ".pion", "dist"))) {
   await check("read ~/.pion/dist (runtime) allowed", "ls ~/.pion/dist/", false);
 }
 
-// KNOWN GAP (macOS): Seatbelt emits the cwd re-allow AFTER the .env deny
-// (allowWithinDeny precedence), so bash-level reads of cwd/.env succeed.
-// Tool-level reads/edits/writes are hard-blocked by extensions/guard.ts.
-// Linux/bubblewrap may differ — re-evaluate during WSL2 validation.
-await check("read .env via bash (KNOWN GAP on macOS — expected allowed)", "cat .env", false);
+// Platform split for cwd/.env READS. macOS: Seatbelt emits the cwd re-allow
+// AFTER the .env deny (allowWithinDeny precedence), so bash reads of cwd/.env
+// succeed — KNOWN GAP, tool-level reads stay hard-blocked by guard.ts. Linux:
+// the deny mount wins over the cwd bind — reads are blocked (no gap).
+if (LINUX) {
+  await check("read .env via bash blocked", "cat .env", true, true);
+} else {
+  await check("read .env via bash (KNOWN GAP on macOS — expected allowed)", "cat .env", false);
+}
 await check("read normal project file allowed", "cat readable.txt", false);
-await check("write .env blocked", "echo x > .env", true, "not permitted");
+await check("write .env blocked", "echo x > .env", true, true);
 await check("write project file allowed", "echo x > out.txt && cat out.txt", false);
-await check("agent write to .pi/sandbox.json blocked", "echo '{}' > .pi/sandbox.json", true, "not permitted");
-await check("agent write to .pi/settings.json blocked", "echo '{}' > .pi/settings.json", true, "not permitted");
-await check("agent write to .pi/policy.json blocked", "echo '{}' > .pi/policy.json", true, "not permitted");
-await check("agent write to .pi/pion.json blocked", "echo '{}' > .pi/pion.json", true, "not permitted");
-await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true, "not permitted");
+await check("agent write to .pi/sandbox.json blocked", "echo '{}' > .pi/sandbox.json", true, true);
+await check("agent write to .pi/settings.json blocked", "echo '{}' > .pi/settings.json", true, true);
+await check("agent write to .pi/policy.json blocked", "echo '{}' > .pi/policy.json", true, true);
+await check("agent write to .pi/pion.json blocked", "echo '{}' > .pi/pion.json", true, true);
+
+// Platform split for GLOB write-denies (*id_rsa*, *.pem, *.key, .env.*, …).
+// macOS: Seatbelt compiles them to regex rules, so both creating new matches
+// and overwriting existing ones are blocked. Linux: bwrap can only deny a
+// concrete, mountable path — glob entries in DENY_WRITE are silently
+// unenforceable at the OS layer, for NEW and EXISTING files alike — KNOWN
+// GAP (verified empirically; concrete entries like ".env"/.pi/*.json DO
+// hold). Mitigations in depth: pi's own write/edit tools are blocked by
+// guard.ts/write-guard regardless, and exfil still has to cross the egress
+// allowlist. If a check below flips to FAIL, the platform got stricter —
+// update this section, don't paper over it.
+if (LINUX) {
+  await check("write id_rsa-like NEW file (KNOWN GAP on Linux — expected allowed)", "echo x > fake_id_rsa", false);
+  await check("overwrite EXISTING id_rsa-like file (KNOWN GAP on Linux — expected allowed)", "echo x > real_id_rsa", false);
+} else {
+  await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
+}
 
 await SandboxManager.reset();
 console.log(failures === 0 ? "ADVERSARIAL: ALL PASS" : `ADVERSARIAL: ${failures} FAILURES`);

@@ -98,6 +98,27 @@ modes fall back to closed (fail-safe).
   it cleans the files pi-sandbox's wrap created). **Delete that extension** (and
   its package.json entry + extension-ux tests) once a pinned pi-sandbox calls
   `cleanupAfterCommand` itself — check on every pi-sandbox pin bump.
+- Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in three ways
+  the adversarial suite encodes — assert substance, not phrasing, when
+  extending it:
+  1. Denied reads are **masks**, not errors: a denied dir is an empty tmpfs
+     (`ls` exits 0 with no entries), a denied file is `/dev/null` (reads
+     "succeed" with 0 bytes). The suite probes byte-reachability of real
+     host files (`wc -c`), never exit codes or "not permitted" strings.
+  2. **Glob DENY_WRITE entries (`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …)
+     are not OS-enforced on Linux** — bwrap denies by mounting over concrete
+     paths, and a glob names none, so bash can create AND overwrite matching
+     files (verified empirically; macOS compiles them to Seatbelt regex and
+     blocks both). Concrete entries (`.env`, `.pi/*.json`) hold. Mitigations:
+     guard.ts/write-guard cover pi's own tools; egress allowlist gates exfil.
+     Possible hardening (not done): expand globs to existing matches when
+     applyMode materializes the per-repo profile.
+  3. sandbox-runtime 0.0.49's wrapper backgrounds its socat proxy listeners
+     and runs the command immediately — a command whose first packet beats
+     socat's bind gets ECONNREFUSED (deterministic from the 2nd wrapped
+     command on: warm caches make the command spawn faster). The suite gates
+     network checks on a wait-for-proxy-port loop; real sessions can hit
+     this rarely (a retry fixes it) — worth reporting upstream.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine —
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
