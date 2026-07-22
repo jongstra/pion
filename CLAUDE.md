@@ -98,7 +98,7 @@ modes fall back to closed (fail-safe).
   it cleans the files pi-sandbox's wrap created). **Delete that extension** (and
   its package.json entry + extension-ux tests) once a pinned pi-sandbox calls
   `cleanupAfterCommand` itself — check on every pi-sandbox pin bump.
-- Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in three ways
+- Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in four ways
   the adversarial suite encodes — assert substance, not phrasing, when
   extending it:
   1. Denied reads are **masks**, not errors: a denied dir is an empty tmpfs
@@ -113,7 +113,18 @@ modes fall back to closed (fail-safe).
      guard.ts/write-guard cover pi's own tools; egress allowlist gates exfil.
      Possible hardening (not done): expand globs to existing matches when
      applyMode materializes the per-repo profile.
-  3. sandbox-runtime 0.0.49's wrapper backgrounds its socat proxy listeners
+  3. **bwrap cannot mount over a path whose final component is a symlink** —
+     `--tmpfs`/`--ro-bind` die with "Can't mount tmpfs on /newroot/…: No such
+     file or directory", killing EVERY wrapped command. Endemic on WSL2 where
+     dotdirs are symlinked into /mnt/c (`~/.aws -> /mnt/c/Users/…/.aws`), and
+     sandbox-runtime's existsSync precheck follows the symlink so it doesn't
+     skip the entry (upstream bug, worth reporting). Pion's fix:
+     `resolveProfileSymlinks` (profiles.mjs) rewrites concrete symlinked
+     entries to their realpath at every materialization point (applyMode,
+     launcher reconcile, adversarial suite) — mounting on the realpath works
+     and masks both routes (same inode). Tool-layer SECRET_PATTERNS matching
+     stays lexical on the as-typed `~/…` form, so it is unaffected.
+  4. sandbox-runtime 0.0.49's wrapper backgrounds its socat proxy listeners
      and runs the command immediately — a command whose first packet beats
      socat's bind gets ECONNREFUSED (deterministic from the 2nd wrapped
      command on: warm caches make the command spawn faster). The suite gates

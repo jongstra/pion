@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { SECRET_PATTERNS } from "../lib/guard.mjs";
-import { baseProfile, reconcileSandbox, strandedDomains } from "../lib/profiles.mjs";
+import { baseProfile, reconcileSandbox, resolveProfileSymlinks, strandedDomains } from "../lib/profiles.mjs";
 
 const org = {
   restrictedDomains: ["llm.internal", "npm.internal"],
@@ -122,6 +122,54 @@ test("reconcile never shrinks deny lists (grant-erasure defense)", () => {
   const fixed = reconcileSandbox(damaged, "restricted", org);
   assert.ok(fixed.filesystem.denyWrite.includes(".env"));
   assert.ok(fixed.filesystem.denyWrite.includes(".pi/sandbox.json"));
+});
+
+// bwrap can't mount over a symlink final component ("Can't mount tmpfs on
+// /newroot/…: No such file or directory") — endemic on WSL2 where dotdirs
+// like ~/.aws symlink into /mnt/c. Materialized profiles must carry the
+// realpath instead; mounting there works and masks the symlink route too.
+test("resolveProfileSymlinks rewrites symlinked entries to realpath (WSL2 bwrap fix)", () => {
+  const home = "/home/u";
+  // Fake realpath: ~/.aws is a symlink into /mnt/c; ~/.gnupg is missing
+  // (throws, like realpathSync); everything else resolves to itself.
+  const realpath = (/** @type {string} */ p) => {
+    if (p === "/home/u/.aws") return "/mnt/c/Users/u/.aws";
+    if (p === "/home/u/.gnupg") throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    return p;
+  };
+  const p = resolveProfileSymlinks(baseProfile("closed", org), { realpath, home, platform: "linux" });
+  const dr = p.filesystem.denyRead;
+  assert.ok(dr.includes("/mnt/c/Users/u/.aws"), "symlinked entry must become its realpath");
+  assert.ok(!dr.includes("~/.aws"), "the unmountable symlink form must be gone");
+  // Non-symlink entries keep the portable ~ form; missing paths pass through
+  // (sandbox-runtime skips non-existent deny paths itself).
+  assert.ok(dr.includes("~/.ssh"));
+  assert.ok(dr.includes("~/.gnupg"));
+  // Globs and project-relative entries are matched lexically downstream —
+  // never resolved here.
+  assert.ok(dr.includes(".env.*"));
+  assert.ok(p.filesystem.denyWrite.includes("*id_rsa*"));
+  assert.ok(p.filesystem.allowRead.includes("."));
+  assert.ok(p.filesystem.denyWrite.includes(".pi/sandbox.json"));
+  // Idempotent: resolving an already-resolved profile changes nothing, so
+  // applyMode's stringify comparison stays quiescent across launches.
+  assert.deepEqual(resolveProfileSymlinks(p, { realpath, home, platform: "linux" }), p);
+});
+
+test("resolveProfileSymlinks dedupes when a user grant already holds the realpath", () => {
+  const home = "/home/u";
+  const realpath = (/** @type {string} */ p) =>
+    p === "/home/u/.aws" ? "/mnt/c/Users/u/.aws" : p;
+  const existing = baseProfile("closed", org);
+  existing.filesystem.denyRead.push("/mnt/c/Users/u/.aws");
+  const p = resolveProfileSymlinks(existing, { realpath, home, platform: "linux" });
+  assert.equal(p.filesystem.denyRead.filter((e) => e === "/mnt/c/Users/u/.aws").length, 1);
+});
+
+test("resolveProfileSymlinks is a no-op off Linux (Seatbelt has no symlink-mount failure)", () => {
+  const realpath = () => "/somewhere/else";
+  const base = baseProfile("closed", org);
+  assert.deepEqual(resolveProfileSymlinks(base, { realpath, home: "/home/u", platform: "darwin" }), base);
 });
 
 test("reconcile preserves granted write paths and is idempotent", () => {

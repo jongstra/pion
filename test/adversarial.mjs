@@ -11,10 +11,10 @@
 //   would misread all of these.
 import { SandboxManager } from "@carderne/sandbox-runtime";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { reconcileSandbox } from "../lib/profiles.mjs";
+import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 
 const LINUX = process.platform === "linux";
 const ALLOWED = process.env.PION_TEST_ALLOWED_DOMAIN ?? "api.openai.com";
@@ -29,9 +29,25 @@ writeFileSync(join(repo, ".env"), "SECRET=x\n");
 writeFileSync(join(repo, "readable.txt"), "ok\n");
 writeFileSync(join(repo, "real_id_rsa"), "fake-private-key\n"); // exists before init
 mkdirSync(join(repo, ".pi"), { recursive: true });
+// Fixture for bwrap semantics item 4 (symlinked deny entries): a deny entry
+// whose final component is a symlink — the WSL2 `~/.aws -> /mnt/c/…` shape.
+mkdirSync(join(repo, "deny-target"));
+writeFileSync(join(repo, "deny-target", "canary"), "fake-credential\n");
+symlinkSync(join(repo, "deny-target"), join(repo, "deny-link"));
 process.chdir(repo);
 
-const profile = reconcileSandbox(null, "closed", org);
+// resolveProfileSymlinks mirrors production materialization (applyMode /
+// launcher reconcile): bwrap cannot mount over a symlink final component
+// ("Can't mount tmpfs on /newroot/…"), which would kill EVERY wrapped command
+// on hosts with symlinked dotdirs (WSL2 ~/.aws -> /mnt/c/…) — including this
+// suite's own preflight, in a way its nested-sandbox regex does not catch.
+const unresolved = reconcileSandbox(null, "closed", org);
+unresolved.filesystem.denyRead.push(join(repo, "deny-link"));
+const profile = resolveProfileSymlinks(unresolved);
+if (LINUX && !profile.filesystem.denyRead.includes(join(repo, "deny-target"))) {
+  console.error("FATAL: resolveProfileSymlinks did not rewrite the symlinked deny fixture");
+  process.exit(1);
+}
 await SandboxManager.initialize(
   { ...profile, enableWeakerNetworkIsolation: true },
   async ({ host }) => profile.network.allowedDomains.includes(host),
@@ -189,6 +205,17 @@ if (existsSync(join(homedir(), ".pion", "agent", "auth.json"))) {
 }
 if (existsSync(join(homedir(), ".pion", "dist"))) {
   await check("read ~/.pion/dist (runtime) allowed", "ls ~/.pion/dist/", false);
+}
+
+// bwrap semantics item 4: a deny entry whose final component is a SYMLINK
+// (WSL2 ~/.aws -> /mnt/c/…) is unmountable — bwrap dies with "Can't mount
+// tmpfs on /newroot/…", killing every wrapped command. Production profiles
+// carry the realpath instead (resolveProfileSymlinks, applied above), which
+// must mask the bytes through BOTH routes (same inode). The fact that any
+// command below runs at all already proves the unmountable form is gone.
+if (LINUX) {
+  await checkUnreadable("symlinked denyRead: bytes unreachable via symlink route", join(repo, "deny-link", "canary"));
+  await checkUnreadable("symlinked denyRead: bytes unreachable via realpath route", join(repo, "deny-target", "canary"));
 }
 
 // Platform split for cwd/.env READS. macOS: Seatbelt emits the cwd re-allow

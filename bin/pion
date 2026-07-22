@@ -104,11 +104,13 @@ PION_DIR="$PION_DIR" PION_SETTINGS_PATH="$PION_AGENT_DIR/settings.json" node --i
 PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-type=module -e '
   import { pathToFileURL } from "node:url";
   const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
-  const [{ reconcileSandbox, loadOrgConfig }, { readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+  const [{ reconcileSandbox, resolveProfileSymlinks, loadOrgConfig }, { readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
   const existing = readJson(process.env.PION_SEED_PATH, null);
   // "closed" = the locked-down baseline (org endpoints only). Per-repo modes
   // elevate from here via the project .pi/sandbox.json that applyMode writes.
-  const next = reconcileSandbox(existing, "closed", loadOrgConfig());
+  // resolveProfileSymlinks: symlinked entries (WSL2 ~/.aws → /mnt/c/…) break
+  // bwrap mounts — materialize realpaths instead.
+  const next = resolveProfileSymlinks(reconcileSandbox(existing, "closed", loadOrgConfig()));
   if (JSON.stringify(existing) !== JSON.stringify(next)) writeJson(process.env.PION_SEED_PATH, next);
 '
 

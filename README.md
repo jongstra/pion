@@ -598,6 +598,17 @@ that read their own certificates — so a shell command can read key files
 that live outside the denied directories. Corollary for sensitive work: keep
 live secrets out of working trees and inside the denied regions.
 
+**Symlinked dotdirs (WSL2) are denied via their realpath:** bwrap cannot
+mount over a path whose final component is a symlink — on WSL2 setups where
+e.g. `~/.aws` is a symlink into `/mnt/c/Users/…/.aws`, a literal `~/.aws`
+deny entry would abort **every** sandboxed command with `bwrap: Can't mount
+tmpfs on /newroot/…: No such file or directory`. Pion therefore resolves
+concrete symlinked profile entries to their realpath when materializing
+profiles (`resolveProfileSymlinks`); the realpath mount masks reads through
+both the symlink and the target (verified on WSL2, pinned by the adversarial
+suite). Side effect: the materialized `.pi/sandbox.json` shows the resolved
+`/mnt/c/…` path instead of the `~/…` form on such machines.
+
 **Symlink gap:** The secret guard matches paths lexically and does not follow
 symlinks. A symlink pointing at a secret file can be read via the symlink path
 by the read tool. OS-level `denyWrite` still protects the write side.
