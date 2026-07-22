@@ -1,0 +1,33 @@
+# Pion host-side helper: lets dev containers reach a loopback-only LM Studio
+# on the Windows host, without turning on "Serve on Local Network" (nothing is
+# exposed to the LAN, no firewall rule needed). Relays the docker bridge
+# gateway (172.17.0.1:11234) to 127.0.0.1:1234, where WSL mirrored networking
+# delivers the Windows LM Studio server.
+#
+# Install as a systemd USER unit in the WSL distro that runs the docker engine
+# (not needed on Docker Desktop — there host.docker.internal:1234 reaches the
+# host loopback by itself):
+#   mkdir -p ~/.config/systemd/user
+#   cp templates/lmstudio-relay.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now lmstudio-relay
+#   loginctl enable-linger    # start at boot, not at first login
+#
+# Port 11234, not 1234: WSL mirrored networking reserves ports Windows already
+# listens on across every address in the stack, so binding 1234 fails with
+# "Address already in use" even on 172.17.0.1.
+[Unit]
+Description=Relay docker bridge gateway :11234 to loopback LM Studio :1234
+# Never stop retrying: at boot the bind fails until the docker engine has
+# created docker0, and the default start-rate limit would otherwise give up.
+StartLimitIntervalSec=0
+
+[Service]
+# Restart=always also covers boot ordering: the bind fails until the docker
+# engine has created docker0, then the next retry succeeds.
+ExecStart=/usr/bin/socat TCP-LISTEN:11234,bind=172.17.0.1,fork,reuseaddr TCP:127.0.0.1:1234
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

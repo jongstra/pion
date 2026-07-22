@@ -180,10 +180,12 @@ fi
 # (http://localhost:1234/v1) so a fresh install works immediately; pointing
 # at the org is a two-line edit (models.json URL + auth.json key).
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
+SEEDED_MODELS=""
 for f in models.json auth.json settings.json AGENTS.md; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
     cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"
+    if [ "$f" = "models.json" ]; then SEEDED_MODELS=1; fi
   else
     echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
   fi
@@ -193,6 +195,50 @@ done
 # transcripts (everything the model saw) live here.
 chmod 700 "$PION_AGENT_DIR"
 chmod 600 "$PION_AGENT_DIR/auth.json"
+
+# Inside a container, "localhost" is the container itself, so the scaffolded
+# lmstudio baseUrl (http://localhost:1234/v1) can never reach LM Studio on the
+# host. When models.json was seeded fresh inside a container, rewrite that one
+# entry to a URL that crosses the boundary (README "Dev container → LM Studio
+# on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
+# models.json is never touched (edit it by hand instead).
+if [ -n "$SEEDED_MODELS" ]; then
+  LMS_URL=""
+  if [ -n "${PION_LMSTUDIO_URL:-}" ]; then
+    LMS_URL="$PION_LMSTUDIO_URL"
+  elif [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+    # Which URL reaches the host's LM Studio depends on the engine (Docker
+    # Desktop vs docker-in-WSL) and the container network (default vs compose
+    # bridge) — and name-based detection lies: Docker Desktop's Windows
+    # hosts-file entry for host.docker.internal leaks through WSL DNS even
+    # when the engine is docker-in-WSL. So probe instead, most-preferred
+    # first: the pion relay (templates/lmstudio-relay.service) on the
+    # container's own gateway, the relay on the docker default-bridge gateway
+    # (reachable from compose/custom networks too — verified empirically),
+    # then Docker Desktop's host proxy. First /models that answers wins.
+    GW="$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')"
+    RELAY_URL="http://${GW:-172.17.0.1}:11234/v1"
+    for u in "$RELAY_URL" "http://172.17.0.1:11234/v1" "http://host.docker.internal:1234/v1"; do
+      if node -e 'fetch(process.argv[1]+"/models",{signal:AbortSignal.timeout(1500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' "$u" 2>/dev/null; then
+        LMS_URL="$u"
+        break
+      fi
+    done
+    if [ -z "$LMS_URL" ]; then
+      # Nothing answered — LM Studio (or the relay) may simply be off right
+      # now. Default to the relay convention, which is the documented setup.
+      LMS_URL="$RELAY_URL"
+      echo "    NOTE: no LM Studio endpoint answered from this container; defaulting to the relay URL." >&2
+      echo "          See README 'Dev container → LM Studio on Windows' for the host relay setup + verification." >&2
+    fi
+  fi
+  if [ -n "$LMS_URL" ]; then
+    sed '/"lmstudio"/s|"baseUrl": *"[^"]*"|"baseUrl": "'"$LMS_URL"'"|' \
+      "$PION_AGENT_DIR/models.json" > "$PION_AGENT_DIR/models.json.tmp" \
+      && mv "$PION_AGENT_DIR/models.json.tmp" "$PION_AGENT_DIR/models.json"
+    echo "    lmstudio baseUrl -> $LMS_URL (container/override detected)"
+  fi
+fi
 
 # Seed default offline doc packages for the `context` CLI (best-effort — a
 # failure warns and continues; re-run install.sh to retry). The set lives in

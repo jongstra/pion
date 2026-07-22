@@ -740,6 +740,44 @@ provider `baseUrl` to the Windows host IP
 autostart is a harmless no-op in WSL (no `lms` on PATH) — you start the server
 on the Windows side.
 
+**Dev container → LM Studio on Windows.** Inside a container (e.g. a VS Code
+dev container), `localhost` is the container itself — a `localhost` baseUrl
+can never reach the host, and WSL mirrored networking doesn't help (it shares
+localhost between WSL and Windows, not with containers). `install.sh` handles
+this when it seeds `models.json`: in a container (detected via `/.dockerenv` /
+`/run/.containerenv`) it **probes** candidate URLs and takes the first whose
+`/models` answers — the **pion relay** (next paragraph) on the container's own
+gateway, the relay on the docker default-bridge gateway `172.17.0.1` (also
+reachable from compose/custom networks), then Docker Desktop's
+`host.docker.internal:1234` host proxy. It probes rather than detects because
+name-based detection lies: Docker Desktop's Windows hosts-file entry for
+`host.docker.internal` leaks through WSL DNS even when the engine is
+docker-in-WSL. If nothing answers (LM Studio off during install) it defaults
+to the relay URL and prints a note. Set `PION_LMSTUDIO_URL` to force any URL
+instead; an existing `models.json` is never modified (edit the baseUrl by
+hand). Verify from inside the
+container with `curl <baseUrl minus /v1>/v1/models` before launching pion.
+Only the LLM endpoint is involved — pi calls it from the host process, so no
+sandbox/mode change is needed or effective for it.
+
+The relay (engine-in-WSL case) is a one-time setup in the WSL distro that
+runs the docker engine, and lets LM Studio stay **loopback-only** — "Serve on
+Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
+
+    mkdir -p ~/.config/systemd/user
+    cp templates/lmstudio-relay.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now lmstudio-relay
+    loginctl enable-linger    # start at boot, not at first login
+
+It relays `172.17.0.1:11234` (docker bridge gateway) → `127.0.0.1:1234`,
+where mirrored networking delivers the Windows LM Studio. Port 11234 because
+mirrored networking reserves Windows-bound ports on every address in the
+stack — binding 1234 fails even on `172.17.0.1`. The no-relay alternative is
+enabling **"Serve on Local Network"** (binds `0.0.0.0`) and pointing the
+baseUrl at the Windows LAN IP — but that exposes the server to the LAN,
+needs a firewall allowance, and breaks when DHCP changes the IP.
+
 [`CLAUDE.md`](CLAUDE.md) documents the invariants that are easy to break
 (extension ordering, the single editor-component owner, why dist installs
 with `--omit=peer`, the completion keystroke-path rule) and the pi pin-bump
