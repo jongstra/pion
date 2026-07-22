@@ -135,7 +135,8 @@ fi
 if [ -n "$MISSING" ]; then
   echo "WARNING: missing sandbox dependencies:$MISSING" >&2
   if [ "$(uname -s)" = "Linux" ]; then
-    echo "         pion will refuse to start until you run: sudo apt install bubblewrap socat ripgrep" >&2
+    echo "         pion will refuse to start until you install these packages (apt/dnf/...):$MISSING" >&2
+    echo "         (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see README Requirements.)" >&2
   else
     echo "         pion will refuse to start until you run: brew install ripgrep" >&2
   fi
@@ -147,7 +148,7 @@ fi
 # egress a locked-down/offline machine may block, so flag it up front.
 if ! command -v fd >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1; then
   if [ "$(uname -s)" = "Linux" ]; then
-    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress with: sudo apt install fd-find" >&2
+    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress by installing the fd-find package (apt/dnf)." >&2
   else
     echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress with: brew install fd" >&2
   fi

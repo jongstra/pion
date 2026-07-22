@@ -47,6 +47,27 @@ egress-free (on Debian/Ubuntu the package is `fd-find` and its binary is
 | **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat fd-find` — plus Node ≥ 22 + npm (see note) |
 | **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat fd-find nodejs npm` |
 
+RHEL UBI note: Red Hat's UBI container images (e.g. `ubi10`) ship a repo
+subset that does **not** include bubblewrap, so `dnf install bubblewrap` fails
+with "no match". Fix: add the CentOS Stream BaseOS repo (same package base as
+RHEL) and install from there. In a running container, do this as root
+(`docker exec -u 0 -it <container> bash`):
+
+    cat << 'EOF' > /etc/yum.repos.d/centos-baseos.repo
+    [centos-baseos]
+    name=CentOS Stream 10 - BaseOS
+    baseurl=https://mirror.stream.centos.org/10-stream/BaseOS/$basearch/os/
+    gpgcheck=0
+    enabled=1
+    EOF
+    dnf install -y bubblewrap
+
+(Match the `10-stream` path to your UBI major version. `gpgcheck=0` skips
+signature verification — if policy requires it, set `gpgcheck=1` with
+`gpgkey=` pointing at the matching CentOS release key. On an org machine an
+internal mirror may already carry bubblewrap; prefer that.) The other
+dependencies install from the stock UBI repos with plain `dnf install`.
+
 Node note (Debian/Ubuntu/WSL): **don't `apt install nodejs`** — Debian/Ubuntu
 ship Node older than 22 (bookworm 18, trixie 20, Ubuntu 24.04 18) and package
 its `npm` separately, so Pion's `Node ≥ 22` check rejects it. This floor is

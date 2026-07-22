@@ -31,7 +31,8 @@ if [ -n "$MISSING" ]; then
   echo "ERROR: missing sandbox dependencies:$MISSING" >&2
   echo "       The sandbox cannot start without them, and pion refuses to run unprotected." >&2
   if [ "$(uname -s)" = "Linux" ]; then
-    echo "       Install them with: sudo apt install bubblewrap socat ripgrep" >&2
+    echo "       Install these packages with your distro's package manager (apt/dnf/...):$MISSING" >&2
+    echo "       (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see README Requirements.)" >&2
   else
     echo "       Install with: brew install ripgrep" >&2
   fi
