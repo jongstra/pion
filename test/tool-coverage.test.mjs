@@ -1,8 +1,10 @@
 // Every built-in tool pi ships must be accounted for by name, because pi
 // grows tools between releases and Pion's guard list is written by hand.
-// 0.85 already adds two (`glob`, `powershell`) that 0.80.3 does not have, and
-// a bump that lands them unlisted is a silent hole — `powershell` in
-// particular is a SHELL, and pi-sandbox only wraps `bash`.
+// pi 0.85 adds `powershell`, which the 0.80.x line does not have, and a bump
+// that lands it unlisted is a silent hole: it is a SHELL, and pi-sandbox wraps
+// `bash` only. `glob` belongs to pi's separate harness tool set rather than
+// the coding agent's built-ins, and is guarded pre-emptively in case that
+// changes.
 //
 // This replaces the "revisit this set on every pi pin bump" comment that used
 // to sit in extensions/guard.ts: a comment cannot fail CI, this can.

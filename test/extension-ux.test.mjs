@@ -206,3 +206,45 @@ test("guard: a refused prompt blocks and is not remembered as an allowance", asy
   assert.equal((await fireToolCall("read", { path: "~/.gnupg/secring" }, ui))?.block, true);
   assert.equal(asked, 2, "a refusal must be asked again, not cached as denial-forever");
 });
+
+// Provider registration has now broken silently twice on a pi bump: the
+// extension throws while loading, pi reports no models, and the only visible
+// symptom is an empty /model picker. Asserting "the extension loaded" is not
+// enough, so this drives the real thing against a stub OpenAI-compatible
+// endpoint and checks a model actually arrives with its discovered metadata.
+test("provider: discovers models from an endpoint and registers them", async () => {
+  const { createServer } = await import("node:http");
+  const { writeFileSync } = await import("node:fs");
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    // Only the OpenAI-compat route; the LM Studio native route 404s, which is
+    // the normal case for a non-LM-Studio server.
+    if (req.url === "/v1/models") {
+      res.end(JSON.stringify({ data: [{ id: "test/model-a", context_length: 4242 }] }));
+    } else {
+      res.statusCode = 404;
+      res.end("{}");
+    }
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+
+  try {
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: base } } }));
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
+    // A fresh load: the extension does its discovery at factory time.
+    const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
+    assert.deepEqual(fresh.errors, [], "provider extension must load: " + fresh.errors.map((e) => e.error).join("; "));
+    // registerProvider queues onto the loader's runtime, not onto the
+    // extension record — that is where a silent registration failure shows.
+    const queued = fresh.runtime?.pendingProviderRegistrations ?? [];
+    const registered = queued.find((r) => r.name === "stub")?.config;
+    assert.ok(registered, "provider.ts registered no provider for the configured endpoint");
+    assert.equal(registered.baseUrl, base);
+    const model = registered.models.find((m) => m.id === "test/model-a");
+    assert.ok(model, "the endpoint's model must reach pi's registry");
+    assert.equal(model.contextWindow, 4242, "discovered context length must be carried through");
+  } finally {
+    server.close();
+  }
+});

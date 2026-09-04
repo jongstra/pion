@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { AuthStorage, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
 import { mergeContextWindows, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
@@ -21,6 +21,21 @@ function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
     contextWindow: endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
     maxTokens: endpoint.maxTokens ?? DEFAULT_MAX_TOKENS,
   };
+}
+
+// The API key stored for a provider in <agentDir>/auth.json, if it is a plain
+// key. pi 0.80.8 stopped exporting AuthStorage and named readStoredCredential
+// as the supported way to do a one-off auth.json read; it defaults to
+// getAgentDir()/auth.json, which under pion is ~/.pion/agent. Non-api_key
+// credentials (OAuth) are not something Pion's endpoints use, so they read as
+// "no key" rather than being coerced into an Authorization header.
+function storedApiKey(providerId: string): string | undefined {
+  try {
+    const cred = readStoredCredential(providerId);
+    return cred?.type === "api_key" ? cred.key : undefined;
+  } catch {
+    return undefined; // unreadable or malformed auth.json — discover unauthenticated
+  }
 }
 
 // One GET with a short timeout. Returns null on any failure so an unreachable
@@ -55,18 +70,17 @@ export default async function (pi: ExtensionAPI) {
   // Models are discovered per endpoint (pi has no native discovery). Keys come
   // from auth.json under the matching provider id, or a <ID>_API_KEY env var.
   const endpoints = loadEndpoints(getAgentDir());
-  const auth = AuthStorage.create();
 
   // Discover all endpoints in parallel: one unreachable endpoint costs the
   // whole startup at most one timeout, not one per endpoint.
   const discovered = await Promise.all(
     endpoints.map(async (endpoint) => {
-      const keyEnv = providerKeyEnv(endpoint.id);
-      let key = process.env[keyEnv];
-      if (!key) {
-        key = await auth.getApiKey(endpoint.id).catch(() => undefined);
-      }
-      return { endpoint, keyEnv, models: await discoverModels(endpoint.baseUrl, key) };
+      const key = process.env[providerKeyEnv(endpoint.id)] ?? storedApiKey(endpoint.id);
+      return {
+        endpoint,
+        keyEnv: providerKeyEnv(endpoint.id),
+        models: await discoverModels(endpoint.baseUrl, key),
+      };
     }),
   );
 

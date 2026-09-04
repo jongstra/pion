@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@carderne/sandbox-runtime": "0.0.70",
-    "@earendil-works/pi-coding-agent": "0.80.3",
+    "@earendil-works/pi-coding-agent": "0.80.10",
     "@neuledge/context": "1.2.0",
     "pi-native-search": "0.1.0",
     "pi-sandbox": "0.6.6"

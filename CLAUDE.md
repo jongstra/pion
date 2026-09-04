@@ -85,6 +85,24 @@ modes fall back to closed (fail-safe).
   ad-hoc harnesses, never emit `session_start` through the full extension
   set: pi-sandbox initializes the real OS sandbox (hangs the process in
   sandboxed environments); invoke individual extensions' handlers directly.
+- **pi is capped at 0.80.x by pi-sandbox.** pi-sandbox 0.6.6 (the newest)
+  declares `peerOptional @earendil-works/pi-coding-agent: ^0.80.0`, so npm
+  refuses pi 0.85 outright. Independently, pi 0.85.0 imports
+  `@earendil-works/pi-server` without declaring it, which breaks the modular
+  library path the extension loader uses (the bundled CLI still runs). Both
+  are upstream problems: revisit when pi-sandbox widens its peer range.
+- **`AuthStorage` is gone as of pi 0.80.8.** `extensions/provider.ts` uses the
+  documented replacement, `readStoredCredential()`, which defaults to
+  `getAgentDir()/auth.json` and therefore honors `PI_CODING_AGENT_DIR`. The
+  old call sat at factory top level, so its removal made the whole provider
+  extension fail to load and sessions started with NO models — visible only as
+  an empty `/model` picker. test/extension-ux.test.mjs now registers a stub
+  endpoint and asserts a model actually arrives, not merely that the
+  extension loaded.
+- **`npm install` into an existing tree can crash** (`ERR_INVALID_ARG_TYPE` in
+  arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
+  && npm install` works, and `install.sh` is unaffected because `npm ci`
+  always starts from an empty tree.
 - On a **pi or pi-sandbox pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
