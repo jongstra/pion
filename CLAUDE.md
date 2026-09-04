@@ -67,9 +67,17 @@ modes fall back to closed (fail-safe).
   never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
   base entries are re-added, user grants preserved; deny lists never shrink.
-  The one deliberate exception: a domain listed in org-config
-  `retractedDomains` is removed everywhere — deletion alone can't revoke,
-  because a deleted org domain is indistinguishable from a user grant.
+  Two deliberate exceptions, both because "indistinguishable from a user
+  grant" would otherwise mean "permanent":
+  1. a domain listed in org-config `retractedDomains` is removed everywhere —
+     deletion alone can't revoke, since a deleted org domain looks exactly
+     like a grant;
+  2. a superseded PION runtime root is dropped from `allowRead` — PKG_ROOT is
+     baked into the base list, so every distinct `$PION_DIR` a repo has been
+     launched from would accumulate there forever (one `PION_DIR=$PWD pion`
+     leaves that checkout readable for good). Only paths that still exist AND
+     still carry `org-config.json` + `bin/pion` are dropped; plain grants and
+     vanished paths are left alone.
 - **Launcher restart marker** (`.pi/pion-restart`) carries the session id
   (line 1) and the owning launcher's pid (line 2, from $PION_LAUNCHER_PID);
   with two pion sessions in one repo, each launcher consumes only its own

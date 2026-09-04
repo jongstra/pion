@@ -238,3 +238,31 @@ test("a stale or hand-edited profile cannot re-enable them", () => {
   assert.equal(fixed.network.sshProxy, false);
   assert.equal(fixed.network.allowUnauthenticatedSocksProxy, false);
 });
+
+// The package root is baked into ALLOW_READ, so each distinct $PION_DIR a repo
+// has ever been launched from lands in that repo's profile — and the merge is
+// monotonic, so it stays readable forever with no way to retract it. A dev who
+// runs `PION_DIR=$PWD pion` once leaves that checkout permanently readable,
+// including after something else takes over the path. Old roots are Pion's to
+// manage, not user grants to preserve.
+test("reconcile drops a superseded Pion runtime root from allowRead", () => {
+  const current = baseProfile("closed", org).filesystem.allowRead.find((e) => e.startsWith("/"));
+  assert.ok(current, "the package root must be in the base allowRead");
+  const stale = "/home/u/old-pion-checkout";
+  const existing = baseProfile("closed", org);
+  existing.filesystem.allowRead = [...existing.filesystem.allowRead, stale];
+  // isPionRoot stands in for the on-disk check (org-config.json + bin/pion).
+  const fixed = reconcileSandbox(existing, "closed", org, { isPionRoot: (p) => p === stale });
+  assert.ok(!fixed.filesystem.allowRead.includes(stale), "a superseded runtime root must go");
+  assert.ok(fixed.filesystem.allowRead.includes(current), "the CURRENT root must stay");
+});
+
+test("reconcile keeps ordinary granted read paths and paths it cannot identify", () => {
+  const existing = baseProfile("closed", org);
+  existing.filesystem.allowRead = [...existing.filesystem.allowRead, "/data/shared", "/gone/checkout"];
+  // Nothing on disk looks like a Pion root: a plain grant, and a path that no
+  // longer exists (harmless either way, sandbox-runtime skips missing paths).
+  const fixed = reconcileSandbox(existing, "closed", org, { isPionRoot: () => false });
+  assert.ok(fixed.filesystem.allowRead.includes("/data/shared"), "user grants are preserved");
+  assert.ok(fixed.filesystem.allowRead.includes("/gone/checkout"), "unidentifiable paths are left alone");
+});

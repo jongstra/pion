@@ -209,11 +209,26 @@ while :; do
   # and the word-splitting is wanted — ids are validated to [A-Za-z0-9-]
   # below; anything else falls back to --continue.
   # Web search loads in every mode except closed.
-  if [ "$MODE" = "closed" ]; then
-    "$PI_BIN" --no-extensions -e "$PION_DIR" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
-  else
-    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+  # pi does NOT fail on an -e path that does not exist, so passing a missing
+  # websearch package would leave the session with no web search while the
+  # status line still announced restricted/open. Say it instead, once, and
+  # start without it. (The npm quirk install.sh already repairs for .bin/pi
+  # can drop this package the same way.)
+  SEARCH_ARGS=""
+  if [ "$MODE" != "closed" ]; then
+    if [ -d "$SEARCH_PKG" ]; then
+      SEARCH_ARGS="-e $SEARCH_PKG"
+    elif [ -z "${PION_SEARCH_WARNED:-}" ]; then
+      PION_SEARCH_WARNED=1
+      export PION_SEARCH_WARNED
+      echo "WARNING: web search is unavailable in $MODE mode — the websearch package is" >&2
+      echo "         missing at $SEARCH_PKG." >&2
+      echo "         Repair it with 'sh install.sh' (or 'npm install' in a \$PION_DIR checkout)." >&2
+    fi
   fi
+  # $SEARCH_ARGS and $RESUME are deliberately unquoted: both are empty or a
+  # flag-plus-value pair, and the word-splitting is wanted.
+  "$PI_BIN" --no-extensions -e "$PION_DIR" $SEARCH_ARGS -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
   if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.
     # --session-id <id> resumes exactly that session — or starts FRESH with
