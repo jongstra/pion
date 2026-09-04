@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
+import { GUARDED_TOOLS, canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { readJson } from "../lib/settings.mjs";
 
@@ -9,18 +9,25 @@ export default function (pi: ExtensionAPI) {
   // Keyed by tool + path: allowing a read must not silently allow a later write.
   const sessionAllowed = new Set<string>();
 
-  // pi 0.80.3 ships seven built-in tools. bash is covered by the OS sandbox
-  // layer; every other tool takes a filesystem `path` and runs unsandboxed in
-  // the host process, so all of them are gated here — including the search
-  // tools (grep/find/ls), which can surface secret file contents or listings.
-  // Revisit this set on every pi pin bump.
-  const guardedTools = new Set(["read", "edit", "write", "grep", "find", "ls"]);
+  // bash is covered by the OS sandbox layer; every tool listed in
+  // GUARDED_TOOLS takes a filesystem path and runs unsandboxed in the host
+  // process, so all of them are gated here — including the search tools
+  // (grep/find/ls), which can surface secret file contents or listings.
+  // The list lives in lib/guard.mjs and test/tool-coverage.test.mjs checks it
+  // against pi's own allToolNames, so a pin bump that adds a tool fails there
+  // rather than quietly leaving it unguarded.
+  const guardedTools = new Set(GUARDED_TOOLS);
 
   pi.on("tool_call", async (event, ctx) => {
     if (!guardedTools.has(event.toolName)) return;
     // grep/find/ls default to cwd when `path` is omitted — nothing explicit
     // to check then (recursive traversal is a documented limitation).
-    const path = (event.input as { path?: unknown }).path;
+    // pi's coding-agent tools name it `path`; its harness/beta variants use
+    // `file_path`, and pi's own renderers already read either. Accepting both
+    // costs nothing and means a tool set that switches naming cannot walk
+    // straight past the guard.
+    const input = event.input as { path?: unknown; file_path?: unknown };
+    const path = typeof input.path === "string" ? input.path : input.file_path;
     if (typeof path !== "string") return;
     if (!isSecretPath(path, ctx.cwd)) return;
 

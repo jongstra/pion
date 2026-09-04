@@ -55,6 +55,16 @@ modes fall back to closed (fail-safe).
 - **`~/.context` is agent-readable but never writable** — a writable doc
   store would let generated content poison what future sessions read as
   trusted documentation.
+- **Profile input is untrusted, including the user's own edits.** Every list
+  in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
+  The README tells users to hand-edit `~/.pion/agent/sandbox.json`, and
+  reconcile is the FIRST thing `bin/pion` runs: before this, `"github.com"`
+  where `["github.com"]` belonged aborted the launcher with a raw Node stack,
+  and `"~/.ssh"` in a filesystem list spread into the entries `/ . s h` which
+  the monotonic merge then persisted. Dropping a malformed value can only
+  narrow reach, never widen it. A file that does not PARSE is unrecoverable,
+  so it is rebuilt from base and the loss is announced (`isCorruptJson`) —
+  never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
   base entries are re-added, user grants preserved; deny lists never shrink.
   The one deliberate exception: a domain listed in org-config
@@ -75,10 +85,25 @@ modes fall back to closed (fail-safe).
   ad-hoc harnesses, never emit `session_start` through the full extension
   set: pi-sandbox initializes the real OS sandbox (hangs the process in
   sandboxed environments); invoke individual extensions' handlers directly.
-- On a **pi pin bump**: `npm install`, full test suite, `npm run adversarial`
-  on a real host, and re-read the feature-detected integration points
-  (`CustomEditor.prototype.tryTriggerAutocomplete`, `addAutocompleteProvider`,
-  statusline of pi-sandbox's `getConfigPaths` — see README "known issues").
+- On a **pi or pi-sandbox pin bump**: `npm install`, full test suite,
+  `npm run adversarial` on a real host, and re-read the feature-detected
+  integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
+  `addAutocompleteProvider`). Two suites now do most of the watching for you
+  and must be read, not silenced, when they fail:
+  - `test/tool-coverage.test.mjs` — every built-in tool pi ships must have a
+    Pion verdict (`GUARDED_TOOLS` / `SANDBOXED_TOOLS` / `EXCLUDED_TOOLS` in
+    `lib/guard.mjs`). A pi bump that adds a tool fails here instead of
+    silently leaving it unguarded. `FORWARD_LISTED` holds names added ahead
+    of a known bump and retires itself when the pin catches up.
+  - `test/pin-invariants.test.mjs` — the upstream behaviors Pion DELETED its
+    own workarounds for. A failure there means the workaround has to come
+    back; each test names which one.
+- **New pi-sandbox config knobs default to upstream's preference, not
+  Pion's.** 0.6.6 introduced `network.sshProxy` and
+  `network.allowUnauthenticatedSocksProxy`, both ON by default and both
+  contrary to Pion's posture; `NETWORK_OFF_BY_POLICY` in `lib/profiles.mjs`
+  forces them off in every mode and reconcile ignores whatever the file says.
+  Diff upstream's `DEFAULT_CONFIG` on every bump and decide explicitly.
 
 ## Known upstream quirks
 
@@ -86,18 +111,6 @@ modes fall back to closed (fail-safe).
   GitHub index: neuledge/context `registry/`); maven ids are indexed but do
   not resolve. The catalog (`templates/context-catalog.txt`) works around
   both — verify recipes by installing, not by searching.
-- pi-sandbox 0.4.3 writes "allow for all projects" grants to `~/.pi/agent/`
-  instead of Pion's config home (fail-closed; documented in README).
-- pi-sandbox 0.4.3 never calls `SandboxManager.cleanupAfterCommand()` — it
-  only force-cleans on a grant/`session_shutdown`/`sandbox-disable`. So on
-  Linux the bwrap mount-point placeholders (empty `.bashrc`/`.gitconfig`/
-  `.git/config`… that bwrap must materialize to deny non-existent paths)
-  accumulate in the repo for the whole session. `extensions/sandbox-cleanup.ts`
-  reinstates the intended per-command sweep on `tool_execution_end` for the
-  `bash` tool (no-op on macOS/Seatbelt; shares the sandbox-runtime singleton so
-  it cleans the files pi-sandbox's wrap created). **Delete that extension** (and
-  its package.json entry + extension-ux tests) once a pinned pi-sandbox calls
-  `cleanupAfterCommand` itself — check on every pi-sandbox pin bump.
 - Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in four ways
   the adversarial suite encodes — assert substance, not phrasing, when
   extending it:

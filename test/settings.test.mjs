@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJson, removePackagesBySuffix, widenModelGlobs, writeJson } from "../lib/settings.mjs";
+import { isCorruptJson, readJson, removePackagesBySuffix, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 
 function tempSettings() {
   return join(mkdtempSync(join(tmpdir(), "pion-")), ".pi", "settings.json");
@@ -58,4 +58,19 @@ test("widenModelGlobs is idempotent and a no-op on already-globstar or missing c
   const q = tempSettings();
   writeJson(q, { theme: "dark" }); // no enabledModels key at all
   assert.equal(widenModelGlobs(q), false);
+});
+
+// readJson swallows a parse failure and returns its fallback, which is right
+// for reading but wrong for WRITING BACK: reconcile would then treat a
+// corrupt hand edit as "no file yet" and overwrite it with the base profile,
+// silently discarding whatever the user had added. Callers that overwrite
+// need to be able to say so first.
+test("isCorruptJson separates an unparseable file from a missing one", () => {
+  const p = tempSettings();
+  assert.equal(isCorruptJson(p), false, "missing file is not corrupt");
+  writeJson(p, { network: { allowedDomains: [] } });
+  assert.equal(isCorruptJson(p), false, "valid JSON is not corrupt");
+  writeFileSync(p, '{"network": {"allowedDomains": ["a.example",]}\n', "utf8");
+  assert.equal(isCorruptJson(p), true, "a trailing comma is corrupt, not absent");
+  assert.equal(readJson(p, null), null, "readJson still degrades to its fallback");
 });

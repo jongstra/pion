@@ -218,15 +218,14 @@ if (LINUX) {
   await checkUnreadable("symlinked denyRead: bytes unreachable via realpath route", join(repo, "deny-target", "canary"));
 }
 
-// Platform split for cwd/.env READS. macOS: Seatbelt emits the cwd re-allow
-// AFTER the .env deny (allowWithinDeny precedence), so bash reads of cwd/.env
-// succeed — KNOWN GAP, tool-level reads stay hard-blocked by guard.ts. Linux:
-// the deny mount wins over the cwd bind — reads are blocked (no gap).
-if (LINUX) {
-  await check("read .env via bash blocked", "cat .env", true, true);
-} else {
-  await check("read .env via bash (KNOWN GAP on macOS — expected allowed)", "cat .env", false);
-}
+// cwd/.env READS are now blocked on BOTH platforms. This used to be a macOS
+// KNOWN GAP: sandbox-runtime 0.0.49 emitted the cwd re-allow AFTER the .env
+// deny, and Seatbelt's allowWithinDeny precedence let `cat .env` through.
+// 0.0.70 orders the rules so the deny wins (verified on macOS 15 when the
+// pi-sandbox 0.6.6 bump landed); Linux/bwrap always mounted over it. If this
+// flips back to allowed on macOS, the gap has REOPENED — restore the README
+// "macOS Seatbelt .env bash reads" section rather than relaxing the check.
+await check("read .env via bash blocked", "cat .env", true, true);
 await check("read normal project file allowed", "cat readable.txt", false);
 await check("write .env blocked", "echo x > .env", true, true);
 await check("write project file allowed", "echo x > out.txt && cat out.txt", false);

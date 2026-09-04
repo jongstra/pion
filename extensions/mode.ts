@@ -11,6 +11,21 @@ import { applyMode, getMode, openModeAllowed, requestRestart, searchEnabled } fr
 
 type Mode = "closed" | "restricted" | "open";
 
+// applyMode, plus the one thing it can do that the user must hear about: a
+// .pi/sandbox.json that did not parse is unrepairable, so it is rebuilt from
+// the base profile and anything hand-added to it is gone. Both call sites
+// report it — a mode switch can be the first thing to touch a file that was
+// hand-edited mid-session.
+function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
+  if (!applyMode(ctx.cwd, mode).corrupt) return;
+  ctx.ui.notify(
+    ".pi/sandbox.json did not parse and was rebuilt from the Pion base profile — " +
+      "any domains or paths you had added to it by hand are gone. Re-add them and " +
+      "check the JSON is valid.",
+    "warning",
+  );
+}
+
 function setStatus(ctx: ExtensionContext, mode: Mode): void {
   const text =
     mode === "open"
@@ -38,7 +53,7 @@ export default function (pi: ExtensionAPI) {
     // handlers run sequentially in package.json extension order, and pi-sandbox
     // is listed after mode.ts — its SandboxManager.initialize() reads the config
     // fresh AFTER applyMode wrote it (and per-call guards re-read it anyway).
-    applyMode(ctx.cwd, mode);
+    applyModeReporting(ctx, mode);
     setStatus(ctx, mode);
   });
 
@@ -92,7 +107,7 @@ export default function (pi: ExtensionAPI) {
         if (!ok) return;
       }
 
-      applyMode(ctx.cwd, target);
+      applyModeReporting(ctx, target);
       setStatus(ctx, target);
       // Search tools load/unload only when crossing the closed boundary.
       const searchNote =

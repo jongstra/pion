@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { SECRET_PATTERNS } from "../lib/guard.mjs";
-import { baseProfile, reconcileSandbox, resolveProfileSymlinks, strandedDomains } from "../lib/profiles.mjs";
+import { baseProfile, reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 
 const org = {
   restrictedDomains: ["llm.internal", "npm.internal"],
@@ -18,19 +18,6 @@ test("org retracts a previously shipped domain via retractedDomains", () => {
   assert.ok(!fixed.network.allowedDomains.includes("retired.internal"), "retired org domain must go");
   assert.ok(fixed.network.allowedDomains.includes("granted.example.com"), "user grant must stay");
   assert.ok(!baseProfile("restricted", after).network.allowedDomains.includes("retired.internal"));
-});
-
-test("strandedDomains reports stray grants pion cannot reach, ignoring known ones", () => {
-  // The pi-sandbox 0.4.3 "allow for all projects" bug writes grants to
-  // ~/.pi/agent/sandbox.json, which pion never reads. This flags the ones
-  // that would otherwise be silently lost — but not ones already covered.
-  const stray = { network: { allowedDomains: ["evil.example", "github.com", "pypi.org"] } };
-  assert.deepEqual(strandedDomains(stray, ["github.com", "pypi.org", "llm.internal"]), ["evil.example"]);
-  assert.deepEqual(strandedDomains(stray, []), ["evil.example", "github.com", "pypi.org"]);
-  // Malformed / absent stray profile is not an error — nothing stranded.
-  assert.deepEqual(strandedDomains(null, ["x"]), []);
-  assert.deepEqual(strandedDomains({}, ["x"]), []);
-  assert.deepEqual(strandedDomains({ network: {} }, ["x"]), []);
 });
 
 test("OS layer denies bash reads of Pion's config home (key + transcripts; reads are default-allow)", () => {
@@ -178,4 +165,76 @@ test("reconcile preserves granted write paths and is idempotent", () => {
   const once = reconcileSandbox(p, "restricted", org);
   assert.ok(once.filesystem.allowWrite.includes("~/granted-dir"));
   assert.deepEqual(reconcileSandbox(once, "restricted", org), once);
+});
+
+// A hand-edited profile is a documented workflow (README "Adding allowed
+// domains by hand"), so a typo there must degrade, never crash or corrupt:
+// reconcile is the first thing bin/pion runs, and an exception there means
+// pion does not start at all.
+test("reconcile ignores non-array config fields instead of throwing", () => {
+  const typo = /** @type {any} */ ({ network: { allowedDomains: "github.com" } });
+  const fixed = reconcileSandbox(typo, "restricted", org);
+  assert.deepEqual(
+    fixed.network.allowedDomains,
+    baseProfile("restricted", org).network.allowedDomains,
+    "a scalar where a list belongs is dropped, leaving the mode's own domains",
+  );
+});
+
+test("reconcile never spreads a string field into single characters", () => {
+  const typo = /** @type {any} */ ({ filesystem: { denyRead: "~/.ssh" } });
+  const fixed = reconcileSandbox(typo, "closed", org);
+  assert.deepEqual(fixed.filesystem.denyRead, baseProfile("closed", org).filesystem.denyRead);
+  assert.ok(!fixed.filesystem.denyRead.includes("s"), "no shredded-letter deny entries");
+});
+
+test("reconcile survives every wrong-type shape a hand edit can produce", () => {
+  for (const broken of [
+    { network: 42 },
+    { network: "nope" },
+    { filesystem: { denyWrite: 42 } },
+    { filesystem: { allowRead: [".", 7, null, "~/.cache"] } },
+    { network: { deniedDomains: { evil: true } } },
+    "not an object at all",
+    [],
+  ]) {
+    const fixed = reconcileSandbox(broken, "closed", org);
+    assert.ok(Array.isArray(fixed.network.allowedDomains), `allowedDomains array for ${JSON.stringify(broken)}`);
+    for (const list of Object.values(fixed.filesystem)) {
+      assert.ok(Array.isArray(list) && list.every((e) => typeof e === "string"), "only strings survive");
+    }
+    // The guards must still be there: a broken edit may never weaken the profile.
+    assert.ok(fixed.filesystem.denyRead.includes("~/.ssh"));
+    assert.ok(fixed.filesystem.denyWrite.includes(".env"));
+  }
+});
+
+test("baseProfile tolerates an org config with non-array domain lists", () => {
+  const broken = { restrictedDomains: "llm.internal", openModeExtraDomains: null };
+  const p = baseProfile("open", /** @type {any} */ (broken));
+  assert.deepEqual(p.network.allowedDomains, ["*"], "unusable org lists drop out; the mode still applies");
+  assert.ok(p.filesystem.denyRead.includes("~/.ssh"), "filesystem guards are independent of org config");
+});
+
+// pi-sandbox 0.6.6 turned on two network conveniences by default that Pion
+// deliberately does not want, so the profile has to say no explicitly:
+//   sshProxy — installs an `ssh()` shell function inside sandboxed bash that
+//     routes SSH through the sandbox SOCKS proxy. Pion assessed and declined
+//     SSH-from-the-agent (an SSH key is an account-wide push identity).
+//   allowUnauthenticatedSocksProxy — drops auth on that proxy, so ANY local
+//     process that finds the port borrows the sandbox's allowlisted egress
+//     while a session runs. That is a hole in the one thing Pion enforces.
+test("profile disables the upstream ssh proxy and the unauthenticated socks proxy", () => {
+  for (const mode of ["closed", "restricted", "open"]) {
+    const net = baseProfile(/** @type {any} */ (mode), org).network;
+    assert.equal(net.sshProxy, false, `${mode}: ssh must not be proxied out of the sandbox`);
+    assert.equal(net.allowUnauthenticatedSocksProxy, false, `${mode}: the proxy must stay authenticated`);
+  }
+});
+
+test("a stale or hand-edited profile cannot re-enable them", () => {
+  const sneaky = { network: { sshProxy: true, allowUnauthenticatedSocksProxy: true } };
+  const fixed = reconcileSandbox(sneaky, "restricted", org);
+  assert.equal(fixed.network.sshProxy, false);
+  assert.equal(fixed.network.allowUnauthenticatedSocksProxy, false);
 });

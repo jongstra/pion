@@ -15,22 +15,28 @@ export default function (pi: ExtensionAPI) {
 
   // A successful read / edit / write means the model has this file's content
   // in context — mark it seen so a later write is an informed rewrite.
+  // Both key spellings, for the same reason as extensions/guard.ts.
+  const pathOf = (input: unknown) => {
+    const i = (input ?? {}) as { path?: unknown; file_path?: unknown };
+    return typeof i.path === "string" ? i.path : typeof i.file_path === "string" ? i.file_path : undefined;
+  };
+
   pi.on("tool_result", async (event, ctx) => {
     if (event.isError) return;
     if (event.toolName !== "read" && event.toolName !== "edit" && event.toolName !== "write") return;
-    const path = (event.input as { path?: unknown }).path;
-    if (typeof path === "string") seen.add(writeKey(path, ctx.cwd));
+    const path = pathOf(event.input);
+    if (path !== undefined) seen.add(writeKey(path, ctx.cwd));
   });
 
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "write") return;
-    const path = (event.input as { path?: unknown }).path;
-    if (typeof path !== "string") return;
+    const path = pathOf(event.input);
+    if (path === undefined) return;
     // writeKey for BOTH checks: pi's write tool expands ~ (utils/paths.js),
     // so a plain resolve() would miss an existing ~/file and wave a blind
     // overwrite through as a "new file".
-    const exists = existsSync(writeKey(path, ctx.cwd));
-    if (!shouldBlockWrite({ exists, seen: seen.has(writeKey(path, ctx.cwd)) })) return;
+    const key = writeKey(path, ctx.cwd);
+    if (!shouldBlockWrite({ exists: existsSync(key), seen: seen.has(key) })) return;
     return { block: true, reason: writeRefusal(path) };
   });
 }

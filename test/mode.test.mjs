@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyMode, getMode, openModeAllowed, requestRestart } from "../lib/mode.mjs";
@@ -122,4 +122,26 @@ test("requestRestart outside a pion launcher writes an unowned marker", () => {
   const cwd = repo();
   requestRestart(cwd);
   assert.equal(readFileSync(join(cwd, ".pi", "pion-restart"), "utf8"), "\n\n");
+});
+
+// A corrupt .pi/sandbox.json is indistinguishable from an absent one to
+// readJson, so applyMode rewrites it from scratch and the user's own entries
+// vanish. Materializing a valid profile is the right self-heal — doing it
+// silently is not, so applyMode reports it and mode.ts surfaces the notice.
+test("applyMode reports overwriting a corrupt profile, and still heals it", () => {
+  const cwd = repo();
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  writeFileSync(join(cwd, ".pi", "sandbox.json"), '{"network": {"allowedDomains": [,]}\n', "utf8");
+  const res = applyMode(cwd, "restricted", org);
+  assert.equal(res.corrupt, true, "the discarded edit must be reported, not swallowed");
+  assert.ok(res.changed);
+  assert.ok(readPi(cwd, "sandbox.json").network.allowedDomains.includes("llm.internal"));
+  // Second pass: the file parses now, so there is nothing left to report.
+  assert.equal(applyMode(cwd, "restricted", org).corrupt, false);
+});
+
+test("applyMode reports no corruption for an absent or valid profile", () => {
+  const cwd = repo();
+  assert.equal(applyMode(cwd, "closed", org).corrupt, false, "absent is not corrupt");
+  assert.equal(applyMode(cwd, "open", org).corrupt, false, "valid is not corrupt");
 });

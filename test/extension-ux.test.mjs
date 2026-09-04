@@ -148,53 +148,61 @@ test("/context completions: subcommand menu and package stages stay non-blocking
   assert.match(install[0].value, /^install \S+$/);
 });
 
-// The same @carderne/sandbox-runtime singleton the loaded extension bound to —
-// resolved by explicit path so the spy below lands on the object the handler
-// calls. cleanupAfterCommand() itself is safe here (no-op with nothing tracked).
-const { SandboxManager } = await import(
-  pathToFileURL(join(PKG_ROOT, "node_modules/@carderne/sandbox-runtime/dist/index.js")).href,
-);
-
-/** Invoke every tool_execution_end handler the extension registered. */
-async function fireToolEnd(toolName) {
-  const handlers = ext("sandbox-cleanup.ts").handlers.get("tool_execution_end") ?? [];
+// The secret guard is the highest-consequence code in Pion and only its pure
+// helper (lib/guard.mjs) was covered. These drive the extension's real
+// tool_call handler — the part that decides which tools are gated, digs the
+// path out of the tool input, and chooses block vs prompt.
+/** Invoke the guard's tool_call handlers and return the first verdict. */
+async function fireToolCall(toolName, input, ui = undefined) {
+  const handlers = ext("guard.ts").handlers.get("tool_call") ?? [];
   for (const h of handlers) {
-    await h(
-      { type: "tool_execution_end", toolCallId: "t", toolName, result: {}, isError: false },
-      { cwd },
-    );
+    const res = await h({ type: "tool_call", toolCallId: "t", toolName, input }, { cwd, ui, hasUI: !!ui });
+    if (res) return res;
   }
+  return undefined;
 }
 
-test("sandbox-cleanup: only bash completion triggers the per-command mount sweep", async () => {
-  const handlers = ext("sandbox-cleanup.ts").handlers.get("tool_execution_end") ?? [];
-  assert.equal(handlers.length, 1, "extension registers exactly one tool_execution_end handler");
-
-  const original = SandboxManager.cleanupAfterCommand;
-  let calls = 0;
-  SandboxManager.cleanupAfterCommand = () => {
-    calls++;
-  };
-  try {
-    await fireToolEnd("read");
-    await fireToolEnd("edit");
-    assert.equal(calls, 0, "non-bash tools never create mount points, so must not sweep");
-
-    await fireToolEnd("bash");
-    assert.equal(calls, 1, "each bash completion sweeps exactly once (paired 1:1 with the wrap)");
-  } finally {
-    SandboxManager.cleanupAfterCommand = original;
+test("guard: gates every path-taking tool, not just read/edit/write", async () => {
+  for (const tool of ["read", "edit", "write", "grep", "find", "ls"]) {
+    const res = await fireToolCall(tool, { path: "~/.ssh/id_rsa" });
+    assert.equal(res?.block, true, `${tool} must not reach a secret path unguarded`);
   }
 });
 
-test("sandbox-cleanup: a throwing sweep never escapes the handler", async () => {
-  const original = SandboxManager.cleanupAfterCommand;
-  SandboxManager.cleanupAfterCommand = () => {
-    throw new Error("boom");
-  };
-  try {
-    await assert.doesNotReject(fireToolEnd("bash"), "housekeeping failure must not disrupt the session");
-  } finally {
-    SandboxManager.cleanupAfterCommand = original;
-  }
+test("guard: finds the path under file_path as well as path", async () => {
+  // pi's coding-agent tools use `path`; its harness/beta tools use `file_path`.
+  // Reading only one key would let the other walk straight past the guard.
+  assert.equal((await fireToolCall("write", { file_path: "~/.aws/credentials" }))?.block, true);
+  assert.equal((await fireToolCall("read", { file_path: ".env" }))?.block, true);
+});
+
+test("guard: leaves ordinary paths and ungated tools alone", async () => {
+  assert.equal(await fireToolCall("read", { path: "src/index.ts" }), undefined);
+  assert.equal(await fireToolCall("ls", {}), undefined, "no explicit path, nothing to check");
+  // bash is the OS sandbox's job, never the path guard's.
+  assert.equal(await fireToolCall("bash", { path: "~/.ssh/id_rsa" }), undefined);
+});
+
+test("guard: fails closed when there is no UI to ask", async () => {
+  const res = await fireToolCall("read", { path: "~/.ssh/id_rsa" });
+  assert.equal(res?.block, true);
+  assert.match(res.reason, /failing closed/, "a UI-less mode must refuse, never silently allow");
+});
+
+test("guard: a session allowance covers one tool only, never a second one", async () => {
+  const asked = [];
+  const ui = { confirm: async (t) => (asked.push(t), true) };
+  assert.equal(await fireToolCall("read", { path: "~/.aws/credentials" }, ui), undefined, "user allowed the read");
+  assert.equal(await fireToolCall("read", { path: "~/.aws/credentials" }, ui), undefined, "still allowed");
+  assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
+  await fireToolCall("write", { path: "~/.aws/credentials" }, ui);
+  assert.equal(asked.length, 2, "allowing a read must not silently allow a write to the same file");
+});
+
+test("guard: a refused prompt blocks and is not remembered as an allowance", async () => {
+  let asked = 0;
+  const ui = { confirm: async () => (asked++, false) };
+  assert.equal((await fireToolCall("read", { path: "~/.gnupg/secring" }, ui))?.block, true);
+  assert.equal((await fireToolCall("read", { path: "~/.gnupg/secring" }, ui))?.block, true);
+  assert.equal(asked, 2, "a refusal must be asked again, not cached as denial-forever");
 });

@@ -105,7 +105,17 @@ PION_DIR="$PION_DIR" PION_SETTINGS_PATH="$PION_AGENT_DIR/settings.json" node --i
 PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-type=module -e '
   import { pathToFileURL } from "node:url";
   const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
-  const [{ reconcileSandbox, resolveProfileSymlinks, loadOrgConfig }, { readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+  const [{ reconcileSandbox, resolveProfileSymlinks, loadOrgConfig }, { isCorruptJson, readJson, writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
+  // A file that exists but does not parse reads as "absent" to readJson, so
+  // reconcile would replace a typo-ed hand edit with the base profile and say
+  // nothing. Healing it is right; doing it silently is not.
+  if (isCorruptJson(process.env.PION_SEED_PATH)) {
+    process.stderr.write(
+      "NOTE: " + process.env.PION_SEED_PATH + " did not parse and was rebuilt from the Pion\n" +
+      "      base profile. Any domains you had added there by hand are gone — re-add them\n" +
+      "      and check the JSON is valid (a trailing comma is the usual culprit).\n",
+    );
+  }
   const existing = readJson(process.env.PION_SEED_PATH, null);
   // "closed" = the locked-down baseline (org endpoints only). Per-repo modes
   // elevate from here via the project .pi/sandbox.json that applyMode writes.
@@ -114,33 +124,6 @@ PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-
   const next = resolveProfileSymlinks(reconcileSandbox(existing, "closed", loadOrgConfig()));
   if (JSON.stringify(existing) !== JSON.stringify(next)) writeJson(process.env.PION_SEED_PATH, next);
 '
-
-# Surface grants stranded in plain-pi's config by the pi-sandbox 0.4.3 bug:
-# "Allow for all projects" writes to ~/.pi/agent/sandbox.json, which pion
-# never reads, so those grants silently don't stick. READ-ONLY — we never
-# modify ~/.pi. Tell the user which domains, and where to put them so they
-# persist (open-mode set = org-config openModeExtraDomains; per-install =
-# ~/.pion/agent/sandbox.json). Only domains pion can't already reach show up.
-PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" PION_STRAY_PATH="$HOME/.pi/agent/sandbox.json" node --input-type=module -e '
-  import { pathToFileURL } from "node:url";
-  const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
-  const [{ baseProfile, loadOrgConfig, strandedDomains }, { readJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
-  const stray = readJson(process.env.PION_STRAY_PATH, null);
-  if (!stray) process.exit(0);
-  const org = loadOrgConfig();
-  const known = [...baseProfile("open", org).network.allowedDomains, ...(readJson(process.env.PION_SEED_PATH, {})?.network?.allowedDomains ?? [])];
-  const lost = strandedDomains(stray, known);
-  if (lost.length) {
-    process.stderr.write(
-      "NOTE: " + lost.length + " domain grant(s) landed in ~/.pi/agent/sandbox.json (an upstream\n" +
-      "      pi-sandbox bug in \"allow for all projects\") where pion never reads them.\n" +
-      "      To make them stick, paste into the \"allowedDomains\" array in\n" +
-      "      ~/.pion/agent/sandbox.json (reconcile preserves them across launches):\n" +
-      "        " + lost.map((d) => JSON.stringify(d)).join(", ") + "\n" +
-      "      or add to openModeExtraDomains in org-config.json for the org-wide open-mode set.\n",
-    );
-  }
-' 2>&1 || true
 
 # Dev convenience: when the effective endpoint is localhost and LM Studio's
 # CLI is available, make sure its server is up (no-op if already running).
@@ -179,6 +162,13 @@ export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
 # without a usable id).
 SEARCH_PKG="${PION_SEARCH_PKG:-$PION_DIR/node_modules/pi-native-search}"
 RESTART_MARKER=".pi/pion-restart"
+
+# Built-in tools Pion refuses to enable, whatever pi's defaults become. pi 0.85
+# adds `powershell`: a second shell tool that pi-sandbox does NOT wrap (it
+# wraps `bash` only), so enabling it would put an unsandboxed command runner
+# beside the sandboxed one. Kept in step with lib/guard.mjs EXCLUDED_TOOLS by
+# test/tool-coverage.test.mjs. Harmless on a pi that has no such tool.
+EXCLUDE_TOOLS="powershell"
 
 # Restart markers are owned: line 1 is the session id, line 2 the pid of the
 # launcher whose session wrote it (requestRestart reads $PION_LAUNCHER_PID).
@@ -220,9 +210,9 @@ while :; do
   # below; anything else falls back to --continue.
   # Web search loads in every mode except closed.
   if [ "$MODE" = "closed" ]; then
-    "$PI_BIN" --no-extensions -e "$PION_DIR" $RESUME "$@" || CODE=$?
+    "$PI_BIN" --no-extensions -e "$PION_DIR" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
   else
-    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" $RESUME "$@" || CODE=$?
+    "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
   fi
   if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.

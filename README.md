@@ -366,9 +366,17 @@ array in `~/.pion/agent/sandbox.json` (Pion's global profile):
 
 The launcher **reconciles** this file on every start: it re-adds the org base
 entries and repairs the deny lists, but **preserves any domains you added** —
-so your host survives updates and mode switches (this is the reliable
-"permanent allow", unlike the interactive "Allow for all projects" button,
-which an upstream bug misfiles — see [Known gaps](#known-gaps-and-limitations)).
+so your host survives updates and mode switches. The interactive "Allow for
+all projects" button writes to this same file and is equally durable (it used
+to misfile the grant into `~/.pi`; pi-sandbox 0.6.6 fixed that).
+
+A malformed edit here is **safe but lossy**, in two different ways. A value of
+the wrong shape (`"allowedDomains": "example.com"` instead of a list) is simply
+dropped, and the launcher carries on with the mode's own domains. A file that
+does not parse at all (a stray trailing comma) cannot be repaired, so it is
+rebuilt from the base profile and **everything you added is lost** — the
+launcher prints a notice saying so. Neither case can weaken the profile, and
+neither stops Pion from starting.
 A domain added here is reachable in **every** mode, including `closed`; for a
 domain that should only be reachable in `restricted`/`open`, add it to
 `openModeExtraDomains` in `org-config.json` instead. Per-repo instead of
@@ -586,16 +594,33 @@ granting broad allowances at prompts, or deliberately widening
 requests outside the bash sandbox's network allowlist). Fetched web content in open mode is
 untrusted input; bash gating stays on for that reason.
 
+Two upstream conveniences are **switched off** in every Pion profile, because
+they trade away exactly what this layer exists to enforce. `sshProxy` (on by
+default in pi-sandbox 0.6.6) installs an `ssh()` shell function inside
+sandboxed bash that tunnels SSH through the sandbox proxy; Pion assessed
+agent-driven SSH and declined it, since an SSH key is an account-wide push
+identity. `allowUnauthenticatedSocksProxy` (on by default on macOS) removes
+authentication from that proxy so the built-in `nc` can use it — which also
+lets **any** other local process borrow the sandbox's allowlisted egress for
+as long as a session runs. Both are forced to `false` by `lib/profiles.mjs`
+and cannot be re-enabled from a profile on disk.
+
+pi's `powershell` tool (added in pi 0.85) is likewise **never enabled**: it is
+a second shell, and pi-sandbox wraps `bash` only, so it would be an
+unsandboxed command runner sitting beside the sandboxed one. The launcher
+passes `--exclude-tools powershell`, and `test/tool-coverage.test.mjs` fails
+if a pi bump introduces any built-in tool Pion has not ruled on.
+
 ### Known gaps and limitations
 
-**macOS Seatbelt `.env` bash reads:** On macOS, bash-level reads of `.env`
-and files under the project directory succeed due to a Seatbelt
-`allowWithinDeny` precedence limitation. The agent's read/edit/write **tools**
-are still gated on secrets by Pion's guard (`extensions/guard.ts`),
-but a shell command the agent runs (e.g. `cat .env`) is not blocked at the OS
-layer on macOS. Linux/bubblewrap enforces this tightly (verified on WSL2:
-`cat .env` is denied). **Treat local `.env` secrets as visible to bash in the
-current macOS build.**
+**Closed since the 0.0.70 engine — macOS `.env` bash reads.** This used to be
+the first gap listed here: on macOS, Seatbelt's `allowWithinDeny` precedence
+put the cwd re-allow after the `.env` deny, so `cat .env` from sandboxed bash
+succeeded. `@carderne/sandbox-runtime` 0.0.70 orders the rules so the deny
+wins, and the read is now refused on macOS as it always was on Linux (verified
+on macOS 15 with the pi-sandbox 0.6.6 bump). The adversarial suite asserts the
+denial on **both** platforms, so a regression surfaces as a failure instead of
+a quietly reopened hole.
 
 **Linux glob write-denies:** On Linux, bwrap enforces write-denies by
 mounting over concrete paths, so the glob entries in the profile
@@ -607,6 +632,12 @@ enforced on both platforms. The agent's own write/edit tools remain gated by
 Pion's guards regardless, and exfiltration still has to cross the network
 allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
 checks so a platform change is noticed.
+
+*Re-verification pending:* this was measured on WSL2 against the older 0.0.49
+engine. The 0.0.70 engine narrowed the equivalent macOS gap, so run
+`npm run adversarial` on a Linux host to see whether these two checks now flip
+to FAIL (which would mean the gap closed there too, and this section should
+go).
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
@@ -645,21 +676,6 @@ always gated.
 never gets websearch loaded — but adding that policy *while an open-mode
 session is already running* leaves websearch available until that session
 ends. Bash network egress stays sandbox-gated throughout.
-
-**"Allow for all projects" sandbox grants land in the wrong file:** pi-sandbox
-0.4.3 *loads* its global profile from Pion's config home
-(`~/.pion/agent/sandbox.json`, via `PI_CODING_AGENT_DIR`) but *hardcodes*
-`~/.pi/agent/sandbox.json` as the write target for "allow for all projects"
-grant prompts. Under Pion such a grant is written where Pion never reads it:
-the grant silently doesn't stick (you'll be prompted again — fail-closed), and
-a stray `sandbox.json` appears in your plain-pi config dir (inert for vanilla
-pi, which doesn't load pi-sandbox). The launcher **detects this on startup**
-and prints which domains got stranded and where to put them so they persist
-(`openModeExtraDomains` for the open-mode set, or `~/.pion/agent/sandbox.json`
-for this install) — it never modifies `~/.pi`. Until this is fixed upstream,
-choose "Allow for **this project**" (writes to `.pi/sandbox.json`, which pion
-reads correctly), or add the domain to one of those two files by hand.
-Re-check on any pi-sandbox pin bump (`getConfigPaths` in its `index.ts`).
 
 **The project `.pi/` folder is shared with plain pi:** pi reads the per-repo
 config dir name from its own package.json (`piConfig.configDir`, default
@@ -791,8 +807,8 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.80.3  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
-| [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.4.3   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
-| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.49  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
+| [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.6.6   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
+| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.70  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
 | [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in restricted + open modes (not closed).           | MIT        |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
