@@ -1,3 +1,5 @@
+import { providerStatus } from "../lib/provider-state.mjs";
+import { resolveConfigValue } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/resolve-config-value.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
@@ -6,7 +8,7 @@ import { mergeContextWindows, nativeModelsUrl, parseModelList } from "../lib/pro
 type Endpoint = ReturnType<typeof loadEndpoints>[number];
 type DiscoveredModel = ReturnType<typeof parseModelList>[number];
 
-const DEFAULT_CONTEXT_WINDOW = 128000;
+const DEFAULT_CONTEXT_WINDOW = 8192;
 const DEFAULT_MAX_TOKENS = 8192;
 
 // Precedence for the metadata pi needs: explicit models.json override, then
@@ -19,7 +21,7 @@ function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
     input: ["text"] as ("text" | "image")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: endpoint.maxTokens ?? DEFAULT_MAX_TOKENS,
+    maxTokens: Math.min(endpoint.maxTokens ?? DEFAULT_MAX_TOKENS, Math.floor((endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW) / 4)),
   };
 }
 
@@ -32,7 +34,7 @@ function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
 function storedApiKey(providerId: string): string | undefined {
   try {
     const cred = readStoredCredential(providerId);
-    return cred?.type === "api_key" ? cred.key : undefined;
+    return cred?.type === "api_key" && cred.key ? resolveConfigValue(cred.key) : undefined;
   } catch {
     return undefined; // unreadable or malformed auth.json — discover unauthenticated
   }
@@ -47,6 +49,7 @@ async function fetchJson(url: string, key: string | undefined): Promise<unknown>
     if (key) headers.Authorization = `Bearer ${key}`;
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(3000) });
     if (res.ok) return await res.json();
+    if (res.status === 401 || res.status === 403) console.error(`Pion: model discovery authentication rejected (${new URL(url).host}); check auth.json and restart.`);
   } catch {
     // unreachable at startup — provider registers empty, appears once it's up
   }
@@ -75,11 +78,13 @@ export default async function (pi: ExtensionAPI) {
   // whole startup at most one timeout, not one per endpoint.
   const discovered = await Promise.all(
     endpoints.map(async (endpoint) => {
-      const key = process.env[providerKeyEnv(endpoint.id)] ?? storedApiKey(endpoint.id);
+      const key = storedApiKey(endpoint.id) ?? process.env[providerKeyEnv(endpoint.id)];
+      const models = await discoverModels(endpoint.baseUrl, key);
+      providerStatus.set(endpoint.id, { status: models.length ? "available" : "no models discovered; check endpoint/authentication and restart", models: models.length });
       return {
         endpoint,
         keyEnv: providerKeyEnv(endpoint.id),
-        models: await discoverModels(endpoint.baseUrl, key),
+        models,
       };
     }),
   );

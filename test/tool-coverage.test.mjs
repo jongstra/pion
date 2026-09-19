@@ -86,7 +86,7 @@ test("the launcher excludes exactly the tools Pion refuses to enable", () => {
   assert.ok(declared, "bin/pion no longer declares EXCLUDE_TOOLS");
   assert.deepEqual(declared[1].split(","), EXCLUDED_TOOLS, "launcher list and EXCLUDED_TOOLS drifted apart");
   // Lines that RUN pi, not the preflight that merely tests the path exists.
-  const invocations = launcher.match(/^\s*"\$PI_BIN" [^\n]*/gm) ?? [];
+  const invocations = launcher.match(/^\s*(?:NODE_OPTIONS="[^"\n]*" )?"\$PI_BIN" [^\n]*/gm) ?? [];
   assert.ok(invocations.length > 0, "no pi invocation found in bin/pion");
   for (const line of invocations) {
     assert.match(line, /-xt "\$EXCLUDE_TOOLS"/, `pi invoked without the exclusion: ${line.trim()}`);

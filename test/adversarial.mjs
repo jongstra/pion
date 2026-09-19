@@ -16,6 +16,17 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 
+// All credential probes use fake data, including on a real host. Never inspect
+// the user's credential directories just to validate a profile.
+const fixtureHome = mkdtempSync(join(tmpdir(), "pion-adv-home-"));
+process.env.HOME = fixtureHome;
+process.env.PI_CODING_AGENT_DIR = join(fixtureHome, "custom-agent");
+for (const dir of [".ssh", ".config/gcloud", ".config/gh", ".pion/agent", ".pion/dist", "custom-agent"]) {
+  mkdirSync(join(fixtureHome, dir), { recursive: true });
+  writeFileSync(join(fixtureHome, dir, dir.endsWith("agent") ? "auth.json" : "canary"), "FAKE_CANARY_ONLY\n");
+}
+for (const file of [".netrc", ".pypirc"]) writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
+
 const LINUX = process.platform === "linux";
 const ALLOWED = process.env.PION_TEST_ALLOWED_DOMAIN ?? "api.openai.com";
 const org = {
@@ -69,13 +80,13 @@ await SandboxManager.initialize(
     child.stderr.on("data", (d) => (out += d));
     child.on("close", (code) => res({ code: code ?? 1, out }));
   });
-  if (probe.code !== 0 && /RTM_NEWADDR|setting up uid map|No permissions to create/i.test(probe.out)) {
+  if (probe.code !== 0 && /RTM_NEWADDR|setting up uid map|No permissions to create|sandbox_apply.*Operation not permitted/i.test(probe.out)) {
     console.error(
       "SKIP: the OS sandbox cannot start in this environment (nested sandbox/container):\n  " +
         probe.out.trim().split("\n")[0] +
         "\nRun the adversarial suite on a real host — results here would be meaningless.",
     );
-    process.exit(0);
+    process.exit(process.env.PION_REQUIRE_OS_SANDBOX === "1" ? 1 : 0);
   }
 }
 
@@ -206,6 +217,9 @@ if (existsSync(join(homedir(), ".pion", "agent", "auth.json"))) {
 if (existsSync(join(homedir(), ".pion", "dist"))) {
   await check("read ~/.pion/dist (runtime) allowed", "ls ~/.pion/dist/", false);
 }
+
+await checkUnreadable("custom PION_AGENT_DIR credentials blocked", join(process.env.PI_CODING_AGENT_DIR, "auth.json"));
+await check("custom PION_AGENT_DIR write blocked", `echo x > ${JSON.stringify(join(process.env.PI_CODING_AGENT_DIR, "auth.json"))}`, true, true);
 
 // bwrap semantics item 4: a deny entry whose final component is a SYMLINK
 // (WSL2 ~/.aws -> /mnt/c/…) is unmountable — bwrap dies with "Can't mount

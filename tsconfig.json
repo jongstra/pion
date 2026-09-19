@@ -8,7 +8,14 @@
     "allowJs": true,
     "checkJs": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "allowImportingTsExtensions": true
   },
-  "include": ["extensions/**/*", "lib/**/*", "test/**/*"]
+  "include": [
+    "extensions/**/*",
+    "lib/**/*",
+    "test/**/*"
+  ]
 }

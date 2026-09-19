@@ -19,9 +19,8 @@ if ! command -v node >/dev/null 2>&1; then
   echo "ERROR: Node.js not found. Install Node 22+ first." >&2
   exit 1
 fi
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "ERROR: Node >= 22 required (found $(node --version))." >&2
+if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||a===22&&b>=19?0:1)'; then
+  echo "ERROR: Node >= 22.19 required (found $(node --version))." >&2
   exit 1
 fi
 
@@ -45,7 +44,7 @@ fi
 # checkout. Staged build + swap keeps the old runtime intact if npm ci fails,
 # and the dist path stays stable across updates (materialized sandbox profiles
 # embed its path). --omit=dev skips dev tooling; --omit=peer skips the
-# never-executed pi that pi-native-search/pi-sandbox declare as peers — at
+# never-executed pi that pi-sandbox declare as peers — at
 # runtime pi's loader aliases those imports to the running (vendored) pi, so
 # peers are literally "provided by the environment" here.
 PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
@@ -85,8 +84,7 @@ if [ ! -e "$DIST_NEW/node_modules/.bin/pi" ]; then
   fi
 fi
 
-# BUILD_INFO answers "what Pion am I running?" — pion --version reports pi's
-# version, not Pion's. A dirty tree gets a "-dirty" suffix so the stamp never
+# BUILD_INFO adds the build commit and timestamp to pion --version. A dirty tree gets a "-dirty" suffix so the stamp never
 # claims commit X while shipping uncommitted code. Best-effort: a tarball
 # without .git still installs.
 PION_COMMIT="$(git -C "$PION_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"

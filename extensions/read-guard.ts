@@ -1,11 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-  HEAD_LINES,
+  readBudget,
+  budgetedExcerpt,
   countLines,
   estimateTokens,
-  firstLines,
   shouldTrimRead,
-  trimmedReadMessage,
 } from "../lib/read-guard.mjs";
 
 // Context-overflow guard for `read`, adapted from little-coder (MIT): pi's
@@ -16,7 +15,7 @@ import {
 // models with room to spare.
 export default function (pi: ExtensionAPI) {
   pi.on("tool_result", async (event, ctx) => {
-    if (event.toolName !== "read" || event.isError) return;
+    if (!["read", "grep", "bash", "web_fetch", "web_search"].includes(event.toolName) || event.isError) return;
     const content = event.content ?? [];
     // Text-only: an image read can't be line-trimmed.
     if (content.length === 0 || content.some((c) => c.type !== "text")) return;
@@ -35,22 +34,14 @@ export default function (pi: ExtensionAPI) {
     if (!trim) return;
 
     ctx.ui.notify(
-      `Pion: that read (~${estimateTokens(text.length)} tokens) would have overflowed the context — trimmed to the first ${HEAD_LINES} lines.`,
+      `Pion: that tool output (~${estimateTokens(text.length)} tokens) would have overflowed the context — trimmed to the remaining context budget.`,
       "info",
     );
     return {
       content: [
         {
           type: "text" as const,
-          text:
-            firstLines(text, HEAD_LINES) +
-            "\n\n" +
-            trimmedReadMessage({
-              shownLines: HEAD_LINES,
-              totalLines: lineCount,
-              estTokens: estimateTokens(text.length),
-              contextWindow: usage.contextWindow,
-            }),
+          text: budgetedExcerpt(text, readBudget(usage.tokens, usage.contextWindow)),
         },
       ],
     };

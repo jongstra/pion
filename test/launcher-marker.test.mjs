@@ -21,7 +21,8 @@ function fixture() {
   cpSync(join(CHECKOUT, "templates", "agent"), join(pkg, "templates", "agent"), { recursive: true });
   cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
   mkdirSync(join(pkg, "node_modules", "pi-sandbox"), { recursive: true });
-  mkdirSync(join(pkg, "node_modules", "pi-native-search"), { recursive: true });
+  mkdirSync(join(pkg, "extensions"), { recursive: true });
+  writeFileSync(join(pkg, "extensions", "web.ts"), "");
   mkdirSync(join(pkg, "node_modules", ".bin"), { recursive: true });
   const stub = join(pkg, "node_modules", ".bin", "pi");
   writeFileSync(
@@ -127,7 +128,7 @@ test("launcher loads web search in restricted + open, never in closed", () => {
     writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode }));
     const { status, runs } = runLauncher(f);
     assert.equal(status, 0, `${mode}: launcher exits cleanly`);
-    const loaded = runs[0].includes("pi-native-search");
+    const loaded = runs[0].includes("web.ts");
     assert.equal(loaded, expectSearch, `${mode}: search-loaded should be ${expectSearch}`);
   }
 });
@@ -140,7 +141,7 @@ test("launcher forbids open (policy) and falls back to restricted", () => {
   const { status, runs } = runLauncher(f);
   assert.equal(status, 0);
   // Falls back to restricted: search still loads (restricted has it).
-  assert.ok(runs[0].includes("pi-native-search"), "forbidden-open falls back to restricted (search on)");
+  assert.ok(runs[0].includes("web.ts"), "forbidden-open falls back to restricted (search on)");
 });
 
 // The launcher used to pass -e <search pkg> unconditionally in restricted and
@@ -150,12 +151,12 @@ test("launcher forbids open (policy) and falls back to restricted", () => {
 // line kept announcing restricted/open. Silence is the bug.
 test("launcher says so when the websearch package is missing, instead of pretending", () => {
   const f = fixture();
-  rmSync(join(f.pkg, "node_modules", "pi-native-search"), { recursive: true, force: true });
+  rmSync(join(f.pkg, "extensions", "web.ts"), { recursive: true, force: true });
   mkdirSync(join(f.repo, ".pi"), { recursive: true });
   writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode: "restricted" }));
   const { status, stderr, runs } = runLauncher(f);
   assert.equal(status, 0, "a missing search package degrades, it does not stop the session");
-  assert.ok(!runs[0].includes("pi-native-search"), "never pass pi an -e path that is not there");
+  assert.ok(!runs[0].includes("web.ts"), "never pass pi an -e path that is not there");
   assert.match(stderr, /web search/i, "the user must be told web search is unavailable");
   assert.match(stderr, /install\.sh|npm install/i, "and told how to repair it");
 });

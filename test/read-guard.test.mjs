@@ -22,14 +22,14 @@ test("firstLines and countLines behave on edges", () => {
   assert.equal(countLines("a\nb\nc"), 3);
 });
 
-test("shouldTrimRead: no window or short result never trims", () => {
+test("shouldTrimRead: unknown window does not trim; long lines still trim", () => {
   assert.equal(
     shouldTrimRead({ contentChars: 1e9, currentTokens: 0, contextWindow: 0, lineCount: 5000 }),
     false,
   );
   assert.equal(
     shouldTrimRead({ contentChars: 1e9, currentTokens: 0, contextWindow: 1000, lineCount: HEAD_LINES }),
-    false,
+    true,
   );
 });
 

@@ -1,3 +1,4 @@
+import { agentDirectory } from "../lib/paths.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -40,9 +41,10 @@ test("OS layer denies pure credential files but keeps npm's mixed config readabl
 test("every OS-layer secret deny entry is also tool-layer guarded (lists must not drift)", () => {
   const fs = baseProfile("restricted", org).filesystem;
   const isConfigProtection = (/** @type {string} */ e) =>
-    e.startsWith(".pi/") || e.startsWith("~/.pi/");
+    e.startsWith(".pi/") || e.startsWith("~/.pi/") || e === agentDirectory() ||
+    ["~/.context", "~/.agents", ".agents"].includes(e) || existsSync(`${e}/org-config.json`);
   for (const entry of fs.denyRead) {
-    assert.ok(SECRET_PATTERNS.includes(entry), `denyRead "${entry}" missing from SECRET_PATTERNS`);
+    assert.ok(SECRET_PATTERNS.includes(entry) || entry === agentDirectory(), `denyRead "${entry}" missing from SECRET_PATTERNS`);
   }
   for (const entry of fs.denyWrite.filter((e) => !isConfigProtection(e))) {
     assert.ok(SECRET_PATTERNS.includes(entry), `denyWrite "${entry}" missing from SECRET_PATTERNS`);

@@ -1,6 +1,8 @@
 {
-  "_help": "pi settings. defaultProvider+defaultModel pick the startup model (provider ids come from models.json; defaultModel is the bare model id from: pion --list-models). enabledModels is a glob allowlist gating which models sessions may use — keep it in sync with your models.json provider ids (rename a provider there, rename it here). Use `provider/**` (globstar), not `provider/*`: pi matches with minimatch, whose `*` does not cross a `/`, so a single star would silently drop namespaced ids like lmstudio/google/gemma-4-12b and fall back to the wrong model. It also keeps pi's built-in catalog (google, groq, ... unlocked by stray *_API_KEY env vars) out of Pion sessions; widen it only deliberately.",
+  "_help": "defaultProvider/defaultModel select the startup model. Global enabledModels (provider/** for namespaced IDs) gates Pion request authorization together with configured provider endpoint URLs. Empty scopes never fall back to unapproved public providers. Restart after changing authorization; project settings and live picker choices cannot broaden the startup snapshot.",
   "defaultProvider": "lmstudio",
   "defaultModel": "bonsai-8b",
-  "enabledModels": ["lmstudio/**"]
+  "enabledModels": [
+    "lmstudio/**"
+  ]
 }

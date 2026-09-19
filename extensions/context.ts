@@ -1,3 +1,4 @@
+import { parseArguments } from "../lib/arguments.mjs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
@@ -144,7 +145,9 @@ export default function (pi: ExtensionAPI) {
         .map((i) => ({ ...i, label: i.value.slice(head.length + 1) }));
     },
     handler: async (args, ctx) => {
-      const argv = (args ?? "").trim().split(/\s+/).filter(Boolean);
+      let argv: string[];
+      try { argv = parseArguments(args ?? ""); }
+      catch (error) { ctx.ui.notify(String(error), "error"); return; }
       if (argv.length === 0) {
         ctx.ui.notify(
           "Usage: /context <install|add|remove|list|search|query> …\n" +
@@ -235,8 +238,8 @@ export default function (pi: ExtensionAPI) {
       await new Promise<void>((resolve) => {
         const child = spawn(CONTEXT_BIN, runArgs, { stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
-        child.stdout.on("data", (d: Buffer) => (out += d.toString()));
-        child.stderr.on("data", (d: Buffer) => (out += d.toString()));
+        child.stdout.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-65536)));
+        child.stderr.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-65536)));
         child.on("close", (code) => {
           let tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
           // A miss on its own is useless — answer the question the user

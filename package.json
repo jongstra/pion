@@ -11,13 +11,14 @@
     "extensions": [
       "./extensions/provider.ts",
       "./extensions/mode.ts",
+      "./extensions/doctor.ts",
       "./extensions/menu-order.ts",
       "./extensions/completion-chain.ts",
       "./extensions/context.ts",
       "./extensions/guard.ts",
-      "./extensions/write-guard.ts",
       "./extensions/read-guard.ts",
-      "./node_modules/pi-sandbox/index.ts"
+      "./extensions/write-guard.ts",
+      "./extensions/sandbox.ts"
     ],
     "skills": [
       "./skills"
@@ -29,13 +30,14 @@
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
     "check": "tsc --noEmit",
-    "adversarial": "node test/adversarial.mjs"
+    "adversarial": "node test/adversarial.mjs",
+    "test:security": "node --test test/security-integration.test.mjs test/model-policy.test.mjs test/hardening.test.mjs",
+    "test:release": "npm run check && npm test && PION_REQUIRE_OS_SANDBOX=1 npm run adversarial"
   },
   "dependencies": {
     "@carderne/sandbox-runtime": "0.0.70",
     "@earendil-works/pi-coding-agent": "0.80.10",
     "@neuledge/context": "1.2.0",
-    "pi-native-search": "0.1.0",
     "pi-sandbox": "0.6.6"
   },
   "devDependencies": {

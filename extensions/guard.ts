@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { normalizeToolPath, resolveToolPath, agentDirectory } from "../lib/paths.mjs";
 import { GUARDED_TOOLS, canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
-import { readJson } from "../lib/settings.mjs";
+import { getMode } from "../lib/mode.mjs";
+import { readPolicy } from "../lib/settings.mjs";
 
 export default function (pi: ExtensionAPI) {
   // Session-scoped allowances, memory only — reset on restart, not agent-readable.
@@ -19,6 +21,9 @@ export default function (pi: ExtensionAPI) {
   const guardedTools = new Set(GUARDED_TOOLS);
 
   pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName === "web_fetch" && getMode(ctx.cwd) !== "open") {
+      return { block: true, reason: "Pion: web_fetch is available only in open mode until its transport enforces restricted-domain policy." };
+    }
     if (!guardedTools.has(event.toolName)) return;
     // grep/find/ls default to cwd when `path` is omitted — nothing explicit
     // to check then (recursive traversal is a documented limitation).
@@ -29,9 +34,26 @@ export default function (pi: ExtensionAPI) {
     const input = event.input as { path?: unknown; file_path?: unknown };
     const path = typeof input.path === "string" ? input.path : input.file_path;
     if (typeof path !== "string") return;
-    if (!isSecretPath(path, ctx.cwd)) return;
+    // Normalize the very same input the executor receives, checking both the
+    // lexical name and symlink target before replacing the tool argument.
+    let normalized: string;
+    try {
+      normalized = resolveToolPath(path, ctx.cwd);
+      const lexical = normalizeToolPath(path, ctx.cwd);
+      const roots = [agentDirectory(), join(ctx.cwd, ".pi")];
+      if ((event.toolName === "write" || event.toolName === "edit") &&
+          roots.some(root => [root, resolveToolPath(root, ctx.cwd)].some(r =>
+            [lexical, normalized].some(p => p === r || p.startsWith(r + "/"))))) {
+        return { block: true, reason: "Pion: agent writes to configuration and policy directories are forbidden." };
+      }
+      input.path = normalized;
+      if (typeof input.file_path === "string") input.file_path = normalized;
+    } catch {
+      return { block: true, reason: "Pion: cannot safely resolve this file path." };
+    }
+    if (!isSecretPath(path, ctx.cwd) && !isSecretPath(normalized, ctx.cwd)) return;
 
-    const policy = readJson(join(ctx.cwd, ".pi", "policy.json"), {});
+    const policy = readPolicy(ctx.cwd);
     const mode = resolveGuardMode(policy, loadOrgConfig());
 
     if (mode === "prompt") {

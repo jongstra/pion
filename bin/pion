@@ -2,7 +2,7 @@
 # Pion launcher — runs pi with the Pion org package loaded, in an isolated
 # config dir. Plain `pi` stays vanilla (uses ~/.pi/agent); `pion` uses its own
 # ~/.pion/agent, so whatever you installed into your personal pi (skills,
-# pi-native-search, models, auth) never leaks into the sandboxed harness, and
+# web search, models, auth) never leaks into the sandboxed harness, and
 # Pion never touches your ~/.pi config. The package dir is normally the
 # installed runtime (~/.pion/dist, built by install.sh); developers can run a
 # checkout in place with PION_DIR=<checkout> pion (after npm install there).
@@ -12,12 +12,24 @@ if ! command -v node >/dev/null 2>&1; then
   echo "ERROR: node not found (pi requires Node >= 22)." >&2
   exit 1
 fi
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "ERROR: Node >= 22 required (found $(node --version 2>/dev/null || echo unknown))." >&2
+if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||a===22&&b>=19?0:1)'; then
+  echo "ERROR: Node >= 22.19 required (found $(node --version 2>/dev/null || echo unknown))." >&2
   echo "       Upgrade Node (e.g. 'nvm install 22' or your package manager) and retry." >&2
   exit 1
 fi
+
+# Resolve the Pion package dir: this script lives at <package>/bin/pion.
+# realpathSync follows the ~/.local/bin symlink back to the installed runtime
+# (~/.pion/dist), or to a checkout when $PION_DIR points there.
+PION_DIR="${PION_DIR:-$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(p.dirname(f.realpathSync(process.argv[1]))))' "$0")}"
+
+PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
+export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
+
+case "${1:-}" in
+  doctor|--doctor) exec node "$PION_DIR/bin/doctor.mjs" ;;
+  --version|-v) node -e 'const fs=require("fs"),p=process.argv[1]; console.log("Pion "+JSON.parse(fs.readFileSync(p+"/package.json")).version+" (Pi "+JSON.parse(fs.readFileSync(p+"/node_modules/@earendil-works/pi-coding-agent/package.json")).version+")")' "$PION_DIR"; exit 0 ;;
+esac
 
 # Preflight: the sandbox engine needs these binaries. Without them pi-sandbox
 # fails OPEN (the session would continue unsandboxed), so refuse to start.
@@ -39,11 +51,6 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 
-# Resolve the Pion package dir: this script lives at <package>/bin/pion.
-# realpathSync follows the ~/.local/bin symlink back to the installed runtime
-# (~/.pion/dist), or to a checkout when $PION_DIR points there.
-PION_DIR="${PION_DIR:-$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(p.dirname(f.realpathSync(process.argv[1]))))' "$0")}"
-
 if [ ! -f "$PION_DIR/org-config.json" ]; then
   echo "ERROR: Pion package not found at $PION_DIR — re-run 'sh install.sh' from a Pion checkout." >&2
   exit 1
@@ -64,8 +71,6 @@ PATH="$PION_DIR/node_modules/.bin:$PATH"
 export PATH
 
 # Pion's own config home, isolated from the user's ~/.pi/agent.
-PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
-export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
 mkdir -p "$PION_AGENT_DIR"
 
 # Seed missing config scaffolds (never overwrite). Without models.json Pion
@@ -160,7 +165,7 @@ export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
 # unbounded "*" requires .pi/policy.json to allow it) and resume the exact
 # session with --session-id <id> (--continue only as fallback for a marker
 # without a usable id).
-SEARCH_PKG="${PION_SEARCH_PKG:-$PION_DIR/node_modules/pi-native-search}"
+SEARCH_PKG="$PION_DIR/extensions/web.ts"
 RESTART_MARKER=".pi/pion-restart"
 
 # Built-in tools Pion refuses to enable, whatever pi's defaults become. pi 0.85
@@ -176,6 +181,9 @@ EXCLUDE_TOOLS="powershell"
 # restart request — never a concurrent session's. Unowned markers (no pid:
 # legacy format, or written outside a launcher) and leftovers from dead
 # launchers are fair game.
+for arg in "$@"; do
+  case "$arg" in --no-sandbox|--no-sandbox=*) echo "ERROR: Pion requires sandboxing." >&2; exit 1 ;; esac
+done
 PION_LAUNCHER_PID=$$
 export PION_LAUNCHER_PID
 marker_is_ours() {
@@ -202,7 +210,7 @@ while :; do
     let m = getMode(cwd);
     if (m === "open" && !openModeAllowed(cwd)) m = "restricted";
     console.log(m);
-  ' 2>/dev/null || echo closed)"
+  ')"
   CODE=0
   # $RESUME is deliberately unquoted: empty on first launch; after a
   # mode-switch restart it is "--session-id <id>" (or "--continue" fallback)
@@ -210,25 +218,29 @@ while :; do
   # below; anything else falls back to --continue.
   # Web search loads in every mode except closed.
   # pi does NOT fail on an -e path that does not exist, so passing a missing
-  # websearch package would leave the session with no web search while the
+  # Pion web extension would leave the session with no web search while the
   # status line still announced restricted/open. Say it instead, once, and
   # start without it. (The npm quirk install.sh already repairs for .bin/pi
   # can drop this package the same way.)
   SEARCH_ARGS=""
   if [ "$MODE" != "closed" ]; then
-    if [ -d "$SEARCH_PKG" ]; then
-      SEARCH_ARGS="-e $SEARCH_PKG"
+    if [ -f "$SEARCH_PKG" ]; then
+      SEARCH_ARGS="yes"
     elif [ -z "${PION_SEARCH_WARNED:-}" ]; then
       PION_SEARCH_WARNED=1
       export PION_SEARCH_WARNED
-      echo "WARNING: web search is unavailable in $MODE mode — the websearch package is" >&2
+      echo "WARNING: web search is unavailable in $MODE mode — the Pion web extension is" >&2
       echo "         missing at $SEARCH_PKG." >&2
       echo "         Repair it with 'sh install.sh' (or 'npm install' in a \$PION_DIR checkout)." >&2
     fi
   fi
-  # $SEARCH_ARGS and $RESUME are deliberately unquoted: both are empty or a
-  # flag-plus-value pair, and the word-splitting is wanted.
-  "$PI_BIN" --no-extensions -e "$PION_DIR" $SEARCH_ARGS -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+  # Search paths remain quoted; only the validated resume flag/id is split.
+  PION_RUNTIME_URL="$(node -e 'console.log(require("url").pathToFileURL(process.argv[1]).href)' "$PION_DIR/lib/runtime.mjs")"
+  if [ -n "$SEARCH_ARGS" ]; then
+    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+  else
+    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" "$PI_BIN" --no-extensions -e "$PION_DIR" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+  fi
   if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.
     # --session-id <id> resumes exactly that session — or starts FRESH with

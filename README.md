@@ -116,9 +116,34 @@ Notes:
   that dir `chmod 700` and denies the agent all access to it — session
   transcripts contain everything the model saw.
 - `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
-  (`pion --version` reports pi's version, not Pion's).
+  (`pion --version` reports both Pion and Pi versions).
 - Hacking on Pion itself, or want to verify it on your machine? See
   [Developing](#developing-pion).
+
+## Diagnostics and release checks
+
+`pion doctor` reports versions, configuration paths, dependency availability,
+and effective domain/write grants without contacting endpoints. `/doctor`
+inside a session also reports sandbox readiness, active model and loaded tools.
+Dependency availability alone does not prove OS sandbox enforcement.
+
+Failed sandbox initialization or reinitialization blocks tools and model
+requests. Pion omits `--no-sandbox`, `/sandbox-disable` and the disable hotkey.
+Its mandatory preload validates required extensions and enforces authorization
+in the request runtime, rather than using hooks whose errors Pi can swallow.
+
+Restricted mode exposes DuckDuckGo search with checked destinations and
+redirects. `web_fetch` requires open mode; explicit domain denies still apply.
+Web requests time out and responses are bounded.
+
+Run `npm run test:release` on **both macOS and Linux** before release. It runs
+types, tests and the real OS suite; unavailable OS isolation is a failure.
+`npm run test:security` runs fake-data regressions for paths, redirects,
+sandbox faults, model fallback and credentials. These are not OS validation.
+
+The active runtime and docs store are agent-write-protected. Develop Pion
+using the installed runtime against a separate source checkout; running a
+checkout as its own runtime intentionally prevents self-modification.
 
 ## Updating
 
@@ -223,8 +248,8 @@ reports one: LM Studio's native API (`/api/v0/models`, queried automatically
 alongside `/v1/models`) and servers that attach `context_length`,
 `context_window`, or `max_model_len` to their `/models` entries (vLLM,
 OpenRouter, Together, Mistral, Groq). Models that report nothing get a
-conservative 128k default. Max *output* tokens is not advertised by any of
-these APIs, so it defaults to 8192. Both knobs can be pinned per provider —
+conservative 8k default. Max *output* tokens is not advertised by any of
+these APIs, so it defaults to 8192, capped at one quarter of the context window. Both knobs can be pinned per provider —
 an explicit value beats discovery:
 
 ```jsonc
@@ -250,8 +275,7 @@ secret-manager CLI. The agent can never read `auth.json`: the secret guard
 blocks the file tools, and the OS sandbox denies bash reads of the whole
 `~/.pion/agent` dir (reads are otherwise default-allow — see Known gaps).
 The launcher also keeps the dir `chmod 700` and the file `chmod 600`, so
-other local users can't read them either. (Env override for a quick run: `<PROVIDER>_API_KEY`, e.g.
-`YOUR_ORG_API_KEY`.)
+other local users can't read them either. (When no stored key is configured, discovery accepts `<PROVIDER>_API_KEY`, e.g. `YOUR_ORG_API_KEY`. Stored keys take precedence, matching inference.)
 
 ### Default model and curation (`settings.json`)
 
@@ -270,7 +294,7 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
   LM Studio shows in its server/Developer panel, and what `lms ps` prints) —
   the scaffold ships `bonsai-8b`. The model must be **loaded in LM Studio (or
   JIT-loadable) with the server running** for it to be available; if it isn't,
-  pi falls back to the first available model. Change this line to use a
+  Pion selects another approved model, or reports no model available. Change this line to use a
   different local model.
 - `enabledModels` — a glob allowlist gating which models sessions may use
   (it feeds both the `/model` picker and the session's model scope). Patterns
@@ -284,18 +308,13 @@ other local users can't read them either. (Env override for a quick run: `<PROVI
 
   The scaffold ships only `["lmstudio/**"]`; when you wire up an org endpoint
   in `models.json`, add its `provider/**` pattern here too, or its models stay
-  out of scope. This allowlist is a security default, not
-  just tidiness: pi ships a built-in provider catalog (Google, Groq,
-  Cerebras, …) whose providers activate on `*_API_KEY` env vars found in
-  your shell, and pi's LLM calls are host-process requests that **bypass the
-  bash sandbox's network allowlist**. Without this allowlist, a leftover
-  `GEMINI_API_KEY` would offer — and, if your default model is unavailable,
-  silently fall back to — an external provider, even in closed mode (LLM
-  calls bypass the network allowlist regardless of mode). Keep the
-  patterns in sync with your `models.json` provider ids when renaming;
-  widen them only deliberately. (`pion --list-models` still lists keyed
-  catalog providers — the allowlist gates sessions, not that listing.) You
-  can also curate live in the TUI with `/model` — it writes picks back here.
+  out of scope. Pi's picker scope alone is not an authorization boundary.
+  Pion's mandatory runtime independently filters available models and checks
+  the provider, exact endpoint base URL, and **global** `enabledModels` on
+  every request, including restored sessions and authentication URL overrides.
+  Stray public-provider keys cannot enable fallback. Authorization is captured
+  at startup: restart after changing endpoints or model patterns. Project
+  settings and live picker changes cannot broaden that startup policy.
 
 ## Modes
 
@@ -304,7 +323,7 @@ own; the default is `closed`.
 
 |                                           | closed (default)                    | restricted                                                                 | open                                          |
 | ----------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------- |
-| Web search & fetch tools                  | not available                       | `web_search` + `web_fetch` (DuckDuckGo)                                    | `web_search` + `web_fetch` (DuckDuckGo)       |
+| Web search & fetch tools                  | not available                       | `web_search` (DuckDuckGo; policy checked)                                 | `web_search` + `web_fetch` (DuckDuckGo)       |
 | What the agent can reach over the network | org endpoints only (LLM + any registries the org added) | the same **plus** a curated dev/data set: GitHub + GitLab, PyPI (+ pythonhosted, pytorch), Hugging Face, Google Drive | **everything** (`*`) — any host |
 
 The curated set lives in `org-config.json` (`openModeExtraDomains`) — edit it
@@ -410,7 +429,7 @@ Orgs can turn the prompt into an unconditional hard-block:
 
 The launcher starts pi with `--no-extensions`, so the **only** code that
 loads is what `bin/pion` itself passes: Pion's package, plus the bundled
-websearch package (`pi-native-search`) when — and only when — the repo is in
+Pion web extension (`extensions/web.ts`) when — and only when — the repo is in
 `restricted` or `open` mode (never `closed`; `open`'s unbounded reach also
 needs `.pi/policy.json` to allow it). Packages registered in any
 `settings.json` (your personal `~/.pi`, Pion's own config home, or the
@@ -425,16 +444,15 @@ Two tool-level guards, adapted from
 [little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
 models from the most common self-inflicted failures:
 
-- **Overwrite guard** — `write` refuses to blindly replace a file the model
-  has **not read or edited this session**, the failure mode where a whole
-  file is clobbered by a shorter hallucinated "rewrite". Once the content has
-  passed through context (via `read`/`edit`), a wholesale rewrite is allowed —
-  so a model that hits `edit` failing on overlapping regions can fall back to
-  `write` rather than dead-ending. Creating new files is always allowed.
-- **Read-overflow guard** — a `read` result too large for the model's
-  remaining context window (as discovered per model) is trimmed to the first
-  30 lines plus instructions to grep or read a narrower range, instead of
-  silently evicting earlier conversation.
+- **Overwrite guard** — replacing an existing file requires a complete,
+  untruncated read of its current contents. Partial reads and edits alone do
+  not authorize replacement. Hashes detect intervening edits; session switches
+  and compaction clear remembered reads. Successful writes establish a current
+  version too. Creating new files remains allowed.
+- **Output budget** — text from read, grep, bash, and web tools is limited by
+  the remaining context budget, reserving response space. Long lines are
+  bounded too, including the explanatory notice. With unknown current usage,
+  the limit is half the context window.
 
 ## Offline documentation lookup
 
@@ -661,9 +679,12 @@ both the symlink and the target (verified on WSL2, pinned by the adversarial
 suite). Side effect: the materialized `.pi/sandbox.json` shows the resolved
 `/mnt/c/…` path instead of the `~/…` form on such machines.
 
-**Symlink gap:** The secret guard matches paths lexically and does not follow
-symlinks. A symlink pointing at a secret file can be read via the symlink path
-by the read tool. OS-level `denyWrite` still protects the write side.
+**File path protection:** Pion normalizes URL, `@`, tilde and Unicode-space
+forms, checks lexical names and symlink targets, and passes the resolved path
+to the executor. New files resolve through existing parents. Writes to `.pi`
+and the active configuration directory are blocked, including a custom
+`PION_AGENT_DIR`. This does not defend against a concurrent hostile host
+process changing the filesystem.
 
 **Recursive search from a non-secret root:** The secret guard checks the
 `path` argument of grep/find/ls, but a recursive `grep` rooted at the project
@@ -671,11 +692,10 @@ directory traverses into any nested secret files ripgrep doesn't skip on its
 own (rg skips hidden files like `.env` by default). Explicit secret paths are
 always gated.
 
-**Policy edits apply at the next start:** the launcher consults
-`.pi/policy.json` when (re)starting, so a repo whose policy forbids open mode
-never gets websearch loaded — but adding that policy *while an open-mode
-session is already running* leaves websearch available until that session
-ends. Bash network egress stays sandbox-gated throughout.
+**Policy changes:** malformed `.pi/policy.json` is an error, not an absent
+policy. Web requests re-check effective mode and every redirect destination.
+Restart after changing bash profiles or model authorization; global model
+authorization is deliberately a startup snapshot.
 
 **The project `.pi/` folder is shared with plain pi:** pi reads the per-repo
 config dir name from its own package.json (`piConfig.configDir`, default
@@ -809,7 +829,6 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.80.10 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.6.6   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
 | [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.70  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [pi-native-search](https://github.com/smalibary/pi-native-search)                                                | 0.1.0   | Web search/fetch (`web_search`, `web_fetch`) via DuckDuckGo — loaded in restricted + open modes (not closed).           | MIT        |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,

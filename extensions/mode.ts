@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { applyMode, getMode, openModeAllowed, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
-// Websearch (pi-native-search) is loaded by the LAUNCHER, not here: bin/pion
+// Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: bin/pion
 // starts pi with --no-extensions and passes -e flags for Pion plus — in
 // restricted and open modes (not closed) — the bundled websearch package. A
 // running pi cannot change its -e set, so switching mode writes
@@ -89,7 +89,7 @@ export default function (pi: ExtensionAPI) {
       if (target === "restricted") {
         const ok = await ctx.ui.confirm(
           "Switch this repo to restricted mode?",
-          "Loads web search (web_search + web_fetch) and allowlists a curated set of\n" +
+          "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +
             "dev/data domains (GitHub, GitLab, PyPI, Hugging Face, Google Drive, …).\n" +
             "Fetched web content is untrusted input; bash gating stays active.\n" +
             "Quick pi restart — your session resumes. Persists for this repo.",

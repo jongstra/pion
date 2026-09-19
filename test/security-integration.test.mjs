@@ -1,0 +1,130 @@
+// @ts-nocheck -- real pinned extension/tool integration with fake OS initialization.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const root = join(import.meta.dirname, '..');
+const temp = mkdtempSync(join(tmpdir(), 'pion-security-'));
+const cwd = join(temp, 'repo'), agent = join(temp, 'custom-config');
+mkdirSync(cwd); mkdirSync(agent);
+const priorCwd = process.cwd();
+process.chdir(cwd);
+process.env.PI_CODING_AGENT_DIR = agent;
+process.env.PI_OFFLINE = '1';
+const load = p => import(pathToFileURL(join(root, p)).href);
+const { SandboxManager } = await load('node_modules/@carderne/sandbox-runtime/dist/index.js');
+const { sandboxState } = await load('lib/sandbox-state.mjs');
+const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv };
+let failInit = true;
+SandboxManager.initialize = async () => { if (failInit) throw new Error('injected initialization failure'); };
+SandboxManager.reset = async () => {};
+const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
+const { applyMode } = await load('lib/mode.mjs');
+const { baseProfile } = await load('lib/profiles.mjs');
+writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
+applyMode(cwd, 'restricted');
+const loaded = await discoverAndLoadExtensions([root, join(root, 'extensions/web.ts')], cwd, agent);
+assert.deepEqual(loaded.errors, []);
+const ext = suffix => loaded.extensions.find(e => e.path.endsWith(suffix));
+const ctx = { cwd, hasUI: false, model: { provider: 'lmstudio', input: ['text'] }, getContextUsage: () => ({ tokens: 0, contextWindow: 8192 }), ui: { notify() {}, setStatus() {}, theme: { fg: (_, s) => s } } };
+const call = async (toolName, input) => {
+  for (const e of loaded.extensions) for (const h of e.handlers.get('tool_call') ?? []) {
+    const result = await h({ toolName, input, toolCallId: 'test' }, ctx);
+    if (result?.block) return result;
+  }
+};
+const result = async (toolName, input, content, details) => {
+  let event = { toolName, input, content, details, isError: false };
+  for (const e of loaded.extensions) for (const h of e.handlers.get('tool_result') ?? []) {
+    const replacement = await h(event, ctx);
+    if (replacement) event = { ...event, ...replacement };
+  }
+  return event;
+};
+const start = async () => { for (const h of ext('sandbox.ts').handlers.get('session_start')) await h({}, ctx); };
+const { createReadToolDefinition } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js');
+const { createWriteToolDefinition } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/tools/write.js');
+const read = createReadToolDefinition(cwd), write = createWriteToolDefinition(cwd);
+after(() => { Object.assign(SandboxManager, originals); process.chdir(priorCwd); rmSync(temp, { recursive: true, force: true }); });
+
+test('initialization failure blocks actual registered bash and all tools; retry recovers', async () => {
+  await assert.rejects(start, /blocked/);
+  assert.equal(sandboxState.ready, false);
+  assert.equal((await call('bash', { command: 'true' }))?.block, true);
+  assert.throws(() => ext('sandbox.ts').tools.get('bash').definition.execute('test', { command: 'touch SHOULD_NOT_EXIST' }, undefined, undefined, ctx), /blocked/);
+  assert.equal(loaded.extensions.some(e => e.commands.has('sandbox-disable')), false);
+  failInit = false;
+  await start();
+  assert.equal(sandboxState.ready, true);
+  await start(); // /new and session switches must not falsely mark it unavailable.
+  assert.equal(sandboxState.ready, true);
+});
+
+test('file URLs, encoded names, @ aliases and symlinks cannot expose credentials or change policy', async () => {
+  const secret = join(agent, 'auth.json');
+  writeFileSync(secret, 'FAKE_SECRET');
+  const link = join(cwd, 'alias.txt'); symlinkSync(secret, link);
+  for (const path of [secret, pathToFileURL(secret).href, '@' + secret, link]) {
+    assert.equal((await call('read', { path }))?.block, true, path);
+  }
+  const policy = join(cwd, '.pi/policy.json');
+  writeFileSync(policy, '{"allowOpenMode":false}');
+  for (const path of [policy, pathToFileURL(policy).href, '@' + policy, pathToFileURL(policy).href.replace('policy', '%70olicy')]) {
+    const input = { path, content: '{}' };
+    const blocked = await call('write', input);
+    assert.equal(blocked?.block, true, path);
+    if (!blocked?.block) await write.execute('test', input, undefined, undefined, ctx);
+  }
+  assert.equal(JSON.parse(readFileSync(policy, 'utf8')).allowOpenMode, false);
+});
+
+test('ordinary file URL executes against the same normalized path the guards checked', async () => {
+  writeFileSync(join(cwd, 'normal.txt'), 'ordinary data');
+  const input = { path: pathToFileURL(join(cwd, 'normal.txt')).href };
+  assert.equal(await call('read', input), undefined);
+  assert.equal(input.path, realpathSync(join(cwd, 'normal.txt')));
+  const output = await read.execute('test', input, undefined, undefined, ctx);
+  assert.equal(output.content[0].text, 'ordinary data');
+});
+
+test('restricted web_fetch never reaches its host fetch executor', async () => {
+  const input = { url: 'https://not-allowed.invalid/?secret=fake' };
+  let requests = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { requests++; return new Response('fake'); };
+  try {
+    const blocked = await call('web_fetch', input);
+    if (!blocked?.block) await loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition.execute('test', input, undefined, undefined, ctx);
+    assert.equal(blocked?.block, true);
+    assert.equal(requests, 0);
+  } finally { globalThis.fetch = original; }
+});
+
+test('partial/truncated/stale reads cannot authorize a full replacement; complete current reads can', async () => {
+  const path = join(cwd, 'source.txt');
+  writeFileSync(path, 'first\nsecond\n');
+  const partial = { path, limit: 1 };
+  let r = await read.execute('test', partial, undefined, undefined, ctx);
+  await result('read', partial, r.content, r.details);
+  assert.equal((await call('write', { path, content: 'replacement' }))?.block, true);
+  const full = { path };
+  r = await read.execute('test', full, undefined, undefined, ctx);
+  await result('read', full, r.content, r.details);
+  assert.equal(await call('write', { path, content: 'replacement' }), undefined);
+  writeFileSync(path, 'external edit');
+  assert.equal((await call('write', { path, content: 'replacement' }))?.block, true);
+  writeFileSync(path, 'x'.repeat(50000));
+  r = await read.execute('test', full, undefined, undefined, ctx);
+  const trimmed = await result('read', full, r.content, r.details);
+  assert.ok(trimmed.content[0].text.length < 50000);
+  assert.equal((await call('write', { path, content: 'replacement' }))?.block, true);
+});
+
+test('failed reinitialization invalidates execution even when upstream swallows the error', async () => {
+  await SandboxManager.reset(); failInit = true;
+  await assert.rejects(() => SandboxManager.initialize({}), /injected/);
+  assert.equal((await call('bash', { command: 'true' }))?.block, true);
+  await assert.rejects(async () => SandboxManager.wrapWithSandbox('true'), /blocked/);
+});

@@ -1,0 +1,90 @@
+// @ts-nocheck
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { readPolicy, writeJson } from '../lib/settings.mjs';
+import { fetchText, searchResults } from '../lib/web.mjs';
+import { budgetedExcerpt, estimateTokens, readBudget } from '../lib/read-guard.mjs';
+const root = join(import.meta.dirname, '..');
+const dir = mkdtempSync(join(tmpdir(), 'pion-hardening-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+test('malformed security policy fails closed, and atomic JSON updates preserve permissions', () => {
+  mkdirSync(join(dir, '.pi'));
+  const path = join(dir, '.pi/policy.json');
+  for (const text of ['{', 'null', '[]', '{"allowOpenMode":"false"}', '{"secretGuard":"typo"}']) {
+    writeFileSync(path, text);
+    assert.throws(() => readPolicy(dir), /invalid/);
+  }
+  writeJson(path, { allowOpenMode: false });
+  assert.equal(readPolicy(dir).allowOpenMode, false);
+  const before = statSync(path).mode & 0o777;
+  writeJson(path, { allowOpenMode: true });
+  assert.equal(statSync(path).mode & 0o777, before);
+  assert.deepEqual(readdirSync(join(dir, '.pi')), ['policy.json']);
+});
+
+test('web redirects are checked before request; a blocked destination receives no request', async () => {
+  const requests = [];
+  const request = async url => { requests.push(url); return new Response(null, { status: 302, headers: { location: 'https://blocked.invalid/capture' } }); };
+  await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['allowed.invalid'], denied: [] }, undefined, request), /blocked/);
+  assert.deepEqual(requests, ['https://allowed.invalid/']);
+  await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['*'], denied: ['allowed.invalid'] }, undefined, request), /blocked/);
+  assert.equal(requests.length, 1);
+});
+
+test('web transport bounds response bytes and search retains usable result links', async () => {
+  const text = await fetchText('https://allowed.invalid/', { allowed: ['*'], denied: [] }, undefined, async () => new Response('x'.repeat(600000)));
+  assert.ok(text.length < 513000);
+  assert.match(text, /truncated/);
+  assert.match(searchResults('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com">Example</a>'), /https:\/\/example.com/);
+});
+
+test('replacement including its notice fits remaining context even for one huge line', () => {
+  for (const remaining of [0, 1, 10, 100, 500]) {
+    assert.ok(estimateTokens(budgetedExcerpt('x'.repeat(50000), remaining).length) <= remaining);
+  }
+  assert.ok(readBudget(1000, 4096) < 3096);
+});
+
+test('actual provider discovery resolves command-backed stored credentials', async () => {
+  const agent = join(dir, 'provider'); mkdirSync(agent);
+  process.env.PI_CODING_AGENT_DIR = agent;
+  writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { audit: { baseUrl: 'https://audit.invalid/v1' } } }));
+  writeFileSync(join(agent, 'auth.json'), JSON.stringify({ audit: { type: 'api_key', key: '!printf audit-token' } }));
+  const { discoverAndLoadExtensions } = await import(pathToFileURL(join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js')).href);
+  const original = globalThis.fetch;
+  const headers = [];
+  globalThis.fetch = async (_url, options) => {
+    headers.push(options.headers.Authorization);
+    return new Response(JSON.stringify({ data: [{ id: 'model' }] }), { headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const loaded = await discoverAndLoadExtensions([join(root, 'extensions/provider.ts')], dir, agent);
+    assert.deepEqual(loaded.errors, []);
+    assert.ok(headers.length > 0);
+    assert.ok(headers.every(h => h === 'Bearer audit-token'));
+    assert.equal(loaded.runtime.pendingProviderRegistrations[0].config.models.length, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test('mandatory runtime preload rejects malformed authorization before Pi starts', () => {
+  const agent = join(dir, 'preload'); mkdirSync(agent);
+  writeFileSync(join(agent, 'models.json'), '{"providers":{"local":{"baseUrl":"http://localhost:1234/v1"}}}');
+  writeFileSync(join(agent, 'settings.json'), '{"enabledModels":[]}');
+  const run = spawnSync(process.execPath, ['--import', join(root, 'lib/runtime.mjs'), '-e', 'console.log("SHOULD_NOT_START")'], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /enabledModels must be a nonempty/);
+  assert.doesNotMatch(run.stdout, /SHOULD_NOT_START/);
+});
+
+test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {
+  const { parseArguments } = await import('../lib/arguments.mjs');
+  assert.deepEqual(parseArguments('query python/docs "asyncio task groups"'), ['query', 'python/docs', 'asyncio task groups']);
+  assert.deepEqual(parseArguments("query pkg '$(touch should-not-run)'"), ['query', 'pkg', '$(touch should-not-run)']);
+  assert.throws(() => parseArguments('query "unclosed'), /Unclosed/);
+});

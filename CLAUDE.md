@@ -8,7 +8,7 @@ wrong.
 Modes are a three-tier network-reach ladder (`lib/mode.mjs`): **closed**
 (default; org endpoints only, no web search), **restricted** (org + curated
 `openModeExtraDomains`, web search on), **open** (`*` all domains, web search
-on). The launcher loads pi-native-search in restricted+open (not closed) and
+on). The launcher loads extensions/web.ts in restricted+open (not closed) and
 reconciles the global `~/.pion/agent/sandbox.json` as **closed**; per-repo
 `.pi/sandbox.json` (materialized by `applyMode`) elevates from there. Unknown
 modes fall back to closed (fail-safe).
@@ -32,7 +32,7 @@ modes fall back to closed (fail-safe).
 ## Architecture invariants (do not break)
 
 - **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
-  before `node_modules/pi-sandbox/index.ts` (last). session_start handlers run
+  before `extensions/sandbox.ts` (last). session_start handlers run
   sequentially in that order; mode.ts materializes `.pi/sandbox.json` which
   pi-sandbox then reads. Verified empirically — see test/extension-ux.test.mjs
   for the harness pattern.
@@ -41,7 +41,7 @@ modes fall back to closed (fail-safe).
   editor customization there.
 - **Vendored pins**: pi and context are real `dependencies`; dist installs
   with `npm ci --omit=dev --omit=peer`. The peers (a full second pi declared
-  by pi-native-search/pi-sandbox) are dead weight — pi's extension loader
+  by pi-sandbox) are dead weight — pi's extension loader
   aliases all `@earendil-works/*` / `@mariozechner/*` imports to the RUNNING
   pi, so the on-disk peer copy never executes.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
@@ -176,3 +176,20 @@ modes fall back to closed (fail-safe).
   missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**
   — update it on a pi rename/pin bump. The same block also `chmod +x`es
   `bin/pion`, since zip/tarball extraction strips the execute bit.
+
+## Pion-owned authorization
+
+- The mandatory `lib/runtime.mjs` preload filters the pinned ModelRuntime and
+  wraps prepareRequest before and after authentication composition. Both
+  stream entry points must use this method. Pi swallows request-hook errors;
+  throwing from an extension request hook is not authorization.
+- `extensions/sandbox.ts` tracks completed initialization via
+  `lib/sandbox-state.mjs`. Shared ESM/jiti readiness uses a global symbol;
+  upstream's config-present flag is not readiness. Failed reinitialization
+  invalidates execution and retries. Disable controls are not registered.
+- Normalize/check tool paths before execution; apply read-budget trimming
+  before recording full-file hashes. The executor receives the checked path.
+- `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
+  Restricted mode offers DDG search; web_fetch requires open mode.
+- `npm run test:release` must pass on real macOS and Linux. Nested-sandbox
+  skips fail with PION_REQUIRE_OS_SANDBOX=1.
