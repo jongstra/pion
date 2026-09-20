@@ -4,5 +4,14 @@
   "defaultModel": "bonsai-8b",
   "enabledModels": [
     "lmstudio/**"
-  ]
+  ],
+  "httpIdleTimeoutMs": 3600000,
+  "retry": {
+    "enabled": true,
+    "maxRetries": 0,
+    "provider": {
+      "timeoutMs": 3600000,
+      "maxRetries": 0
+    }
+  }
 }

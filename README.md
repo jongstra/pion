@@ -288,7 +288,13 @@ other local users can't read them either. (When no stored key is configured, dis
 {
   "defaultProvider": "lmstudio",
   "defaultModel": "bonsai-8b",
-  "enabledModels": ["lmstudio/**"]
+  "enabledModels": ["lmstudio/**"],
+  "httpIdleTimeoutMs": 3600000,
+  "retry": {
+    "enabled": true,
+    "maxRetries": 0,
+    "provider": { "timeoutMs": 3600000, "maxRetries": 0 }
+  }
 }
 ```
 
@@ -320,6 +326,12 @@ other local users can't read them either. (When no stored key is configured, dis
   Stray public-provider keys cannot enable fallback. Authorization is captured
   at startup: restart after changing endpoints or model patterns. Project
   settings and live picker changes cannot broaden that startup policy.
+- `httpIdleTimeoutMs` and `retry.provider.timeoutMs` — the scaffold allows up
+  to one hour for both an idle HTTP stream and the complete provider request.
+  This accommodates long local-model prefill without Pi aborting a healthy
+  request. Both retry counts are zero so an expensive prompt is never submitted
+  again automatically after a timeout or transient failure; retry it manually
+  after checking the local server.
 
 ## Modes
 
