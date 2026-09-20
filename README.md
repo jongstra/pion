@@ -247,7 +247,7 @@ Discovery also picks up each model's **context window** when the server
 reports one: LM Studio's native API (`/api/v0/models`, queried automatically
 alongside `/v1/models`) and servers that attach `context_length`,
 `context_window`, or `max_model_len` to their `/models` entries (vLLM,
-OpenRouter, Together, Mistral, Groq). Models that report nothing get a
+mlx-serve, OpenRouter, Together, Mistral, Groq). Models that report nothing get a
 conservative 8k default. Max *output* tokens is not advertised by any of
 these APIs, so it defaults to 8192, capped at one quarter of the context window. Both knobs can be pinned per provider —
 an explicit value beats discovery:
@@ -255,6 +255,11 @@ an explicit value beats discovery:
 ```jsonc
 "your_org": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }
 ```
+
+Prefer omitting `contextWindow` when the server reports its live limit. Pion
+re-discovers it on every startup, so changing an mlx-serve `--ctx-size` (or an
+equivalent server setting) takes effect after restarting Pion without another
+config edit. Pin it only when an endpoint omits or misreports that metadata.
 
 ### Keys (`auth.json`)
 

@@ -28,6 +28,20 @@ test("extracts context length from known non-standard fields, loaded beats max",
   ]);
 });
 
+test("extracts mlx-serve's live context limit instead of the model maximum", () => {
+  const body = {
+    object: "list",
+    data: [{
+      id: "model",
+      owned_by: "mlx-serve",
+      context_length: 153600,
+      max_model_len: 153600,
+      meta: { model_max_tokens: 262144 },
+    }],
+  };
+  assert.deepEqual(parseModelList(body), [{ id: "model", contextWindow: 153600 }]);
+});
+
 test("tolerates garbage", () => {
   assert.deepEqual(parseModelList(null), []);
   assert.deepEqual(parseModelList({ data: "nope" }), []);
