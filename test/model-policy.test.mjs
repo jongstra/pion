@@ -15,6 +15,13 @@ writeFileSync(join(agent, 'auth.json'), JSON.stringify({ google: { type: 'api_ke
 const approved = loadModelPolicy();
 after(() => rmSync(agent, { recursive: true, force: true }));
 
+test('null model settings fail closed with an authorization diagnostic', () => {
+  const path = join(agent, 'settings.json');
+  writeFileSync(path, 'null');
+  try { assert.throws(loadModelPolicy, /enabledModels must be a nonempty/); }
+  finally { writeFileSync(path, JSON.stringify({ enabledModels: ['local/**'] })); }
+});
+
 test('actual catalog cannot fall back to Google when no approved local models exist', async () => {
   enforceModelPolicy(ModelRuntime, approved, () => {});
   const runtime = await ModelRuntime.create({ authPath: join(agent, 'auth.json'), modelsPath: null, allowModelNetwork: false });

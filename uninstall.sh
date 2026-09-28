@@ -11,14 +11,13 @@
 # or $PION_AGENT_DIR? Pass the same values when uninstalling.
 #
 # Flags:
-#   --purge   also delete Pion's config dir (~/.pion) — your API keys, sessions,
+#   --purge   also delete Pion's config dir (~/.pion/agent) — your API keys, sessions,
 #             sandbox profile. Irreversible.
 set -eu
 
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
-PION_HOME="$HOME/.pion"
 LINK="$BIN_DIR/pion"
 PURGE=0
 [ "${1:-}" = "--purge" ] && PURGE=1
@@ -27,26 +26,23 @@ echo "==> Pion uninstall"
 
 # 1. Remove the launcher symlinks (only if they are ours).
 remove_link() {
-  link="$1" pattern="$2" what="$3"
+  link="$1" expected="$2" what="$3"
   if [ -L "$link" ]; then
     target="$(readlink "$link" 2>/dev/null || true)"
-    case "$target" in
-      $pattern)
-        rm -f "$link"
-        echo "    removed $what: $link"
-        ;;
-      *)
-        echo "    left $link alone (symlink does not point at a pion $what: $target)" >&2
-        ;;
-    esac
+    if [ "$target" = "$expected" ]; then
+      rm -f "$link"
+      echo "    removed $what: $link"
+    else
+      echo "    left $link alone (symlink does not point at this installation: $target)" >&2
+    fi
   elif [ -e "$link" ]; then
     echo "    left $link alone (not a symlink — not created by install.sh)" >&2
   else
     echo "    no $what symlink at $link"
   fi
 }
-remove_link "$LINK" "*/bin/pion" "launcher"
-remove_link "$BIN_DIR/pion-context" "*/node_modules/.bin/context" "context CLI link"
+remove_link "$LINK" "$PION_DIST_DIR/bin/pion" "launcher"
+remove_link "$BIN_DIR/pion-context" "$PION_DIST_DIR/node_modules/.bin/context" "context CLI link"
 
 # 2. Installed runtime (always) — install.sh rebuilds it from a checkout.
 for d in "$PION_DIST_DIR" "$PION_DIST_DIR.new" "$PION_DIST_DIR.old"; do
@@ -59,10 +55,13 @@ done
 # 3. Config dir (only with --purge).
 if [ "$PURGE" -eq 1 ]; then
   echo "==> --purge: deleting Pion config (irreversible)"
-  if [ -d "$PION_HOME" ]; then
-    rm -rf "$PION_HOME"
-    echo "    removed $PION_HOME (config, auth.json, sessions, sandbox profile)"
+  if [ -d "$PION_AGENT_DIR" ]; then
+    rm -rf "$PION_AGENT_DIR"
+    echo "    removed $PION_AGENT_DIR (config, auth.json, sessions, sandbox profile)"
   fi
+  # Remove the default parent only when empty; custom installs must not purge
+  # another installation or unrelated files under ~/.pion.
+  rmdir "$HOME/.pion" 2>/dev/null || true
 else
   echo "==> Left in place (remove yourself if you want them gone):"
   [ -d "$PION_AGENT_DIR" ] && echo "    $PION_AGENT_DIR   (your API key, sessions, sandbox profile) — or re-run with --purge"

@@ -22,17 +22,47 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     // mounts beneath the already protected .pi directory.
     config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions');
     const allowances = { domains: ['added.example'], readPaths: [], writePaths: [join(root, 'link')] };
-    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
-      const runtime = buildRuntimeConfig(config, allowances, root, platform);
-      assert.ok(runtime.filesystem.allowRead?.includes(join(root, 'real')));
-      assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
-      assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.env')));
-      assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.pi')));
-      assert.equal(runtime.filesystem.denyWrite.some(p => p.startsWith(join(root, '.pi') + '/')), false);
-      assert.ok(runtime.network.allowedDomains.includes('added.example'));
-      assert.equal(runtime.filesystem.allowRead?.some(p => p.endsWith('/vendor/seccomp')), platform === 'linux');
-    }
+    const runtime = buildRuntimeConfig(config, allowances, root);
+    assert.deepEqual(runtime.filesystem.allowRead, []);
+    assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
+    assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.env')));
+    assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.pi')));
+    assert.equal(runtime.filesystem.denyWrite.some(p => p.startsWith(join(root, '.pi') + '/')), false);
+    assert.ok(runtime.network.allowedDomains.includes('added.example'));
     assert.deepEqual(extractDomainsFromCommand('curl HTTPS://EXAMPLE.COM/a http://127.0.0.1:1234/x'), ['example.com', '127.0.0.1']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('saved and session grants cannot re-expose read-denied paths to the OS sandbox', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-denied-grants-')));
+  try {
+    const denied = join(root, 'private');
+    mkdirSync(denied);
+    symlinkSync(denied, join(root, 'alias'));
+    const config = effectivePolicy(root);
+    config.filesystem.denyRead.push(denied);
+    config.filesystem.allowRead.push(denied);
+    config.filesystem.allowWrite.push(join(denied, 'saved'));
+    const runtime = buildRuntimeConfig(config, {
+      domains: [], readPaths: [denied], writePaths: [denied, join(root, 'alias/new')],
+    }, root);
+    assert.deepEqual(runtime.filesystem.allowRead, []);
+    assert.ok(runtime.filesystem.allowWrite.includes(root), 'the writable parent remains usable');
+    assert.equal(runtime.filesystem.allowWrite.some(path => path === denied || path.startsWith(denied + '/')), false);
+    assert.ok(runtime.filesystem.denyRead.includes(denied));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('runtime conversion rejects literal glob metacharacters in policy roots and denials', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-policy-path-')));
+  try {
+    for (const key of /** @type {const} */ (['denyRead', 'denyWrite', 'allowWrite'])) {
+      const config = effectivePolicy(root);
+      config.filesystem[key].push('name[1]');
+      assert.throws(() => buildRuntimeConfig(config, { domains: [], readPaths: [], writePaths: [] }, root), /unsupported/);
+    }
+    const cwd = join(root, 'repo[1]'); mkdirSync(cwd);
+    assert.throws(() => buildRuntimeConfig(effectivePolicy(cwd), { domains: [], readPaths: [], writePaths: [] }, cwd), /unsupported/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

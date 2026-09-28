@@ -59,8 +59,8 @@ modes fall back to closed (fail-safe).
   reconcile is the FIRST thing `bin/pion` runs: before this, `"github.com"`
   where `["github.com"]` belonged aborted the launcher with a raw Node stack,
   and `"~/.ssh"` in a filesystem list spread into the entries `/ . s h` which
-  the monotonic merge then persisted. Dropping a malformed value can only
-  narrow reach, never widen it. A file that does not PARSE is unrecoverable,
+  the monotonic merge then persisted. Organization defaults survive malformed
+  lists, but custom denials may be lost. A file that does not PARSE is unrecoverable,
   so it is rebuilt from base and the loss is announced (`isCorruptJson`) —
   never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
@@ -199,6 +199,14 @@ modes fall back to closed (fail-safe).
   only organization domains reach the runtime. `/sandbox-revoke` removes exact
   exceptions and refreshes this session. Persistent grants are not duplicated
   into session allowances.
+- Tool `allowRead` grants are not OS denial exceptions: OS reads already default
+  to allowed. `buildRuntimeConfig` passes no read exceptions and removes write
+  grants inside read-denied paths, preventing macOS glob and Linux mount overrides.
+  The adversarial suite uses this converter and the production command runner.
+  Runtime policy paths containing `?`, `[` or `]` fail closed because the engine
+  cannot express their literal meaning portably. Use a literal parent deny instead.
+- Domain wildcards match strict subdomains, not the apex or IP literals, in both
+  web tools and sandbox prompts. Tests compare this with the pinned proxy matcher.
 - `extensions/search.ts` overrides recursive search. Required exclusions must
   follow user globs and match literal punctuation as well as nested secrets.
 - Model streams use async-local transport scoping to reject HTTP redirects;

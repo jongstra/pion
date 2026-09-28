@@ -146,30 +146,18 @@ if [ -n "$MISSING" ]; then
   fi
 fi
 
-# fd powers the agent's file listing/search. Unlike the sandbox deps above it's
-# optional, not fatal: when absent, pi fetches a pinned build from GitHub on
-# first run (it accepts a system `fd` or Debian's `fdfind`). That download is
-# egress a locked-down/offline machine may block, so flag it up front.
-if ! command -v fd >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1; then
-  if [ "$(uname -s)" = "Linux" ]; then
-    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress by installing the fd-find package (apt/dnf)." >&2
-  else
-    echo "NOTE: fd not found — pi will download a pinned copy on first run. Avoid that egress with: brew install fd" >&2
-  fi
-fi
-
 # Pion uses its own isolated config dir (~/.pion/agent), so nothing in the
-# user's ~/.pi is touched or read. Seed the restricted sandbox profile there.
+# user's ~/.pi is touched or read. Seed the closed sandbox profile there.
 PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
 mkdir -p "$PION_AGENT_DIR"
 if [ ! -f "$PION_SANDBOX" ]; then
-  echo "==> Writing restricted sandbox profile to $PION_SANDBOX"
+  echo "==> Writing closed sandbox profile to $PION_SANDBOX"
   PION_DIR="$PION_DIST_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
     import { pathToFileURL } from "node:url";
     const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
     const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
-    writeJson(process.env.PION_SEED_PATH, baseProfile("restricted", loadOrgConfig()));
+    writeJson(process.env.PION_SEED_PATH, baseProfile("closed", loadOrgConfig()));
   '
 else
   echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
@@ -237,9 +225,15 @@ if [ -n "$SEEDED_MODELS" ]; then
     fi
   fi
   if [ -n "$LMS_URL" ]; then
-    sed '/"lmstudio"/s|"baseUrl": *"[^"]*"|"baseUrl": "'"$LMS_URL"'"|' \
-      "$PION_AGENT_DIR/models.json" > "$PION_AGENT_DIR/models.json.tmp" \
-      && mv "$PION_AGENT_DIR/models.json.tmp" "$PION_AGENT_DIR/models.json"
+    # Preserve the scaffold comments, and encode the URL as a JSON string.
+    # A replacement callback keeps URL characters such as & and $ literal.
+    node -e '
+      const fs = require("fs"), path = process.argv[1], url = process.argv[2];
+      const text = fs.readFileSync(path, "utf8");
+      const next = text.replace(/("lmstudio"\s*:\s*\{\s*"baseUrl"\s*:\s*)"[^"]*"/,
+        (_, prefix) => prefix + JSON.stringify(url));
+      fs.writeFileSync(path, next);
+    ' "$PION_AGENT_DIR/models.json" "$LMS_URL"
     echo "    lmstudio baseUrl -> $LMS_URL (container/override detected)"
   fi
 fi

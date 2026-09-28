@@ -1,7 +1,7 @@
 {
   "name": "@yourorg/pion",
   "version": "0.2.0",
-  "description": "Pion \u2014 org-internal Pi coding agent distribution (sandboxed, restricted-by-default)",
+  "description": "Pion \u2014 org-internal Pi coding agent distribution (sandboxed, closed-by-default)",
   "type": "module",
   "keywords": [
     "pi-package"
@@ -39,7 +39,7 @@
   "dependencies": {
     "@carderne/sandbox-runtime": "0.0.72",
     "@earendil-works/pi-coding-agent": "0.87.1",
-    "@neuledge/context": "1.2.8",
+    "@neuledge/context": "1.2.9",
     "minimatch": "10.2.6",
     "typebox": "1.1.38"
   },

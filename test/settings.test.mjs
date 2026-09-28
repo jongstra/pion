@@ -1,13 +1,28 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isCorruptJson, readJson, removePackagesBySuffix, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 
+const temp = mkdtempSync(join(tmpdir(), "pion-settings-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
 function tempSettings() {
-  return join(mkdtempSync(join(tmpdir(), "pion-")), ".pi", "settings.json");
+  return join(mkdtempSync(join(temp, "case-")), ".pi", "settings.json");
 }
+
+test("settings migrations preserve malformed roots and fields without throwing", () => {
+  for (const value of [null, [], "settings", 42, false,
+    { packages: "npm:legacy/pi-mem" }, { packages: {} },
+    { enabledModels: "local/*" }, { enabledModels: {} }]) {
+    const p = tempSettings();
+    writeJson(p, value);
+    const before = readFileSync(p, "utf8");
+    assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), false);
+    assert.equal(widenModelGlobs(p), false);
+    assert.equal(readFileSync(p, "utf8"), before);
+  }
+});
 
 test("removePackagesBySuffix keeps (not crashes on) entries without a source field", () => {
   const p = tempSettings();

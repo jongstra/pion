@@ -31,21 +31,18 @@ point. On org machines the rule is simple: **use `pion`, not `pi`** — plain
 
 ## Requirements
 
-Pion needs **Node ≥ 22** (with **npm** — `install.sh` uses `npm ci`) and a few
+Pion needs **Node ≥ 22.19** (with **npm** — `install.sh` uses `npm ci`) and a few
 binaries. The sandbox ones are **mandatory**: **ripgrep** everywhere, plus
 **bubblewrap** and **socat** on Linux/WSL (macOS uses its built-in
 `sandbox-exec`, so it needs neither). `pion` refuses to start if any are
-missing — it won't run unsandboxed. **fd** is **recommended but optional**: the
-agent uses it for file listing/search, and if it's absent pi downloads a pinned
-build from GitHub on first run — installing it up front keeps the install
-egress-free (on Debian/Ubuntu the package is `fd-find` and its binary is
-`fdfind`, which pi recognizes). Install everything first:
+missing — it won't run unsandboxed. Pion uses ripgrep for file search too.
+Install these prerequisites first:
 
 | System | One-liner |
 |---|---|
-| **macOS** ([Homebrew](https://brew.sh)) | `brew install node ripgrep fd` |
-| **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat fd-find` — plus Node ≥ 22 + npm (see note) |
-| **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat fd-find nodejs npm` |
+| **macOS** ([Homebrew](https://brew.sh)) | `brew install node ripgrep` |
+| **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat` — plus Node ≥ 22.19 + npm (see note) |
+| **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat nodejs npm` |
 
 RHEL UBI note: Red Hat's UBI container images (e.g. `ubi10`) ship a repo
 subset that does **not** include bubblewrap, so `dnf install bubblewrap` fails
@@ -70,9 +67,9 @@ dependencies install from the stock UBI repos with plain `dnf install`.
 
 Node note (Debian/Ubuntu/WSL): **don't `apt install nodejs`** — Debian/Ubuntu
 ship Node older than 22 (bookworm 18, trixie 20, Ubuntu 24.04 18) and package
-its `npm` separately, so Pion's `Node ≥ 22` check rejects it. This floor is
+its `npm` separately, so Pion's `Node ≥ 22.19` check rejects it. This floor is
 pi's, not Pion's (pi requires **Node ≥ 22.19**), so it can't be lowered.
-Instead install Node ≥ 22 — which bundles npm — from
+Instead install Node ≥ 22.19 — which bundles npm — from
 [NodeSource](https://github.com/nodesource/distributions):
 `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs`
 — or [`nvm`](https://github.com/nvm-sh/nvm) (`nvm install 22`). On an org
@@ -95,7 +92,7 @@ The bootstrap **copies the Pion runtime to `~/.pion/dist`** (override with
 `$PION_DIST_DIR`) with **its own pinned pi and context vendored inside**
 (fetched from `$PION_REGISTRY` when set), links `pion` and `pion-context`
 into `~/.local/bin` (override with `$PION_BIN_DIR`), and writes the
-restricted sandbox profile into Pion's own config dir (`~/.pion/agent`,
+closed sandbox profile into Pion's own config dir (`~/.pion/agent`,
 override with `$PION_AGENT_DIR`). It does not touch `~/.pi` at all — and it
 neither uses nor modifies any `pi`/`context` you have via npm or brew: pion
 always runs its own pinned copies (inside pion sessions they shadow PATH, so
@@ -147,6 +144,10 @@ skipping sandbox checks when isolation is unavailable. The registered-tool accep
 suite also tests project shells, inherited credentials and recursive searches.
 A loopback-only launcher test verifies an authorized model response without
 using an external LLM or real credentials.
+The latest Linux verification
+passed 138 tests on both Node versions, then failed because `apply-seccomp` could
+not write `/proc/self/uid_map`. Linux OS enforcement remains unverified until
+this gate passes on a runner with working user namespaces.
 `npm run test:security` runs fake-data regressions for paths, redirects,
 sandbox faults, model fallback and credentials. These are not OS validation.
 
@@ -418,19 +419,22 @@ entries and repairs the deny lists, but **preserves any domains you added** —
 so your host survives updates and mode switches. The interactive "Allow for
 all projects" button writes to this same file and is equally durable.
 
-A malformed edit here is **safe but lossy**, in two different ways. A value of
+A malformed edit preserves organization defaults but can lose custom rules.
+A value of
 the wrong shape (`"allowedDomains": "example.com"` instead of a list) is simply
 dropped, and the launcher carries on with the mode's own domains. A file that
 does not parse at all (a stray trailing comma) cannot be repaired, so it is
 rebuilt from the base profile and **everything you added is lost** — the
-launcher prints a notice saying so. Neither case can weaken the profile, and
-neither stops Pion from starting.
+launcher prints a notice saying so. Organization defaults still apply, but
+custom grants and denials may be lost. Neither case stops Pion from starting.
 Saved domain exceptions apply in **restricted/open** and are suspended in
 **closed** without being deleted. For a host that must be reachable while
 closed, add it to the organization `restrictedDomains` list. For a project-only
 exception, choose "Allow for this project" or edit `.pi/sandbox.json`.
 Use `/mode open` for unrestricted domains; a `*` exception cannot bypass that
 mode's confirmation and organization policy.
+A rule such as `*.example.com` covers subdomains only; add `example.com`
+separately to include the apex host. IP addresses require exact rules.
 
 `/sandbox` lists effective domains, denials, and session/project/global
 exceptions. Remove a saved or session exception with, for example:
@@ -703,14 +707,12 @@ if a pi bump introduces any built-in tool Pion has not ruled on.
 
 ### Known gaps and limitations
 
-**Closed since the 0.0.70 engine — macOS `.env` bash reads.** This used to be
-the first gap listed here: on macOS, Seatbelt's `allowWithinDeny` precedence
-put the cwd re-allow after the `.env` deny, so `cat .env` from sandboxed bash
-succeeded. `@carderne/sandbox-runtime` 0.0.70 orders the rules so the deny
-wins, and the read is now refused on macOS as it always was on Linux (verified
-on macOS 15 with the pi-sandbox 0.6.6 bump). The adversarial suite asserts the
-denial on **both** platforms, so a regression surfaces as a failure instead of
-a quietly reopened hole.
+**macOS `.env` and `.env.*` bash reads:** The engine fixed concrete `.env`
+denial precedence in 0.0.70. Broad read allowances could still expose `.env.*`
+files. Pion now omits OS read exceptions because ordinary reads are already
+allowed, and filters write grants that would reopen a read-denied path. Explicit
+read denials remain effective; the OS acceptance suite checks both `.env` and
+`.env.*` files.
 
 **Linux glob write-denies:** On Linux, bwrap enforces write-denies by
 mounting over concrete paths, so the glob entries in the profile
@@ -766,6 +768,12 @@ and the active configuration directory are blocked, including a custom
 `PION_AGENT_DIR`. This does not defend against a concurrent hostile host
 process changing the filesystem.
 
+**Literal wildcard characters in policy paths:** The runtime treats `?`, `[` and
+`]` as wildcard syntax and has no portable literal escape. Pion refuses to start
+or refresh such an OS policy instead of silently missing a denial. Deny a parent
+directory without these characters; project/config directory names themselves
+must also avoid them. Ordinary tool filenames can still contain these characters.
+
 **Policy changes:** malformed `.pi/policy.json` is an error, not an absent
 policy. Web requests re-check effective mode and every redirect destination.
 Restart after changing bash profiles or model authorization; global model
@@ -785,7 +793,7 @@ entries automatically on session start.
 ## Uninstall
 
     sh ~/.pion/dist/uninstall.sh            # removes the launcher + runtime (keeps your config)
-    sh ~/.pion/dist/uninstall.sh --purge    # also deletes ~/.pion (keys, sessions, sandbox profile)
+    sh ~/.pion/dist/uninstall.sh --purge    # also deletes ~/.pion/agent (keys, sessions, sandbox profile)
 
 A copy of `uninstall.sh` ships inside the installed runtime, so you don't
 need a checkout to uninstall — and it always matches the layout of the
@@ -802,6 +810,10 @@ yourself. (Older Pion versions installed pi + context as npm globals; if
 yours came from that era and nothing else needs them:
 `npm rm -g @earendil-works/pi-coding-agent @neuledge/context`.) A Pion
 checkout, if you kept one, you delete by hand.
+
+If you installed with custom `PION_DIST_DIR`, `PION_BIN_DIR` or `PION_AGENT_DIR`,
+pass the same values to uninstall. `--purge` removes that configuration directory;
+it leaves other installations alone and removes `~/.pion` only when empty.
 
 ## Developing Pion
 
@@ -914,7 +926,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.87.1 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.72  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.8   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
+| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.9   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,
 `/mode` toggle, `/context` doc manager + catalog, secret guard, read/write

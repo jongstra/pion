@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readPolicy, writeJson } from '../lib/settings.mjs';
-import { fetchText, searchResults } from '../lib/web.mjs';
+import { domainMatches, fetchText, searchResults } from '../lib/web.mjs';
 import { budgetedExcerpt, estimateTokens, readBudget } from '../lib/read-guard.mjs';
 const root = join(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'pion-hardening-'));
@@ -35,6 +35,22 @@ test('web redirects are checked before request; a blocked destination receives n
   assert.deepEqual(requests, ['https://allowed.invalid/']);
   await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['*'], denied: ['allowed.invalid'] }, undefined, request), /blocked/);
   assert.equal(requests.length, 1);
+});
+
+test('web and permission domain rules agree with the pinned sandbox proxy', async () => {
+  const { matchesDomainPattern } = await import('../node_modules/@carderne/sandbox-runtime/dist/sandbox/domain-pattern.js');
+  for (const [host, pattern, expected] of [
+    ['example.com', '*.example.com', false],
+    ['a.example.com', '*.example.com', true],
+    ['A.B.EXAMPLE.COM', '*.Example.COM', true],
+    ['badexample.com', '*.example.com', false],
+    ['example.com', 'EXAMPLE.COM', true],
+    ['127.0.0.1', '*.0.0.1', false],
+    ['[::1]', '*', true],
+  ]) {
+    assert.equal(domainMatches(host, pattern), expected);
+    assert.equal(domainMatches(host, pattern), matchesDomainPattern(host, pattern));
+  }
 });
 
 test('web transport bounds response bytes and search retains usable result links', async () => {

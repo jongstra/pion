@@ -2,16 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { shouldBlockWrite, writeKey, writeRefusal } from "../lib/write-guard.mjs";
-
-test("shouldBlockWrite blocks only an existing file the model has not seen", () => {
-  assert.equal(shouldBlockWrite({ exists: true, seen: false }), true);
-  // read or successfully edited this session → an informed rewrite, allow it
-  assert.equal(shouldBlockWrite({ exists: true, seen: true }), false);
-  // creating a new file is always allowed
-  assert.equal(shouldBlockWrite({ exists: false, seen: false }), false);
-  assert.equal(shouldBlockWrite({ exists: false, seen: true }), false);
-});
+import { writeKey, writeRefusal } from "../lib/write-guard.mjs";
 
 test("writeKey normalizes relative segments and ~ but preserves case", () => {
   const cwd = "/repo";

@@ -1,5 +1,5 @@
 import { createGrepToolDefinition, createFindToolDefinition, createLsToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { search, searchDenies } from '../lib/search.mjs';
 import { matchesDeniedPath } from '../lib/guard.mjs';
@@ -21,8 +21,20 @@ export default function (pi: ExtensionAPI) {
     const entries = (await readdir(root)).filter(name => {
       try { return !matchesDeniedPath(join(root, name), ctx.cwd, denies); } catch { return false; }
     }).sort();
-    const limit = Math.max(1, Math.min(2000, params.limit ?? 500));
-    const text = entries.slice(0, limit).join('\n').slice(0, 50000);
-    return { content: [{ type: 'text', text: text + (entries.length > limit ? '\n[Listing truncated]' : '') || '(empty)' }], details: {} };
+    const limit = Math.max(1, Math.min(2000, Math.floor(params.limit ?? 500)));
+    const notice = '\n[Pion: listing truncated; narrow the path or raise the entry limit.]';
+    const lines: string[] = [];
+    let bytes = 0, truncated = entries.length > limit;
+    for (const name of entries.slice(0, limit)) {
+      signal?.throwIfAborted();
+      let line: string;
+      try { line = name + ((await stat(join(root, name))).isDirectory() ? '/' : ''); }
+      catch { continue; }
+      const size = Buffer.byteLength(line) + (lines.length ? 1 : 0);
+      // Keep complete UTF-8 names and reserve room for the truncation notice.
+      if (bytes + size > 50 * 1024 - Buffer.byteLength(notice)) { truncated = true; break; }
+      lines.push(line); bytes += size;
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') + (truncated ? notice : '') || '(empty)' }], details: {} };
   } });
 }

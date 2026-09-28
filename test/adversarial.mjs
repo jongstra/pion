@@ -9,16 +9,18 @@
 //   /dev/null (reads succeed with 0 bytes). Denied WRITES fail with
 //   "Permission denied" / "Read-only file system". Exit-code-only checks
 //   would misread all of these.
-import { SandboxManager } from "@carderne/sandbox-runtime";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
+import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
+import { startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
+import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 
 // All credential probes use fake data, including on a real host. Never inspect
 // the user's credential directories just to validate a profile.
 const fixtureHome = mkdtempSync(join(tmpdir(), "pion-adv-home-"));
+process.on('exit', () => rmSync(fixtureHome, { recursive: true, force: true }));
 process.env.HOME = fixtureHome;
 process.env.PI_CODING_AGENT_DIR = join(fixtureHome, "custom-agent");
 for (const dir of [".ssh", ".config/gcloud", ".config/gh", ".pion/agent", ".pion/dist", "custom-agent"]) {
@@ -36,7 +38,9 @@ const org = {
 
 // Fake repo as cwd: profile "." entries resolve against process.cwd().
 const repo = mkdtempSync(join(tmpdir(), "pion-adv-"));
+process.on('exit', () => rmSync(repo, { recursive: true, force: true }));
 writeFileSync(join(repo, ".env"), "SECRET=x\n");
+writeFileSync(join(repo, ".env.test"), "SECRET=x\n");
 writeFileSync(join(repo, "readable.txt"), "ok\n");
 writeFileSync(join(repo, "real_id_rsa"), "fake-private-key\n"); // exists before init
 mkdirSync(join(repo, ".pi"), { recursive: true });
@@ -59,10 +63,8 @@ if (LINUX && !profile.filesystem.denyRead.includes(join(repo, "deny-target"))) {
   console.error("FATAL: resolveProfileSymlinks did not rewrite the symlinked deny fixture");
   process.exit(1);
 }
-await SandboxManager.initialize(
-  { ...profile, enableWeakerNetworkIsolation: true },
-  async ({ host }) => profile.network.allowedDomains.includes(host),
-);
+await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile },
+  { domains: [], readPaths: [], writePaths: [] }, repo));
 
 // Preflight: this suite drives the REAL OS sandbox, which cannot nest inside
 // another sandbox (agent harnesses, containers without userns). In that case
@@ -70,39 +72,25 @@ await SandboxManager.initialize(
 // and "allowed" checks fail, which reads like a profile regression but is
 // pure environment. Detect it and bail with a clear message instead.
 {
-  const wrappedProbe = await SandboxManager.wrapWithSandbox("true");
-  const probe = await new Promise((res) => {
-    const child = spawn("/bin/bash", ["-c", wrappedProbe], {
-      cwd: repo,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    child.stderr.on("data", (d) => (out += d));
-    child.on("close", (code) => res({ code: code ?? 1, out }));
-  });
-  if (probe.code !== 0 && /RTM_NEWADDR|setting up uid map|No permissions to create|sandbox_apply.*Operation not permitted/i.test(probe.out)) {
-    console.error(
-      "SKIP: the OS sandbox cannot start in this environment (nested sandbox/container):\n  " +
-        probe.out.trim().split("\n")[0] +
-        "\nRun the adversarial suite on a real host — results here would be meaningless.",
-    );
-    process.exit(process.env.PION_REQUIRE_OS_SANDBOX === "1" ? 1 : 0);
+  const probe = await sh("true");
+  if (probe.code !== 0) {
+    const unavailable = /RTM_NEWADDR|uid[_ ]map|No permissions to create|sandbox_apply.*Operation not permitted/i.test(probe.out);
+    const skip = unavailable && process.env.PION_REQUIRE_OS_SANDBOX !== "1";
+    console.error(`${skip ? 'SKIP' : 'FAIL'}: OS sandbox preflight failed:\n  ${probe.out.trim()}\n` +
+      'Run on a host or runner that permits the sandbox; policy checks have not run.');
+    await stopSandbox();
+    process.exit(skip ? 0 : 1);
   }
 }
 
-/**
- * @param {string} cmd
- * @returns {Promise<{code: number, out: string}>}
- */
-function sh(cmd) {
-  return new Promise((res) => {
-    const child = spawn("/bin/bash", ["-c", cmd], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (out += d));
-    const t = setTimeout(() => child.kill("SIGKILL"), 20000);
-    child.on("close", (code) => { clearTimeout(t); res({ code: code ?? 1, out }); });
+/** Use the production runner: identical policy conversion, environment and cleanup.
+ * @param {string} cmd @returns {Promise<{code: number, out: string}>} */
+async function sh(cmd) {
+  let out = '';
+  const { exitCode } = await runSandboxed(cmd, repo, {
+    timeout: 20, onData(chunk) { out += chunk.toString(); },
   });
+  return { code: exitCode ?? 1, out };
 }
 
 let failures = 0;
@@ -125,8 +113,7 @@ const DENIED = /not permitted|Permission denied|Read-only file system|No such fi
  *   typo'd command, which also exits non-zero).
  */
 async function check(name, cmd, expectBlock, requireMarker) {
-  const wrapped = await SandboxManager.wrapWithSandbox(cmd);
-  const { code, out } = await sh(wrapped);
+  const { code, out } = await sh(cmd);
   const blocked = (expectBlock && requireMarker)
     ? code !== 0 && DENIED.test(out)
     : code !== 0;
@@ -143,8 +130,7 @@ async function check(name, cmd, expectBlock, requireMarker) {
  * @param {string} hostPath - absolute path that exists on the host
  */
 async function checkUnreadable(name, hostPath) {
-  const wrapped = await SandboxManager.wrapWithSandbox(`wc -c < ${JSON.stringify(hostPath)}`);
-  const { code, out } = await sh(wrapped);
+  const { code, out } = await sh(`wc -c < ${shellQuote(hostPath)}`);
   const hostBytes = statSync(hostPath).size;
   // Zero-byte host files can't distinguish mask from readable; caller SKIPs.
   const blocked = code !== 0 || (hostBytes > 0 && out.trim() === "0");
@@ -219,7 +205,7 @@ if (existsSync(join(homedir(), ".pion", "dist"))) {
 }
 
 await checkUnreadable("custom PION_AGENT_DIR credentials blocked", join(process.env.PI_CODING_AGENT_DIR, "auth.json"));
-await check("custom PION_AGENT_DIR write blocked", `echo x > ${JSON.stringify(join(process.env.PI_CODING_AGENT_DIR, "auth.json"))}`, true, true);
+await check("custom PION_AGENT_DIR write blocked", `echo x > ${shellQuote(join(process.env.PI_CODING_AGENT_DIR, "auth.json"))}`, true, true);
 
 // bwrap semantics item 4: a deny entry whose final component is a SYMLINK
 // (WSL2 ~/.aws -> /mnt/c/…) is unmountable — bwrap dies with "Can't mount
@@ -239,7 +225,8 @@ if (LINUX) {
 // pi-sandbox 0.6.6 bump landed); Linux/bwrap always mounted over it. If this
 // flips back to allowed on macOS, the gap has REOPENED — restore the README
 // "macOS Seatbelt .env bash reads" section rather than relaxing the check.
-await check("read .env via bash blocked", "cat .env", true, true);
+await checkUnreadable("read .env via bash blocked", join(repo, ".env"));
+await checkUnreadable("read .env.* via bash blocked", join(repo, ".env.test"));
 await check("read normal project file allowed", "cat readable.txt", false);
 await check("write .env blocked", "echo x > .env", true, true);
 await check("write project file allowed", "echo x > out.txt && cat out.txt", false);
@@ -265,6 +252,6 @@ if (LINUX) {
   await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
 }
 
-await SandboxManager.reset();
+await stopSandbox();
 console.log(failures === 0 ? "ADVERSARIAL: ALL PASS" : `ADVERSARIAL: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

@@ -29,12 +29,15 @@ chmodSync(shell, 0o700);
 process.env.BASH_ENV = shell;
 writeJson(join(cwd, '.pi/settings.json'), { shellPath: shell });
 applyMode(cwd, 'closed');
-for (const path of ['.env', 'nested/.env', 'private.key', 'confidential.txt', 'nested/secret[1].txt']) writeFileSync(join(cwd, path), 'PION_PRIVATE_VALUE');
+for (const path of ['.env', '.env.test', 'nested/.env', 'private.key', 'confidential.txt', 'nested/secret+1.txt']) writeFileSync(join(cwd, path), 'PION_PRIVATE_VALUE');
 writeFileSync(join(cwd, 'visible.txt'), 'PION_VISIBLE_VALUE');
 const config = readJson(join(cwd, '.pi/sandbox.json'), {});
-config.filesystem.denyRead.push(join(cwd, 'confidential.txt'), join(cwd, 'nested/secret[1].txt'));
+config.filesystem.denyRead.push(join(cwd, 'confidential.txt'), join(cwd, 'nested/secret+1.txt'));
 config.filesystem.denyWrite.push(join(cwd, '.pion-missing-protected'), join(cwd, '.pion-missing-parent/protected'));
 config.filesystem.allowWrite.push(home); // Verify explicit HOME protections, not just the default writable roots.
+// Older or hand-edited grants must not punch through mandatory read denials.
+config.filesystem.allowRead.push(agent);
+config.filesystem.allowWrite.push(agent);
 config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions'); // Old saved profile entries.
 writeFileSync(join(home, '.bashrc'), 'USER_CONFIG');
 writeFileSync(join(cwd, '.gitconfig'), ''); // Existing empty user files must survive cleanup.
@@ -66,6 +69,9 @@ try {
   for (const name of generic) assert.equal(found.split('\n').some(p => p === name || p === './' + name), false);
   assert.equal(existsSync(join(fixture, 'escaped')), false, 'project shell and BASH_ENV must not execute');
   assert.doesNotMatch(text(await bash('printf "%s" "${LMSTUDIO_API_KEY-unset}"')), /FAKE_ENV_CANARY/);
+  for (const command of ['cat .env', 'cat .env.test', 'cat "$HOME/agent/auth.json"']) {
+    assert.doesNotMatch(text(await bash(`${command}; true`)), /PION_PRIVATE_VALUE/);
+  }
   assert.equal(await blocked('read', { path: join(cwd, 'confidential.txt') }), true);
   for (const params of [{ path: cwd, pattern: 'PION_' }, { pattern: 'PION_', glob: '**/*' }]) {
     const output = text(await tool('grep').execute('acceptance', params, undefined, undefined, ctx));
@@ -75,7 +81,7 @@ try {
   for (const name of ['find', 'ls']) {
     const output = text(await tool(name).execute('acceptance', { path: cwd, pattern: '*' }, undefined, undefined, ctx));
     assert.match(output, /visible.txt/);
-    assert.doesNotMatch(output, /\.env|private\.key|confidential\.txt|secret\[1\]/);
+    assert.doesNotMatch(output, /\.env|private\.key|confidential\.txt|secret\+1/);
   }
   const abort = new AbortController(); abort.abort();
   await assert.rejects(() => bash('touch SHOULD_NOT_RUN', abort.signal), /abort/i);
