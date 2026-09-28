@@ -28,10 +28,10 @@ export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
 
 case "${1:-}" in
   doctor|--doctor) exec node "$PION_DIR/bin/doctor.mjs" ;;
-  --version|-v) node -e 'const fs=require("fs"),p=process.argv[1]; console.log("Pion "+JSON.parse(fs.readFileSync(p+"/package.json")).version+" (Pi "+JSON.parse(fs.readFileSync(p+"/node_modules/@earendil-works/pi-coding-agent/package.json")).version+")")' "$PION_DIR"; exit 0 ;;
+  --version|-v) node -e 'const fs=require("fs"),p=process.argv[1]; console.log("Pion "+JSON.parse(fs.readFileSync(p+"/package.json")).version+" (Pi "+JSON.parse(fs.readFileSync(p+"/node_modules/@earendil-works/pi-coding-agent/package.json")).version+")")' "$PION_DIR"; [ ! -f "$PION_DIR/BUILD_INFO" ] || cat "$PION_DIR/BUILD_INFO"; exit 0 ;;
 esac
 
-# Preflight: the sandbox engine needs these binaries. Without them pi-sandbox
+# Preflight: the sandbox engine needs these binaries. Without them Pion
 # fails OPEN (the session would continue unsandboxed), so refuse to start.
 MISSING=""
 command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
@@ -59,7 +59,7 @@ fi
 # dir, never whatever pi/context happens to be on PATH (brew, npm, nvm switches
 # — all irrelevant). The .bin shims also shadow PATH inside sessions below.
 PI_BIN="$PION_DIR/node_modules/.bin/pi"
-if [ ! -x "$PI_BIN" ] || [ ! -d "$PION_DIR/node_modules/pi-sandbox" ]; then
+if [ ! -x "$PI_BIN" ] || [ ! -d "$PION_DIR/node_modules/@carderne/sandbox-runtime" ]; then
   echo "ERROR: $PION_DIR is missing its vendored dependencies." >&2
   echo "       Installed runtime: re-run 'sh install.sh' from a Pion checkout." >&2
   echo "       Dev checkout (\$PION_DIR): run 'npm install' in it first." >&2
@@ -169,7 +169,7 @@ SEARCH_PKG="$PION_DIR/extensions/web.ts"
 RESTART_MARKER=".pi/pion-restart"
 
 # Built-in tools Pion refuses to enable, whatever pi's defaults become. pi 0.85
-# adds `powershell`: a second shell tool that pi-sandbox does NOT wrap (it
+# adds `powershell`: a second shell tool that Pion does NOT wrap (it
 # wraps `bash` only), so enabling it would put an unsandboxed command runner
 # beside the sandboxed one. Kept in step with lib/guard.mjs EXCLUDED_TOOLS by
 # test/tool-coverage.test.mjs. Harmless on a pi that has no such tool.

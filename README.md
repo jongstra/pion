@@ -116,14 +116,14 @@ Notes:
   that dir `chmod 700` and denies the agent all access to it — session
   transcripts contain everything the model saw.
 - `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
-  (`pion --version` reports both Pion and Pi versions).
+  (`pion --version` reports versions and this build stamp).
 - Hacking on Pion itself, or want to verify it on your machine? See
   [Developing](#developing-pion).
 
 ## Diagnostics and release checks
 
 `pion doctor` reports versions, configuration paths, dependency availability,
-and effective domain/write grants without contacting endpoints. `/doctor`
+and effective grants and denials without contacting endpoints. `/doctor`
 inside a session also reports sandbox readiness, active model and loaded tools.
 Dependency availability alone does not prove OS sandbox enforcement.
 
@@ -134,10 +134,17 @@ in the request runtime, rather than using hooks whose errors Pi can swallow.
 
 Restricted mode exposes DuckDuckGo search with checked destinations and
 redirects. `web_fetch` requires open mode; explicit domain denies still apply.
-Web requests time out and responses are bounded.
+Web requests time out and responses are bounded. Model requests and discovery
+reject redirects entirely, so an approved endpoint cannot forward a prompt to
+another destination.
 
 Run `npm run test:release` on **both macOS and Linux** before release. It runs
 types, tests and the real OS suite; unavailable OS isolation is a failure.
+CI runs this gate from a clean install on macOS and Linux, on Node 22.19 and
+24, then checks the production dependency layout. The registered-tool acceptance
+suite also tests project shells, inherited credentials and recursive searches.
+A loopback-only launcher test verifies an authorized model response without
+using an external LLM or real credentials.
 `npm run test:security` runs fake-data regressions for paths, redirects,
 sandbox faults, model fallback and credentials. These are not OS validation.
 
@@ -403,8 +410,7 @@ array in `~/.pion/agent/sandbox.json` (Pion's global profile):
 The launcher **reconciles** this file on every start: it re-adds the org base
 entries and repairs the deny lists, but **preserves any domains you added** —
 so your host survives updates and mode switches. The interactive "Allow for
-all projects" button writes to this same file and is equally durable (it used
-to misfile the grant into `~/.pi`; pi-sandbox 0.6.6 fixed that).
+all projects" button writes to this same file and is equally durable.
 
 A malformed edit here is **safe but lossy**, in two different ways. A value of
 the wrong shape (`"allowedDomains": "example.com"` instead of a list) is simply
@@ -422,25 +428,30 @@ domains" — the same thing `open` mode adds.)
 
 ### Secret files: prompt by default, hard-block by policy
 
-Access to secret-looking paths (`.env*`, `*.pem`/`*.key`/`*.p12`,
-`id_rsa*`/`id_ed25519*`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
-`~/.docker`, `~/.config/gcloud`, `~/.git-credentials`, `~/.config/gh`,
-`~/.netrc`, `~/.npmrc`, `~/.pypirc`)
-through the agent's file tools —
-read/edit/write and the search tools (grep/find/ls), all of which run
-unsandboxed in the host process — triggers a **confirmation prompt**.
-File-name patterns match **anywhere on the filesystem**, not just inside the
-repo — a key file in `~/Downloads` is as gated as one in the project.
-Allowing
-grants access for that file, for that tool, for the current session
-only (memory-only, resets on exit, not readable by the agent). Sessions
-without a UI (print/RPC) fail closed.
+Explicit `denyRead` and `denyWrite` rules are hard denials across the file
+tools and shell policy. A permission prompt cannot override them. This includes
+`.env`, protected credential directories, Pion configuration and custom denials.
 
-Orgs can turn the prompt into an unconditional hard-block:
+Other secret-looking paths (such as `~/.npmrc` and key files outside denied
+regions) require confirmation for direct file-tool access. Grants are per path
+and per tool, remain in memory, and reset when Pion exits. Without a UI, access
+is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
+in `.pi/policy.json`, makes these checks unconditional denials.
 
-- fleet-wide: `"secretGuardMode": "block"` in the package's `org-config.json`
-- per repo: `"secretGuard": "block"` in `.pi/policy.json` (overrides org
-  config; `"prompt"` also works to re-enable prompting in a specific repo)
+`grep` and `find` run through Pion's sandbox runner with mandatory secret and
+custom-deny exclusions, including hidden and nested files. User-supplied search
+globs cannot remove exclusions. `ls` filters protected entries before returning
+names. Search does not follow directory symlinks.
+
+Agent commands always use `/bin/bash`; project `shellPath` and interpreter
+startup hooks are not honored. Commands receive a small environment allowlist
+(standard path, locale, temporary-directory and common toolchain settings),
+not the host's provider keys, cloud tokens or arbitrary variables. Keep model
+credentials in `auth.json` or the host environment; they stay in the host.
+The allowlist is maintained in `lib/sandbox-exec.mjs`.
+For a shell write blocked outside the allowed directories, use
+`/sandbox-allow write <path>` and retry the command. Pion does not automatically
+rerun a partially executed shell command after granting access.
 
 ### Extension loading is closed-world
 
@@ -641,7 +652,7 @@ as long as a session runs. Both are forced to `false` by `lib/profiles.mjs`
 and cannot be re-enabled from a profile on disk.
 
 pi's `powershell` tool (added in pi 0.85) is likewise **never enabled**: it is
-a second shell, and pi-sandbox wraps `bash` only, so it would be an
+a second shell, and Pion registers its secured runner for `bash` only, so it would be an
 unsandboxed command runner sitting beside the sandboxed one. The launcher
 passes `--exclude-tools powershell`, and `test/tool-coverage.test.mjs` fails
 if a pi bump introduces any built-in tool Pion has not ruled on.
@@ -703,23 +714,13 @@ and the active configuration directory are blocked, including a custom
 `PION_AGENT_DIR`. This does not defend against a concurrent hostile host
 process changing the filesystem.
 
-**Recursive search from a non-secret root:** The secret guard checks the
-`path` argument of grep/find/ls, but a recursive `grep` rooted at the project
-directory traverses into any nested secret files ripgrep doesn't skip on its
-own (rg skips hidden files like `.env` by default). Explicit secret paths are
-always gated.
-
 **Policy changes:** malformed `.pi/policy.json` is an error, not an absent
 policy. Web requests re-check effective mode and every redirect destination.
 Restart after changing bash profiles or model authorization; global model
 authorization is deliberately a startup snapshot.
 
-**The project `.pi/` folder is shared with plain pi:** pi reads the per-repo
-config dir name from its own package.json (`piConfig.configDir`, default
-`.pi`) — but pi-sandbox hardcodes `.pi` independently, so flipping it in the
-vendored pi would split every repo into two dot-dirs (pi files in `.pion/`,
-sandbox profiles in `.pi/`). Pion therefore stays on the shared `.pi/`
-folder; revisit if upstream pi-sandbox adopts the configurable name.
+**The project `.pi/` folder is shared with plain pi.** Pion consistently uses
+this directory for project settings and sandbox profiles.
 
 Sharing is harmless in practice: Pion's per-repo files (`pion.json`,
 `sandbox.json`, `policy.json`, the transient `pion-restart` marker) are
@@ -755,12 +756,20 @@ checkout, if you kept one, you delete by hand.
 Work happens in the checkout; the installed runtime never changes until you
 re-run `install.sh`:
 
-    npm install                      # once — dev deps include the pinned pi
+    npm ci                           # clean, reproducible dependency install
     PION_DIR=$PWD pion               # run the checkout in place (edit → relaunch)
     npm test                         # lib units + UX tests against the real pinned pi
     npx tsc --noEmit                 # typecheck (run bare — don't pipe it)
     npm run adversarial              # OS-sandbox drills — real host only
     sh install.sh                    # deploy your changes to ~/.pion/dist
+
+Pion owns the sandbox manager, execution, policy conversion and permission prompts.
+It uses `@carderne/sandbox-runtime` directly; no pi-sandbox dependency or peer
+override is needed. Permission prompts use Pi's native dialogs, support editable
+rules and session/project/global grants, and abort after ten minutes. Persistent
+grants show their destination and require confirmation. Re-run the full release
+gate for Pi or sandbox runtime updates. `install.sh` validates the staged runtime
+before replacing the old one.
 
 **LM Studio is the default test backend for now.** The scaffolded config
 points `pion` at a local [LM Studio](https://lmstudio.ai) server
@@ -843,10 +852,9 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.80.10 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
-| [pi-sandbox](https://github.com/carderne/pi-sandbox)                                                             | 0.6.6   | OS-level bash sandbox + read/write/edit path policy with permission prompts.                                           | MIT        |
-| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.70  | The sandbox engine pi-sandbox wraps (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.0   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.87.1 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.72  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
+| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.8   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,
 `/mode` toggle, `/context` doc manager + catalog, secret guard, read/write

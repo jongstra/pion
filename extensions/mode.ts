@@ -50,7 +50,7 @@ export default function (pi: ExtensionAPI) {
       );
     }
     // No restart needed after (re)materializing .pi/sandbox.json: session_start
-    // handlers run sequentially in package.json extension order, and pi-sandbox
+    // handlers run sequentially in package.json extension order, and Pion
     // is listed after mode.ts — its SandboxManager.initialize() reads the config
     // fresh AFTER applyMode wrote it (and per-call guards re-read it anyway).
     applyModeReporting(ctx, mode);

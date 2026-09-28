@@ -16,6 +16,7 @@
   "include": [
     "extensions/**/*",
     "lib/**/*",
-    "test/**/*"
+    "test/**/*",
+    "bin/*.mjs"
   ]
 }

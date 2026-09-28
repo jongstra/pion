@@ -34,16 +34,13 @@ modes fall back to closed (fail-safe).
 - **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
   before `extensions/sandbox.ts` (last). session_start handlers run
   sequentially in that order; mode.ts materializes `.pi/sandbox.json` which
-  pi-sandbox then reads. Verified empirically — see test/extension-ux.test.mjs
+  Pion then reads. Verified empirically — see test/extension-ux.test.mjs
   for the harness pattern.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
-- **Vendored pins**: pi and context are real `dependencies`; dist installs
-  with `npm ci --omit=dev --omit=peer`. The peers (a full second pi declared
-  by pi-sandbox) are dead weight — pi's extension loader
-  aliases all `@earendil-works/*` / `@mariozechner/*` imports to the RUNNING
-  pi, so the on-disk peer copy never executes.
+- **Vendored pins**: Pi, Context and the sandbox runtime are production
+  dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
   runs per keystroke. No subprocess, no network, no slow IO — e.g. installed
   doc packages are read straight from `~/.context/packages/` filenames
@@ -91,14 +88,12 @@ modes fall back to closed (fail-safe).
 - Anything touching pi internals (editor, completions, providers) must be
   verified against the pinned pi — extend `test/extension-ux.test.mjs`. In
   ad-hoc harnesses, never emit `session_start` through the full extension
-  set: pi-sandbox initializes the real OS sandbox (hangs the process in
+  set: Pion initializes the real OS sandbox (hangs the process in
   sandboxed environments); invoke individual extensions' handlers directly.
-- **pi is capped at 0.80.x by pi-sandbox.** pi-sandbox 0.6.6 (the newest)
-  declares `peerOptional @earendil-works/pi-coding-agent: ^0.80.0`, so npm
-  refuses pi 0.85 outright. Independently, pi 0.85.0 imports
-  `@earendil-works/pi-server` without declaring it, which breaks the modular
-  library path the extension loader uses (the bundled CLI still runs). Both
-  are upstream problems: revisit when pi-sandbox widens its peer range.
+- **Pi/sandbox compatibility:** Pion owns the manager, runner, config conversion
+  and native permission dialogs. `lib/sandbox-policy.mjs` retains attribution
+  in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
+  settings select the outer shell or inherit the full host environment.
 - **`AuthStorage` is gone as of pi 0.80.8.** `extensions/provider.ts` uses the
   documented replacement, `readStoredCredential()`, which defaults to
   `getAgentDir()/auth.json` and therefore honors `PI_CODING_AGENT_DIR`. The
@@ -111,7 +106,7 @@ modes fall back to closed (fail-safe).
   arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
   && npm install` works, and `install.sh` is unaffected because `npm ci`
   always starts from an empty tree.
-- On a **pi or pi-sandbox pin bump**: `npm install`, full test suite,
+- On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
   `addAutocompleteProvider`). Two suites now do most of the watching for you
@@ -121,15 +116,11 @@ modes fall back to closed (fail-safe).
     `lib/guard.mjs`). A pi bump that adds a tool fails here instead of
     silently leaving it unguarded. `FORWARD_LISTED` holds names added ahead
     of a known bump and retires itself when the pin catches up.
-  - `test/pin-invariants.test.mjs` — the upstream behaviors Pion DELETED its
-    own workarounds for. A failure there means the workaround has to come
-    back; each test names which one.
-- **New pi-sandbox config knobs default to upstream's preference, not
-  Pion's.** 0.6.6 introduced `network.sshProxy` and
-  `network.allowUnauthenticatedSocksProxy`, both ON by default and both
-  contrary to Pion's posture; `NETWORK_OFF_BY_POLICY` in `lib/profiles.mjs`
-  forces them off in every mode and reconcile ignores whatever the file says.
-  Diff upstream's `DEFAULT_CONFIG` on every bump and decide explicitly.
+  - `test/pin-invariants.test.mjs` checks the engine pin and helper behavior.
+  - `test/sandbox-acceptance.mjs` drives the actual registered tools against
+    fake secrets on the real OS sandbox. Engine-only drills are not sufficient.
+- Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
+  in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 
 ## Known upstream quirks
 
@@ -183,10 +174,16 @@ modes fall back to closed (fail-safe).
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;
   throwing from an extension request hook is not authorization.
-- `extensions/sandbox.ts` tracks completed initialization via
-  `lib/sandbox-state.mjs`. Shared ESM/jiti readiness uses a global symbol;
-  upstream's config-present flag is not readiness. Failed reinitialization
-  invalidates execution and retries. Disable controls are not registered.
+- `lib/sandbox-state.mjs` owns the manager and completed initialization state
+  shared across ESM/jiti through a global symbol. No singleton monkey patches.
+  `lib/sandbox-exec.mjs` is the only agent subprocess entry point: fixed shell,
+  sanitized environment, abort/timeout handling and mount cleanup.
+- `lib/policy.mjs` computes effective policy for tools, shell and web; denies
+  survive grants. Retractions become network denials, including in open mode.
+- `extensions/search.ts` overrides recursive search. Required exclusions must
+  follow user globs and match literal punctuation as well as nested secrets.
+- Model streams use async-local transport scoping to reject HTTP redirects;
+  model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming
   before recording full-file hashes. The executor receives the checked path.
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.

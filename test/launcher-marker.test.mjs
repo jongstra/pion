@@ -20,10 +20,10 @@ function fixture() {
   cpSync(join(CHECKOUT, "lib"), join(pkg, "lib"), { recursive: true });
   cpSync(join(CHECKOUT, "templates", "agent"), join(pkg, "templates", "agent"), { recursive: true });
   cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
-  mkdirSync(join(pkg, "node_modules", "pi-sandbox"), { recursive: true });
   mkdirSync(join(pkg, "extensions"), { recursive: true });
   writeFileSync(join(pkg, "extensions", "web.ts"), "");
   mkdirSync(join(pkg, "node_modules", ".bin"), { recursive: true });
+  mkdirSync(join(pkg, "node_modules", "@carderne", "sandbox-runtime"), { recursive: true });
   const stub = join(pkg, "node_modules", ".bin", "pi");
   writeFileSync(
     stub,

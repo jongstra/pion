@@ -43,10 +43,8 @@ fi
 # Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
 # checkout. Staged build + swap keeps the old runtime intact if npm ci fails,
 # and the dist path stays stable across updates (materialized sandbox profiles
-# embed its path). --omit=dev skips dev tooling; --omit=peer skips the
-# never-executed pi that pi-sandbox declare as peers — at
-# runtime pi's loader aliases those imports to the running (vendored) pi, so
-# peers are literally "provided by the environment" here.
+# embed its path). Production installs omit dev tools and optional peer packages;
+# all runtime dependencies are declared directly.
 PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
 DIST_NEW="$PION_DIST_DIR.new"
 DIST_OLD="$PION_DIST_DIR.old"
@@ -97,9 +95,17 @@ fi
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$DIST_NEW/BUILD_INFO"
 
+# Validate the actual production dependency layout before touching the old runtime.
+"$DIST_NEW/node_modules/.bin/pi" --version
+"$DIST_NEW/node_modules/.bin/context" --version
+node "$DIST_NEW/bin/check-runtime.mjs"
+
 [ -d "$PION_DIST_DIR" ] && mv "$PION_DIST_DIR" "$DIST_OLD"
-mv "$DIST_NEW" "$PION_DIST_DIR"
-rm -rf "$DIST_OLD"
+if ! mv "$DIST_NEW" "$PION_DIST_DIR"; then
+  [ ! -d "$DIST_OLD" ] || mv "$DIST_OLD" "$PION_DIST_DIR"
+  exit 1
+fi
+# Retain .old through final checks so an interrupted install stays recoverable.
 
 echo "==> Linking pion + pion-context into $BIN_DIR"
 mkdir -p "$BIN_DIR"
@@ -275,7 +281,7 @@ echo "==> Sanity checks"
 "$PION_DIST_DIR/node_modules/.bin/pi" --version
 "$CONTEXT_BIN" --version
 "$BIN_DIR/pion" --version
-cat "$PION_DIST_DIR/BUILD_INFO"
+rm -rf "$DIST_OLD"
 
 echo "==> Done. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
 echo "    (any pi/context you have via npm or brew stays untouched — pion runs its own pinned copies)"

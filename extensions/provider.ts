@@ -47,7 +47,7 @@ async function fetchJson(url: string, key: string | undefined): Promise<unknown>
   try {
     const headers: Record<string, string> = {};
     if (key) headers.Authorization = `Bearer ${key}`;
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(3000) });
+    const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
     if (res.ok) return await res.json();
     if (res.status === 401 || res.status === 403) console.error(`Pion: model discovery authentication rejected (${new URL(url).host}); check auth.json and restart.`);
   } catch {

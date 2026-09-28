@@ -14,12 +14,12 @@ process.chdir(cwd);
 process.env.PI_CODING_AGENT_DIR = agent;
 process.env.PI_OFFLINE = '1';
 const load = p => import(pathToFileURL(join(root, p)).href);
-const { SandboxManager } = await load('node_modules/@carderne/sandbox-runtime/dist/index.js');
-const { sandboxState } = await load('lib/sandbox-state.mjs');
-const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv };
+const { sandboxState, sandboxManager: SandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
+const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, updateConfig: SandboxManager.updateConfig, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv };
 let failInit = true;
 SandboxManager.initialize = async () => { if (failInit) throw new Error('injected initialization failure'); };
 SandboxManager.reset = async () => {};
+SandboxManager.updateConfig = () => {};
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const { applyMode } = await load('lib/mode.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
@@ -50,14 +50,18 @@ const read = createReadToolDefinition(cwd), write = createWriteToolDefinition(cw
 after(() => { Object.assign(SandboxManager, originals); process.chdir(priorCwd); rmSync(temp, { recursive: true, force: true }); });
 
 test('initialization failure blocks actual registered bash and all tools; retry recovers', async () => {
-  await assert.rejects(start, /blocked/);
+  await assert.rejects(start, /injected/);
   assert.equal(sandboxState.ready, false);
+  const userBash = await ext('sandbox.ts').handlers.get('user_bash')[0]({}, ctx);
+  assert.equal(userBash.result.exitCode, 1);
+  assert.equal(userBash.operations, undefined);
   assert.equal((await call('bash', { command: 'true' }))?.block, true);
   assert.throws(() => ext('sandbox.ts').tools.get('bash').definition.execute('test', { command: 'touch SHOULD_NOT_EXIST' }, undefined, undefined, ctx), /blocked/);
   assert.equal(loaded.extensions.some(e => e.commands.has('sandbox-disable')), false);
   failInit = false;
   await start();
   assert.equal(sandboxState.ready, true);
+  assert.equal((await call('powershell', { command: 'Write-Output unsafe' }))?.block, true);
   await start(); // /new and session switches must not falsely mark it unavailable.
   assert.equal(sandboxState.ready, true);
 });
@@ -122,9 +126,10 @@ test('partial/truncated/stale reads cannot authorize a full replacement; complet
   assert.equal((await call('write', { path, content: 'replacement' }))?.block, true);
 });
 
-test('failed reinitialization invalidates execution even when upstream swallows the error', async () => {
-  await SandboxManager.reset(); failInit = true;
-  await assert.rejects(() => SandboxManager.initialize({}), /injected/);
+test('failed reinitialization invalidates execution', async () => {
+  await stopSandbox(); failInit = true;
+  await assert.rejects(() => startSandbox({}), /injected/);
   assert.equal((await call('bash', { command: 'true' }))?.block, true);
-  await assert.rejects(async () => SandboxManager.wrapWithSandbox('true'), /blocked/);
+  const { runSandboxed } = await load('lib/sandbox-exec.mjs');
+  await assert.rejects(() => runSandboxed('true', cwd, { onData() {} }), /blocked/);
 });

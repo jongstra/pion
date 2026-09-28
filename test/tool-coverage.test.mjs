@@ -1,7 +1,7 @@
 // Every built-in tool pi ships must be accounted for by name, because pi
 // grows tools between releases and Pion's guard list is written by hand.
 // pi 0.85 adds `powershell`, which the 0.80.x line does not have, and a bump
-// that lands it unlisted is a silent hole: it is a SHELL, and pi-sandbox wraps
+// that lands it unlisted is a silent hole: it is a SHELL, and Pion wraps
 // `bash` only. `glob` belongs to pi's separate harness tool set rather than
 // the coding agent's built-ins, and is guarded pre-emptively in case that
 // changes.
@@ -25,7 +25,7 @@ const { allToolNames } = await import(
 /**
  * Pion's verdict on each built-in tool:
  *   guarded   — takes a filesystem path; extensions/guard.ts gates it.
- *   sandboxed — runs through pi-sandbox's OS wrap instead.
+ *   sandboxed — runs through Pion's OS wrap instead.
  *   excluded  — never enabled; the launcher passes --exclude-tools.
  * @param {string} name
  */

@@ -6,7 +6,7 @@
 // loader, autocomplete provider, and editor from the pinned devDependency.
 // These exist because the behavior depends on pi internals (popup lifecycle,
 // apply semantics): a pi pin bump must re-verify them. They deliberately do
-// NOT emit session_start through the full extension set — pi-sandbox would
+// NOT emit session_start through the full extension set — Pion would
 // initialize the real OS sandbox; instead each extension's handlers are
 // invoked directly with stub contexts.
 import { test } from "node:test";
@@ -184,7 +184,7 @@ test("guard: leaves ordinary paths and ungated tools alone", async () => {
 });
 
 test("guard: fails closed when there is no UI to ask", async () => {
-  const res = await fireToolCall("read", { path: "~/.ssh/id_rsa" });
+  const res = await fireToolCall("read", { path: "~/.npmrc" });
   assert.equal(res?.block, true);
   assert.match(res.reason, /failing closed/, "a UI-less mode must refuse, never silently allow");
 });
@@ -192,18 +192,18 @@ test("guard: fails closed when there is no UI to ask", async () => {
 test("guard: a session allowance covers one tool only, never a second one", async () => {
   const asked = [];
   const ui = { confirm: async (t) => (asked.push(t), true) };
-  assert.equal(await fireToolCall("read", { path: "~/.aws/credentials" }, ui), undefined, "user allowed the read");
-  assert.equal(await fireToolCall("read", { path: "~/.aws/credentials" }, ui), undefined, "still allowed");
+  assert.equal(await fireToolCall("read", { path: "~/.npmrc" }, ui), undefined, "user allowed the read");
+  assert.equal(await fireToolCall("read", { path: "~/.npmrc" }, ui), undefined, "still allowed");
   assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
-  await fireToolCall("write", { path: "~/.aws/credentials" }, ui);
+  await fireToolCall("write", { path: "~/.npmrc" }, ui);
   assert.equal(asked.length, 2, "allowing a read must not silently allow a write to the same file");
 });
 
 test("guard: a refused prompt blocks and is not remembered as an allowance", async () => {
   let asked = 0;
   const ui = { confirm: async () => (asked++, false) };
-  assert.equal((await fireToolCall("read", { path: "~/.gnupg/secring" }, ui))?.block, true);
-  assert.equal((await fireToolCall("read", { path: "~/.gnupg/secring" }, ui))?.block, true);
+  assert.equal((await fireToolCall("read", { path: "~/.pion-test/secrets.pem" }, ui))?.block, true);
+  assert.equal((await fireToolCall("read", { path: "~/.pion-test/secrets.pem" }, ui))?.block, true);
   assert.equal(asked, 2, "a refusal must be asked again, not cached as denial-forever");
 });
 

@@ -1,9 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { normalizeToolPath, resolveToolPath, agentDirectory } from "../lib/paths.mjs";
-import { GUARDED_TOOLS, canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
+import { GUARDED_TOOLS, canonicalKey, isSecretPath, resolveGuardMode, matchesDeniedPath } from "../lib/guard.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { getMode } from "../lib/mode.mjs";
+import { effectivePolicy } from "../lib/policy.mjs";
 import { readPolicy } from "../lib/settings.mjs";
 
 export default function (pi: ExtensionAPI) {
@@ -11,13 +12,8 @@ export default function (pi: ExtensionAPI) {
   // Keyed by tool + path: allowing a read must not silently allow a later write.
   const sessionAllowed = new Set<string>();
 
-  // bash is covered by the OS sandbox layer; every tool listed in
-  // GUARDED_TOOLS takes a filesystem path and runs unsandboxed in the host
-  // process, so all of them are gated here — including the search tools
-  // (grep/find/ls), which can surface secret file contents or listings.
-  // The list lives in lib/guard.mjs and test/tool-coverage.test.mjs checks it
-  // against pi's own allToolNames, so a pin bump that adds a tool fails there
-  // rather than quietly leaving it unguarded.
+  // Direct path checks cover all file tools; recursive search adds per-entry
+  // exclusions in search.ts. Bash is covered by the OS sandbox.
   const guardedTools = new Set(GUARDED_TOOLS);
 
   pi.on("tool_call", async (event, ctx) => {
@@ -26,7 +22,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (!guardedTools.has(event.toolName)) return;
     // grep/find/ls default to cwd when `path` is omitted — nothing explicit
-    // to check then (recursive traversal is a documented limitation).
+    // to check here; sandbox.ts checks the root and search.ts excludes descendants.
     // pi's coding-agent tools name it `path`; its harness/beta variants use
     // `file_path`, and pi's own renderers already read either. Accepting both
     // costs nothing and means a tool set that switches naming cannot walk
@@ -50,6 +46,12 @@ export default function (pi: ExtensionAPI) {
       if (typeof input.file_path === "string") input.file_path = normalized;
     } catch {
       return { block: true, reason: "Pion: cannot safely resolve this file path." };
+    }
+    const config = effectivePolicy(ctx.cwd);
+    const writing = event.toolName === 'write' || event.toolName === 'edit';
+    const denies = writing ? config.filesystem.denyWrite : config.filesystem.denyRead;
+    if (matchesDeniedPath(path, ctx.cwd, denies)) {
+      return { block: true, reason: 'Pion: file access denied by filesystem policy.' };
     }
     if (!isSecretPath(path, ctx.cwd) && !isSecretPath(normalized, ctx.cwd)) return;
 
