@@ -41,8 +41,8 @@ test("OS layer denies pure credential files but keeps npm's mixed config readabl
 test("every OS-layer secret deny entry is also tool-layer guarded (lists must not drift)", () => {
   const fs = baseProfile("restricted", org).filesystem;
   const isConfigProtection = (/** @type {string} */ e) =>
-    e.startsWith(".pi/") || e.startsWith("~/.pi/") || e === agentDirectory() ||
-    ["~/.context", "~/.agents", ".agents"].includes(e) || existsSync(`${e}/org-config.json`);
+    e === ".pi" || e.startsWith(".pi/") || e.startsWith("~/.pi/") || e === agentDirectory() ||
+    ["~/.context", "~/.agents", ".agents", "~/.bashrc", "~/.bash_profile", "~/.zshrc", "~/.zprofile", "~/.profile", "~/.gitconfig", "~/.config/git/config", "~/.ripgreprc", "~/.mcp.json"].includes(e) || existsSync(`${e}/org-config.json`);
   for (const entry of fs.denyRead) {
     assert.ok(SECRET_PATTERNS.includes(entry) || entry === agentDirectory(), `denyRead "${entry}" missing from SECRET_PATTERNS`);
   }
@@ -65,7 +65,7 @@ test("closed profile has org domains only — the locked-down baseline", () => {
   assert.equal(p.enabled, true);
   assert.ok(!p.network.allowedDomains.includes("duckduckgo.com"));
   assert.ok(!p.network.allowedDomains.includes("*"));
-  assert.ok(p.filesystem.denyWrite.includes(".pi/sandbox.json"));
+  assert.ok(p.filesystem.denyWrite.includes(".pi"));
   assert.ok(p.filesystem.denyRead.includes("~/.ssh"));
 });
 
@@ -110,7 +110,7 @@ test("reconcile never shrinks deny lists (grant-erasure defense)", () => {
   damaged.filesystem.denyWrite = []; // simulates upstream grant writing denyWrite: []
   const fixed = reconcileSandbox(damaged, "restricted", org);
   assert.ok(fixed.filesystem.denyWrite.includes(".env"));
-  assert.ok(fixed.filesystem.denyWrite.includes(".pi/sandbox.json"));
+  assert.ok(fixed.filesystem.denyWrite.includes(".pi"));
 });
 
 // bwrap can't mount over a symlink final component ("Can't mount tmpfs on
@@ -139,7 +139,7 @@ test("resolveProfileSymlinks rewrites symlinked entries to realpath (WSL2 bwrap 
   assert.ok(dr.includes(".env.*"));
   assert.ok(p.filesystem.denyWrite.includes("*id_rsa*"));
   assert.ok(p.filesystem.allowRead.includes("."));
-  assert.ok(p.filesystem.denyWrite.includes(".pi/sandbox.json"));
+  assert.ok(p.filesystem.denyWrite.includes(".pi"));
   // Idempotent: resolving an already-resolved profile changes nothing, so
   // applyMode's stringify comparison stays quiescent across launches.
   assert.deepEqual(resolveProfileSymlinks(p, { realpath, home, platform: "linux" }), p);

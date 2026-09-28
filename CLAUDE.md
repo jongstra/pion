@@ -15,9 +15,10 @@ modes fall back to closed (fail-safe).
 
 ## Commands
 
-- `npm install` — needed once in a fresh checkout (dev deps include the pinned pi).
+- `npm ci` — clean install of pinned runtime packages and development tools;
+  also applies the checked sandbox policy patch.
 - `npm test` — full suite (lib units + `test/extension-ux.test.mjs`, which
-  drives the REAL pi loader/provider/editor from the pinned devDependency).
+  drives the REAL pi loader/provider/editor from the pinned dependency).
 - `npx tsc --noEmit` — typecheck. Run it bare: piping through `tail`/`grep`
   masks the exit code (this has shipped a type error before).
 - `npm run adversarial` — OS-sandbox acceptance drills. Only meaningful on a
@@ -94,6 +95,18 @@ modes fall back to closed (fail-safe).
   and native permission dialogs. `lib/sandbox-policy.mjs` retains attribution
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
+- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs`. It removes
+  the Linux/macOS automatic project-dotfile deny additions from runtime 0.0.72;
+  explicit Pion policy remains. Version and whole-file hashes must match.
+  `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
+  never loosen the hash check to make an unknown package pass. Home config is
+  write-protected, generic project dotfiles are editable, and `.pi` is protected
+  as a directory. Runtime config omits redundant descendant deny mounts, even
+  when old saved profiles retain those entries. Creation time is not trust.
+  Linux skips absent read-denied paths when building a command's mounts; a
+  host process creating such a path mid-command is not covered until the next
+  command. Do not describe the between-command credential test as continuous
+  protection. Existing masked directories cover newly created contents.
 - **`AuthStorage` is gone as of pi 0.80.8.** `extensions/provider.ts` uses the
   documented replacement, `readStoredCredential()`, which defaults to
   `getAgentDir()/auth.json` and therefore honors `PI_CODING_AGENT_DIR`. The
@@ -139,7 +152,7 @@ modes fall back to closed (fail-safe).
      are not OS-enforced on Linux** — bwrap denies by mounting over concrete
      paths, and a glob names none, so bash can create AND overwrite matching
      files (verified empirically; macOS compiles them to Seatbelt regex and
-     blocks both). Concrete entries (`.env`, `.pi/*.json`) hold. Mitigations:
+     blocks both). Concrete entries (`.env`, the `.pi` directory) hold. Mitigations:
      guard.ts/write-guard cover pi's own tools; egress allowlist gates exfil.
      Possible hardening (not done): expand globs to existing matches when
      applyMode materializes the per-repo profile.
@@ -177,9 +190,15 @@ modes fall back to closed (fail-safe).
 - `lib/sandbox-state.mjs` owns the manager and completed initialization state
   shared across ESM/jiti through a global symbol. No singleton monkey patches.
   `lib/sandbox-exec.mjs` is the only agent subprocess entry point: fixed shell,
-  sanitized environment, abort/timeout handling and mount cleanup.
+  sanitized environment, abort/timeout handling and mount cleanup. Every successful
+  wrap must release exactly one cleanup count, including spawn failures; the
+  runtime unwinds failed wraps itself, so never double-clean them.
 - `lib/policy.mjs` computes effective policy for tools, shell and web; denies
   survive grants. Retractions become network denials, including in open mode.
+  Closed mode suspends saved/session domain exceptions without deleting them;
+  only organization domains reach the runtime. `/sandbox-revoke` removes exact
+  exceptions and refreshes this session. Persistent grants are not duplicated
+  into session allowances.
 - `extensions/search.ts` overrides recursive search. Required exclusions must
   follow user globs and match literal punctuation as well as nested secrets.
 - Model streams use async-local transport scoping to reject HTTP redirects;

@@ -32,8 +32,9 @@
     "test": "node --test 'test/*.test.mjs'",
     "check": "tsc --noEmit",
     "adversarial": "node test/adversarial.mjs && node test/sandbox-acceptance.mjs && node test/launcher-acceptance.mjs",
-    "test:security": "node --test test/security-integration.test.mjs test/model-policy.test.mjs test/model-redirect.test.mjs test/policy.test.mjs test/hardening.test.mjs test/sandbox-policy.test.mjs test/grant-regression.test.mjs",
-    "test:release": "npm run check && npm test && PION_REQUIRE_OS_SANDBOX=1 npm run adversarial"
+    "test:security": "node --test test/security-integration.test.mjs test/model-policy.test.mjs test/model-redirect.test.mjs test/policy.test.mjs test/hardening.test.mjs test/sandbox-policy.test.mjs test/grant-regression.test.mjs test/sandbox-patch.test.mjs test/sandbox-exec.test.mjs",
+    "test:release": "npm run check && npm test && PION_REQUIRE_OS_SANDBOX=1 npm run adversarial",
+    "postinstall": "node lib/sandbox-patch.mjs"
   },
   "dependencies": {
     "@carderne/sandbox-runtime": "0.0.72",

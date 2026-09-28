@@ -17,13 +17,18 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     assert.ok(matchesPattern('real/a?.txt', ['real/*?.txt'], root));
     assert.equal(matchesPattern('real/ab.txt', ['real/*?.txt'], root), false);
     assert.ok(matchesPattern('real/new', ['/'], root));
-    const config = effectivePolicy(root);
+    const config = { ...effectivePolicy(root), mode: /** @type {const} */ ('restricted') };
+    // Older installations retain per-file entries; these must not become
+    // mounts beneath the already protected .pi directory.
+    config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions');
     const allowances = { domains: ['added.example'], readPaths: [], writePaths: [join(root, 'link')] };
     for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
       const runtime = buildRuntimeConfig(config, allowances, root, platform);
       assert.ok(runtime.filesystem.allowRead?.includes(join(root, 'real')));
       assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
       assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.env')));
+      assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.pi')));
+      assert.equal(runtime.filesystem.denyWrite.some(p => p.startsWith(join(root, '.pi') + '/')), false);
       assert.ok(runtime.network.allowedDomains.includes('added.example'));
       assert.equal(runtime.filesystem.allowRead?.some(p => p.endsWith('/vendor/seccomp')), platform === 'linux');
     }

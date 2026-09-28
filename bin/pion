@@ -31,8 +31,8 @@ case "${1:-}" in
   --version|-v) node -e 'const fs=require("fs"),p=process.argv[1]; console.log("Pion "+JSON.parse(fs.readFileSync(p+"/package.json")).version+" (Pi "+JSON.parse(fs.readFileSync(p+"/node_modules/@earendil-works/pi-coding-agent/package.json")).version+")")' "$PION_DIR"; [ ! -f "$PION_DIR/BUILD_INFO" ] || cat "$PION_DIR/BUILD_INFO"; exit 0 ;;
 esac
 
-# Preflight: the sandbox engine needs these binaries. Without them Pion
-# fails OPEN (the session would continue unsandboxed), so refuse to start.
+# Preflight: report missing sandbox binaries before starting Pi. Runtime
+# initialization also fails closed if isolation cannot be established.
 MISSING=""
 command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
 if [ "$(uname -s)" = "Linux" ]; then
@@ -102,7 +102,7 @@ PION_DIR="$PION_DIR" PION_SETTINGS_PATH="$PION_AGENT_DIR/settings.json" node --i
   }
 ' 2>&1 || true
 
-# Reconcile the global restricted sandbox profile on every launch (seeds it
+# Reconcile the global closed sandbox profile on every launch (seeds it
 # when absent). New org deny entries propagate to existing installs; extras a
 # user granted are preserved — the same monotonic merge applyMode uses for
 # project profiles. Paths go in via env, not string interpolation, so checkout

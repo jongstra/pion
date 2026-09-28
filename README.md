@@ -140,8 +140,10 @@ another destination.
 
 Run `npm run test:release` on **both macOS and Linux** before release. It runs
 types, tests and the real OS suite; unavailable OS isolation is a failure.
-CI runs this gate from a clean install on macOS and Linux, on Node 22.19 and
-24, then checks the production dependency layout. The registered-tool acceptance
+GitLab CI runs this gate on Linux with Node 22.19 and 24, then checks the
+production dependency layout. macOS verification runs locally. The Linux job
+requires a runner that permits Bubblewrap user namespaces; it fails rather than
+skipping sandbox checks when isolation is unavailable. The registered-tool acceptance
 suite also tests project shells, inherited credentials and recursive searches.
 A loopback-only launcher test verifies an authorized model response without
 using an external LLM or real credentials.
@@ -366,8 +368,8 @@ sensitive work; `open`'s `*` gives that up deliberately. A few honest limits
 once you're reaching out: `git push` needs an HTTPS token via env/helper (SSH
 keys and `~/.git-credentials` are denyRead); `apt`-style system installs won't
 work (they need root and write outside the sandbox); and in `restricted`, a
-tool that fetches a domain *not* on the curated list fails closed with no
-prompt — add the domain (see below) rather than expecting a prompt.
+tool that discovers a blocked domain internally can fail without a prompt.
+Use `/sandbox-allow domain <host>` in restricted mode, then retry.
 
 - **`/mode`** shows the current mode; **`/mode closed|restricted|open`**
   switches. Entering `restricted` or `open` asks for confirmation (`open`'s is
@@ -381,12 +383,16 @@ prompt — add the domain (see below) rather than expecting a prompt.
   same conversation. (If the session had no messages yet, you get a fresh one
   with your current `settings.json` defaults.)
 
-One-off access to a specific URL doesn't need a mode switch: when the agent
+In restricted mode, one-off access to a specific URL can be granted: when the agent
 runs a command that literally names a URL (e.g. `curl https://host/…`), the
 sandbox asks whether to allow that domain. (Tools that reach a domain
 *internally*, like a package install against a non-allowlisted registry, don't
 name a URL in the command, so they're blocked with no prompt — allowlist the
-domain, below, or do the fetch in plain `pi`.)
+domain with `/sandbox-allow domain <host>` and retry.)
+Closed mode suspends all domain exceptions, including saved ones, and does not
+offer domain grants. Switch to restricted mode to use them. Configured model
+endpoints retain their separate model-authorization rules. Explicit network
+denials win in every mode.
 
 ### Adding allowed domains by hand
 
@@ -419,12 +425,22 @@ does not parse at all (a stray trailing comma) cannot be repaired, so it is
 rebuilt from the base profile and **everything you added is lost** — the
 launcher prints a notice saying so. Neither case can weaken the profile, and
 neither stops Pion from starting.
-A domain added here is reachable in **every** mode, including `closed`; for a
-domain that should only be reachable in `restricted`/`open`, add it to
-`openModeExtraDomains` in `org-config.json` instead. Per-repo instead of
-global? Choose **"Allow for this project"** at the sandbox prompt, or edit that
-repo's `.pi/sandbox.json` the same way. (`"*"` is a valid entry and means "all
-domains" — the same thing `open` mode adds.)
+Saved domain exceptions apply in **restricted/open** and are suspended in
+**closed** without being deleted. For a host that must be reachable while
+closed, add it to the organization `restrictedDomains` list. For a project-only
+exception, choose "Allow for this project" or edit `.pi/sandbox.json`.
+Use `/mode open` for unrestricted domains; a `*` exception cannot bypass that
+mode's confirmation and organization policy.
+
+`/sandbox` lists effective domains, denials, and session/project/global
+exceptions. Remove a saved or session exception with, for example:
+
+    /sandbox-revoke project domain example.com
+    /sandbox-revoke session write /absolute/path
+
+Revocation removes that exact rule in that scope. Organization rules and other
+matching grants still apply. Restart other running sessions after revoking a
+saved grant; their existing sandbox policy is not updated automatically.
 
 ### Secret files: prompt by default, hard-block by policy
 
@@ -452,6 +468,34 @@ The allowlist is maintained in `lib/sandbox-exec.mjs`.
 For a shell write blocked outside the allowed directories, use
 `/sandbox-allow write <path>` and retry the command. Pion does not automatically
 rerun a partially executed shell command after granting access.
+
+### Project dotfiles and Linux sandbox artifacts
+
+Ordinary project configuration such as `.bashrc`, `.gitconfig`, `.ripgreprc`
+and `.mcp.json` can be created and edited like other project files. Pion does
+not manufacture those names as sandbox mount points. A file's creation time
+never grants access: credential rules apply to files discovered after startup
+too. On Linux, mounts are rebuilt for each command; see the creation-time limit
+below. Home shell/Git configuration is protected from writes,
+and the entire project `.pi/` directory is read-only to the agent (including
+future policy and extension files). Explicit user/org denials still apply.
+
+The runtime hardcodes generic project-dotfile denials, so `npm install`/`npm ci`
+applies two small, version- and SHA-256-checked edits via
+`lib/sandbox-patch.mjs`. They remove only the automatic deny-list additions on
+Linux/macOS; Pion supplies the explicit policy. Startup refuses an unpatched or
+unexpected runtime. Do not use `--ignore-scripts` unless you subsequently run
+`node lib/sandbox-patch.mjs`. Runtime upgrades must review this patch; no new
+patching dependency or runtime fork is required.
+
+Linux can still create temporary mount points for explicit denied paths that
+do not exist. Redundant child rules under protected directories are omitted,
+so older profiles listing individual `.pi/` files do not create extra artifacts.
+Pion cleans remaining mount points after commands settle, including failed
+starts, cancellation and timeouts. Cleanup waits for overlapping commands in
+the same session. A hard kill can still leave artifacts; do not bulk-delete
+empty dotfiles. Tests inspect discovery output during execution as well as
+checking for leftovers afterward.
 
 ### Extension loading is closed-world
 
@@ -673,7 +717,7 @@ mounting over concrete paths, so the glob entries in the profile
 (`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …) are not OS-enforceable — a shell
 command can create or overwrite files matching those patterns inside the
 project (verified on WSL2; macOS compiles the same globs to Seatbelt regex
-rules and blocks both). Concrete-path denies (`.env`, `.pi/*.json`) are
+rules and blocks both). Concrete-path denies (`.env`, the `.pi/` directory) are
 enforced on both platforms. The agent's own write/edit tools remain gated by
 Pion's guards regardless, and exfiltration still has to cross the network
 allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
@@ -695,6 +739,14 @@ from bash. The `*.pem`/`*.key`-style name patterns are deliberately
 that read their own certificates — so a shell command can read key files
 that live outside the denied directories. Corollary for sensitive work: keep
 live secrets out of working trees and inside the denied regions.
+
+**Linux files appearing during a command:** Bubblewrap mounts are established
+when each command starts. An absent read-denied path is skipped until it exists
+at a later command's setup; a secret created there by another host process
+during an already running command may therefore be readable by that command.
+Existing masked directories cover new contents too. The regression test creates
+a credential between commands; it does not establish continuous protection for
+initially absent paths. The direct file tools check policy on each access.
 
 **Symlinked dotdirs (WSL2) are denied via their realpath:** bwrap cannot
 mount over a path whose final component is a symlink — on WSL2 setups where
@@ -770,6 +822,14 @@ rules and session/project/global grants, and abort after ten minutes. Persistent
 grants show their destination and require confirmation. Re-run the full release
 gate for Pi or sandbox runtime updates. `install.sh` validates the staged runtime
 before replacing the old one.
+
+The runtime policy patch must also be reviewed when updating sandbox-runtime:
+inspect the new upstream deny-list behavior, update the two reviewed edits and
+hashes in `lib/sandbox-patch.mjs`, then run clean development and production
+installs and `npm run test:release` on macOS and Linux. Do not simply regenerate
+hashes to bypass a mismatch. Agent instruction templates are only seeded on a
+fresh installation; merge changes to `templates/agent/AGENTS.md` into an existing
+`~/.pion/agent/AGENTS.md` manually if desired.
 
 **LM Studio is the default test backend for now.** The scaffolded config
 points `pion` at a local [LM Studio](https://lmstudio.ai) server

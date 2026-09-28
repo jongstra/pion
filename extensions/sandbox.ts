@@ -1,12 +1,12 @@
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
-import { effectivePolicy, saveGrant } from '../lib/policy.mjs';
+import { effectivePolicy, saveGrant, revokeGrant } from '../lib/policy.mjs';
 import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, matchesPattern, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
-import { promptPermission } from '../lib/permissions.mjs';
+import { promptPermission, formatPermissions } from '../lib/permissions.mjs';
 
 export default function (pi: ExtensionAPI) {
   const allowances: import('../lib/sandbox-policy.mjs').SessionAllowances = { domains: [], readPaths: [], writePaths: [] };
@@ -27,6 +27,10 @@ export default function (pi: ExtensionAPI) {
 
   async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext) {
     const config = effectivePolicy(ctx.cwd);
+    if (kind === 'domain' && config.mode === 'closed') {
+      ctx.ui.notify('Closed mode allows only organization domains. Use /mode restricted to request an exception.', 'warning');
+      return false;
+    }
     const denied = kind === 'domain'
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
       : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : config.filesystem.denyWrite);
@@ -35,9 +39,13 @@ export default function (pi: ExtensionAPI) {
     if (choice.action === 'abort') return false;
     // A broad human grant never removes a deny; the runtime checks denies first.
     const value = kind === 'domain' ? choice.value.toLowerCase() : resolveToolPath(choice.value, ctx.cwd);
+    if (kind === 'domain' && value === '*' && config.mode !== 'open') {
+      ctx.ui.notify('Use /mode open to allow all domains.', 'warning');
+      return false;
+    }
     if (choice.action !== 'session') saveGrant(ctx.cwd, choice.action, kind, value);
     const entries = kind === 'domain' ? allowances.domains : kind === 'read' ? allowances.readPaths : allowances.writePaths;
-    if (!entries.includes(value)) entries.push(value);
+    if (choice.action === 'session' && !entries.includes(value)) entries.push(value);
     await refresh(ctx);
     return true;
   }
@@ -50,7 +58,8 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName === 'bash') {
         for (const domain of extractDomainsFromCommand(String(event.input.command))) {
           if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error('Domain denied by policy');
-          if (![...config.network.allowedDomains, ...allowances.domains].some(p => domainMatches(domain, p)) && !await grant('domain', domain, ctx)) {
+          const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+          if (!allowed.some(p => domainMatches(domain, p)) && !await grant('domain', domain, ctx)) {
             throw new Error('Network access was not granted');
           }
         }
@@ -68,7 +77,20 @@ export default function (pi: ExtensionAPI) {
     } catch (error) { return { block: true, reason: `Pion: ${String(error)}` }; }
   });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
-    ctx.ui.notify(JSON.stringify(effectivePolicy(ctx.cwd), null, 2), 'info');
+    ctx.ui.notify(formatPermissions(ctx.cwd, allowances), 'info');
+  } });
+  pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
+    const [scope, kind, ...parts] = args.trim().split(/\s+/);
+    if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
+      ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>', 'error'); return;
+    }
+    const value = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
+    if (scope === 'session') {
+      const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
+      allowances[key] = allowances[key].filter(entry => entry !== value);
+    } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', parts.join(' '));
+    await refresh(ctx);
+    ctx.ui.notify('Exception removed. Base policy and other scopes still apply; use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
   } });
   pi.registerCommand('sandbox-enable', { description: 'Retry sandbox initialization', handler: async (_args, ctx) => {
     await refresh(ctx); ctx.ui.notify('Sandbox ready', 'info');

@@ -70,7 +70,7 @@ export default function (pi: ExtensionAPI) {
       const current = getMode(ctx.cwd);
 
       if (!target) {
-        ctx.ui.notify(`Pion mode for this repo: ${current}`, "info");
+        ctx.ui.notify(`Pion mode for this repo: ${current}. Use /sandbox to see domains and exceptions.`, "info");
         return;
       }
       if (target !== "closed" && target !== "restricted" && target !== "open") {
@@ -85,13 +85,13 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("Open mode is forbidden for this repo (.pi/policy.json).", "error");
         return;
       }
-      // Confirm when opening the network up (closed is always safe to enter).
+      // Confirm when opening the network up (closed suspends domain exceptions).
       if (target === "restricted") {
         const ok = await ctx.ui.confirm(
           "Switch this repo to restricted mode?",
           "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +
             "dev/data domains (GitHub, GitLab, PyPI, Hugging Face, Google Drive, …).\n" +
-            "Fetched web content is untrusted input; bash gating stays active.\n" +
+            "Saved domain exceptions also apply. New domains require permission.\n" +
             "Quick pi restart — your session resumes. Persists for this repo.",
         );
         if (!ok) return;
@@ -108,6 +108,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       applyModeReporting(ctx, target);
+      if (target === 'closed') ctx.ui.notify('Domain exceptions are suspended in closed mode. Saved exceptions resume in restricted/open mode.', 'info');
       setStatus(ctx, target);
       // Search tools load/unload only when crossing the closed boundary.
       const searchNote =

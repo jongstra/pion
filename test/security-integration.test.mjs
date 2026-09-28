@@ -17,9 +17,10 @@ const load = p => import(pathToFileURL(join(root, p)).href);
 const { sandboxState, sandboxManager: SandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
 const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, updateConfig: SandboxManager.updateConfig, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv };
 let failInit = true;
+let runtimeConfig;
 SandboxManager.initialize = async () => { if (failInit) throw new Error('injected initialization failure'); };
 SandboxManager.reset = async () => {};
-SandboxManager.updateConfig = () => {};
+SandboxManager.updateConfig = config => { runtimeConfig = config; };
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const { applyMode } = await load('lib/mode.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
@@ -124,6 +125,32 @@ test('partial/truncated/stale reads cannot authorize a full replacement; complet
   const trimmed = await result('read', full, r.content, r.details);
   assert.ok(trimmed.content[0].text.length < 50000);
   assert.equal((await call('write', { path, content: 'replacement' }))?.block, true);
+});
+
+test('domain exceptions obey modes and persistent revocation leaves no session grant', async () => {
+  let prompts = 0;
+  let choice = 'Allow for this session';
+  ctx.hasUI = true;
+  ctx.ui.select = async () => { prompts++; return choice; };
+  ctx.ui.confirm = async () => true;
+  const commands = ext('sandbox.ts').commands;
+  try {
+    applyMode(cwd, 'closed');
+    assert.equal((await call('bash', { command: 'curl https://extra.example/test' }))?.block, true);
+    assert.equal(prompts, 0, 'closed mode must not offer domain grants');
+    applyMode(cwd, 'restricted');
+    assert.equal(await call('bash', { command: 'curl https://extra.example/test' }), undefined);
+    assert.ok(runtimeConfig.network.allowedDomains.includes('extra.example'));
+    await commands.get('sandbox-revoke').handler('session domain extra.example', ctx);
+    assert.equal(runtimeConfig.network.allowedDomains.includes('extra.example'), false);
+    choice = 'Allow for this project';
+    await commands.get('sandbox-allow').handler('domain saved.example', ctx);
+    assert.ok(runtimeConfig.network.allowedDomains.includes('saved.example'));
+    await commands.get('sandbox-revoke').handler('project domain saved.example', ctx);
+    assert.equal(runtimeConfig.network.allowedDomains.includes('saved.example'), false);
+    await commands.get('sandbox-allow').handler('domain *', ctx);
+    assert.equal(runtimeConfig.network.allowedDomains.includes('*'), false);
+  } finally { ctx.hasUI = false; }
 });
 
 test('failed reinitialization invalidates execution', async () => {

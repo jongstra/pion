@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { realpathSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectivePolicy, saveGrant } from '../lib/policy.mjs';
+import { effectivePolicy, saveGrant, revokeGrant } from '../lib/policy.mjs';
+import { applyMode } from '../lib/mode.mjs';
+import { buildRuntimeConfig } from '../lib/sandbox-policy.mjs';
+import { formatPermissions } from '../lib/permissions.mjs';
 import { readJson, writeJson } from '../lib/settings.mjs';
 
 test('actual project/global grants preserve mandatory and custom denies', () => {
@@ -20,9 +23,33 @@ test('actual project/global grants preserve mandatory and custom denies', () => 
       assert.ok(readJson(file, {}).network.allowedDomains.includes('example.com'));
       const policy = effectivePolicy(root);
       assert.ok(policy.filesystem.allowWrite.includes(join(root, 'granted')));
-      for (const rule of ['.env', '.pi/sandbox.json', '/custom-locked']) assert.ok(policy.filesystem.denyWrite.includes(rule));
+      for (const rule of ['.env', '.pi', '/custom-locked']) assert.ok(policy.filesystem.denyWrite.includes(rule));
       assert.ok(policy.filesystem.denyRead.includes('/custom-secret'));
     }
+    const session = { domains: ['session.example'], readPaths: [], writePaths: [] };
+    for (const mode of /** @type {const} */ (['restricted', 'closed', 'open', 'closed', 'restricted'])) {
+      applyMode(root, mode);
+      const policy = effectivePolicy(root);
+      assert.equal(policy.network.allowedDomains.includes('example.com'), mode !== 'closed');
+      assert.equal(buildRuntimeConfig(policy, session, root).network.allowedDomains.includes('session.example'), mode !== 'closed');
+      const allowed = formatPermissions(root, session).split('\n').find(line => line.startsWith('Allowed:'));
+      assert.equal(allowed?.includes('session.example'), mode !== 'closed');
+    }
+    applyMode(root, 'closed');
+    const view = formatPermissions(root, session);
+    assert.match(view, /suspended/);
+    assert.match(view, /example.com/);
+    assert.match(view, /session.example/);
+    revokeGrant(root, 'project', 'domain', 'EXAMPLE.COM');
+    applyMode(root, 'restricted');
+    assert.ok(effectivePolicy(root).network.allowedDomains.includes('example.com'), 'global grant still applies');
+    revokeGrant(root, 'global', 'domain', 'example.com');
+    assert.equal(effectivePolicy(root).network.allowedDomains.includes('example.com'), false);
+    // Valid JSON null is treated like an empty profile, just as at startup.
+    writeJson(join(root, '.pi/sandbox.json'), null);
+    revokeGrant(root, 'project', 'domain', 'example.com');
+    saveGrant(root, 'project', 'domain', 'example.com');
+    assert.ok(effectivePolicy(root).network.allowedDomains.includes('example.com'));
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
