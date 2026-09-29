@@ -92,6 +92,8 @@ test('native permission dialogs validate edits and confirm persistent grants', a
   const f = fixture(['Edit rule', 'Allow for this project']);
   assert.deepEqual(await promptPermission(f.pi, f.ctx, 'domain', 'api.example.com'), { action: 'project', value: '*.example.com' });
   assert.ok(f.saved[0].includes(join(process.cwd(), '.pi/sandbox.json')));
+  assert.match(f.saved[0], /including future sessions, until revoked/);
+  assert.match(f.saved[0], /\/sandbox-revoke project domain \*\.example.com/);
   const session = fixture(['Allow for this session']);
   assert.equal((await promptPermission(session.pi, session.ctx, 'read', '/tmp')).action, 'session');
   assert.deepEqual(session.saved, []);

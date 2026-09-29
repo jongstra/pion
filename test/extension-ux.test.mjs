@@ -9,9 +9,9 @@
 // NOT emit session_start through the full extension set — Pion would
 // initialize the real OS sandbox; instead each extension's handlers are
 // invoked directly with stub contexts.
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,6 +24,7 @@ const cwd = mkdtempSync(join(tmpdir(), "pion-ux-repo-"));
 const agentDir = mkdtempSync(join(tmpdir(), "pion-ux-agent-"));
 mkdirSync(join(cwd, ".git"), { recursive: true });
 process.env.PI_CODING_AGENT_DIR = agentDir;
+after(() => { rmSync(cwd, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); });
 
 const { discoverAndLoadExtensions } = await piImport("dist/core/extensions/loader.js");
 const { CombinedAutocompleteProvider } = await piImport(
@@ -104,6 +105,24 @@ test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   assert.ok(editor.autocompleteState, "mode options popup opens after Tab");
   const labels = editor.autocompleteList.items.map((i) => i.label);
   assert.deepEqual(labels, ["closed", "restricted", "open"]);
+});
+
+test('/mode confirms widening network access and skips confirmation when narrowing it', async () => {
+  const { applyMode, getMode } = await import('../lib/mode.mjs');
+  for (const [from, to, expected] of [
+    ['closed', 'restricted', 1], ['closed', 'open', 1], ['restricted', 'open', 1],
+    ['open', 'restricted', 0], ['open', 'closed', 0], ['restricted', 'closed', 0],
+  ]) {
+    applyMode(cwd, from);
+    let asked = 0, restarts = 0;
+    const ctx = { cwd, sessionManager: { getSessionId: () => 'mode-ux' }, shutdown: () => { restarts++; }, ui: {
+      notify() {}, setStatus() {}, theme: { fg: (_, text) => text }, confirm: async () => { asked++; return true; },
+    } };
+    await ext('mode.ts').commands.get('mode').handler(to, ctx);
+    assert.equal(asked, expected, `${from} → ${to}`);
+    assert.equal(getMode(cwd), to);
+    assert.equal(restarts, 1);
+  }
 });
 
 test("menu-order: '/' leads with the curated commands, typed queries untouched", async () => {
@@ -246,5 +265,45 @@ test("provider: discovers models from an endpoint and registers them", async () 
     assert.equal(model.contextWindow, 4242, "discovered context length must be carried through");
   } finally {
     server.close();
+  }
+});
+
+test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', async () => {
+  const { createServer } = await import('node:http');
+  const { providerStatus } = await import('../lib/provider-state.mjs');
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    const provider = req.url.split('/')[1];
+    if (req.url.includes('/api/')) { res.writeHead(401); res.end('optional metadata unavailable'); }
+    else if (provider === 'unauthorized' || provider === 'forbidden') { res.writeHead(provider === 'unauthorized' ? 401 : 403); res.end('RESPONSE_SECRET'); }
+    else if (provider === 'invalid') res.end('RESPONSE_SECRET');
+    else if (provider === 'wrongshape') res.end('{"unexpected":true}');
+    else if (provider === 'failed') { res.writeHead(503); res.end('{}'); }
+    else if (provider === 'timeout') { /* let the discovery timeout fire */ }
+    else res.end(JSON.stringify({ data: provider === 'available' ? [{ id: 'model' }] : [] }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const expected = {
+    available: 'available', empty: 'no models returned', unauthorized: 'authentication rejected (HTTP 401)',
+    forbidden: 'authentication rejected (HTTP 403)', invalid: 'invalid model list', wrongshape: 'invalid model list',
+    failed: 'discovery failed (HTTP 503)', timeout: 'discovery timed out', unreachable: 'endpoint unreachable',
+  };
+  try {
+    const providers = Object.fromEntries(Object.keys(expected).map(id => [id, {
+      baseUrl: id === 'unreachable' ? 'http://127.0.0.1:1/v1' : `http://127.0.0.1:${server.address().port}/${id}/v1`,
+    }]));
+    writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers }));
+    const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, 'extensions/provider.ts')], cwd, agentDir);
+    assert.deepEqual(loaded.errors, []);
+    for (const [id, status] of Object.entries(expected)) {
+      const actual = providerStatus.get(id);
+      assert.equal(actual.status, status, id);
+      assert.equal(actual.models, id === 'available' ? 1 : 0, id);
+      if (id !== 'available') assert.match(actual.action, /restart Pion/);
+    }
+    assert.doesNotMatch(JSON.stringify([...providerStatus]), /RESPONSE_SECRET/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
   }
 });

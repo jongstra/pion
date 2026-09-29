@@ -1,0 +1,50 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { diagnostics, formatDiagnostics } from '../lib/doctor.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+const fixture = mkdtempSync(join(tmpdir(), 'pion-doctor-'));
+const agent = join(fixture, 'agent'); mkdirSync(agent);
+after(() => rmSync(fixture, { recursive: true, force: true }));
+process.env.PI_CODING_AGENT_DIR = agent;
+writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: {
+  local: { baseUrl: 'https://user:PASSWORD@models.example/v1?token=TOKEN#fragment' },
+} }));
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({ enabledModels: ['local/**'] }));
+
+test('doctor is read-only, redacts endpoint credentials, and distinguishes configuration from live checks', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('doctor must not contact endpoints'); };
+  try {
+    const report = await diagnostics(fixture);
+    assert.equal(report.endpoints[0].url, 'https://models.example/v1');
+    assert.match(report.sandbox, /not checked in this process/);
+    assert.match(report.endpoints[0].discovery.status, /not checked in this process/);
+    assert.deepEqual(report.sessionGrants, { domains: [], readPaths: [], writePaths: [] });
+    const text = formatDiagnostics(report);
+    assert.match(text, /^Pion .*Pi .*Node /);
+    assert.match(text, /Model scope: local\/\*\*/);
+    assert.doesNotMatch(JSON.stringify(report), /PASSWORD|TOKEN|fragment/);
+  } finally { globalThis.fetch = original; }
+});
+
+test('pion doctor defaults to text, forwards --json and rejects mistyped options', () => {
+  const run = (/** @type {string[]} */ args) => spawnSync('/bin/sh', [join(root, 'bin/pion'), ...args], {
+    cwd: fixture, env: { ...process.env, PION_DIR: root, PION_AGENT_DIR: agent }, encoding: 'utf8', timeout: 15000,
+  });
+  const plain = run(['doctor']);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /^Pion /);
+  for (const command of ['doctor', '--doctor']) {
+    const json = run([command, '--json']);
+    assert.equal(json.status, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).endpoints[0].url, 'https://models.example/v1');
+  }
+  const invalid = run(['doctor', '--jsoon']);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Usage: pion doctor \[--json\]/);
+});

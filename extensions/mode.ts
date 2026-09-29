@@ -86,7 +86,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       // Confirm when opening the network up (closed suspends domain exceptions).
-      if (target === "restricted") {
+      if (target === "restricted" && current === "closed") {
         const ok = await ctx.ui.confirm(
           "Switch this repo to restricted mode?",
           "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +

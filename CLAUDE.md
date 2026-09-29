@@ -190,12 +190,20 @@ modes fall back to closed (fail-safe).
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;
   throwing from an extension request hook is not authorization.
-- `lib/sandbox-state.mjs` owns the manager and completed initialization state
+- `lib/sandbox-state.mjs` owns the manager, session allowances and readiness
   shared across ESM/jiti through a global symbol. No singleton monkey patches.
   `lib/sandbox-exec.mjs` is the only agent subprocess entry point: fixed shell,
   sanitized environment, abort/timeout handling and mount cleanup. Every successful
   wrap must release exactly one cleanup count, including spawn failures; the
   runtime unwinds failed wraps itself, so never double-clean them.
+  Readiness requires a fixed `true` command through that runner, with a 10-second
+  timeout, after initialization. Tools and model requests stay blocked during
+  the check and after failure. Config refreshes reuse a successful startup check;
+  a fresh initialization must probe again. Never temporarily set ready to run
+  the probe. `/doctor` reads the same session allowances and reports startup
+  discovery outcomes; the standalone doctor does not contact endpoints or
+  claim another process passed its sandbox check. Both default to readable
+  text and support `--json` for full diagnostics.
 - `lib/policy.mjs` computes effective policy for tools, shell and web; denies
   survive grants. Retractions become network denials, including in open mode.
   Closed mode suspends saved/session domain exceptions without deleting them;

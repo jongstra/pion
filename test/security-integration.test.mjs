@@ -15,12 +15,14 @@ process.env.PI_CODING_AGENT_DIR = agent;
 process.env.PI_OFFLINE = '1';
 const load = p => import(pathToFileURL(join(root, p)).href);
 const { sandboxState, sandboxManager: SandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
-const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, updateConfig: SandboxManager.updateConfig, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv };
+const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, updateConfig: SandboxManager.updateConfig, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: SandboxManager.cleanupAfterCommand };
 let failInit = true;
 let runtimeConfig;
 SandboxManager.initialize = async () => { if (failInit) throw new Error('injected initialization failure'); };
 SandboxManager.reset = async () => {};
 SandboxManager.updateConfig = config => { runtimeConfig = config; };
+SandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
+SandboxManager.cleanupAfterCommand = () => {};
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const { applyMode } = await load('lib/mode.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
@@ -28,8 +30,11 @@ writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed'))
 applyMode(cwd, 'restricted');
 const loaded = await discoverAndLoadExtensions([root, join(root, 'extensions/web.ts')], cwd, agent);
 assert.deepEqual(loaded.errors, []);
+// The real interactive runner supplies this action after extension loading.
+loaded.runtime.getActiveTools = () => ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'];
 const ext = suffix => loaded.extensions.find(e => e.path.endsWith(suffix));
-const ctx = { cwd, hasUI: false, model: { provider: 'lmstudio', input: ['text'] }, getContextUsage: () => ({ tokens: 0, contextWindow: 8192 }), ui: { notify() {}, setStatus() {}, theme: { fg: (_, s) => s } } };
+const notices = [], statuses = [];
+const ctx = { cwd, hasUI: false, model: { provider: 'lmstudio', input: ['text'] }, getContextUsage: () => ({ tokens: 0, contextWindow: 8192 }), ui: { notify(text) { notices.push(text); }, setStatus(key, text) { statuses.push([key, text]); }, theme: { fg: (_, s) => s } } };
 const call = async (toolName, input) => {
   for (const e of loaded.extensions) for (const h of e.handlers.get('tool_call') ?? []) {
     const result = await h({ toolName, input, toolCallId: 'test' }, ctx);
@@ -53,6 +58,7 @@ after(() => { Object.assign(SandboxManager, originals); process.chdir(priorCwd);
 test('initialization failure blocks actual registered bash and all tools; retry recovers', async () => {
   await assert.rejects(start, /injected/);
   assert.equal(sandboxState.ready, false);
+  assert.match(statuses.at(-1)[1], /unavailable/);
   const userBash = await ext('sandbox.ts').handlers.get('user_bash')[0]({}, ctx);
   assert.equal(userBash.result.exitCode, 1);
   assert.equal(userBash.operations, undefined);
@@ -62,6 +68,7 @@ test('initialization failure blocks actual registered bash and all tools; retry 
   failInit = false;
   await start();
   assert.equal(sandboxState.ready, true);
+  assert.deepEqual(statuses.at(-1), ['sandbox', 'sandbox on']);
   assert.equal((await call('powershell', { command: 'Write-Output unsafe' }))?.block, true);
   await start(); // /new and session switches must not falsely mark it unavailable.
   assert.equal(sandboxState.ready, true);
@@ -136,11 +143,27 @@ test('domain exceptions obey modes and persistent revocation leaves no session g
   const commands = ext('sandbox.ts').commands;
   try {
     applyMode(cwd, 'closed');
-    assert.equal((await call('bash', { command: 'curl https://extra.example/test' }))?.block, true);
+    const closed = await call('bash', { command: 'curl https://extra.example/test' });
+    assert.equal(closed?.block, true);
+    assert.match(closed.reason, /extra.example.*closed mode.*\/mode restricted/);
     assert.equal(prompts, 0, 'closed mode must not offer domain grants');
     applyMode(cwd, 'restricted');
     assert.equal(await call('bash', { command: 'curl https://extra.example/test' }), undefined);
     assert.ok(runtimeConfig.network.allowedDomains.includes('extra.example'));
+    assert.match(notices.at(-1), /extra.example.*until Pion exits or restarts/s);
+    await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
+    const report = JSON.parse(notices.at(-1));
+    assert.ok(report.domains.includes('extra.example'));
+    assert.ok(report.extraDomainGrants.includes('extra.example'));
+    assert.deepEqual(report.sessionGrants.domains, ['extra.example']);
+    await ext('doctor.ts').commands.get('doctor').handler('', ctx);
+    assert.match(notices.at(-1), /Sandbox: ready.*startup command passed/);
+    applyMode(cwd, 'closed');
+    await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
+    const closedReport = JSON.parse(notices.at(-1));
+    assert.equal(closedReport.domains.includes('extra.example'), false);
+    assert.deepEqual(closedReport.sessionGrants.domains, ['extra.example']);
+    applyMode(cwd, 'restricted');
     await commands.get('sandbox-revoke').handler('session domain extra.example', ctx);
     assert.equal(runtimeConfig.network.allowedDomains.includes('extra.example'), false);
     choice = 'Allow for this project';
@@ -150,7 +173,27 @@ test('domain exceptions obey modes and persistent revocation leaves no session g
     assert.equal(runtimeConfig.network.allowedDomains.includes('saved.example'), false);
     await commands.get('sandbox-allow').handler('domain *', ctx);
     assert.equal(runtimeConfig.network.allowedDomains.includes('*'), false);
+    assert.match(notices.at(-1), /requires \/mode open/);
+    choice = 'Abort';
+    const declined = await call('bash', { command: 'curl https://declined.example' });
+    assert.match(declined.reason, /declined.example.*not approved.*No exception/);
   } finally { ctx.hasUI = false; }
+});
+
+test('permission failures identify target, reason and whether a human exception is possible', async () => {
+  const path = join(cwd, '.pi/sandbox.json'), original = readFileSync(path, 'utf8');
+  try {
+    const config = JSON.parse(original);
+    config.network.deniedDomains.push('denied.example');
+    writeFileSync(path, JSON.stringify(config));
+    const blocked = await call('bash', { command: 'curl https://denied.example' });
+    assert.match(blocked.reason, /denied.example.*explicitly denied.*cannot override/i);
+    await ext('sandbox.ts').commands.get('sandbox-allow').handler('domain denied.example', ctx);
+    assert.match(notices.at(-1), /denied.example.*explicitly denied.*cannot override/i);
+    assert.match((await call('read', { path: join(agent, 'auth.json') })).reason, /auth.json.*explicitly denied.*cannot override/i);
+    const headless = await call('bash', { command: 'curl https://interactive.example' });
+    assert.match(headless.reason, /interactive.example.*no interactive UI.*\/sandbox-allow/);
+  } finally { writeFileSync(path, original); }
 });
 
 test('registered ls marks directories and both entry and byte truncation', async () => {

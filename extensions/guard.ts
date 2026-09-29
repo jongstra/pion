@@ -6,6 +6,7 @@ import { loadOrgConfig } from "../lib/profiles.mjs";
 import { getMode } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { readPolicy } from "../lib/settings.mjs";
+import { policyDenial } from "../lib/permissions.mjs";
 
 export default function (pi: ExtensionAPI) {
   // Session-scoped allowances, memory only — reset on restart, not agent-readable.
@@ -18,7 +19,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName === "web_fetch" && getMode(ctx.cwd) !== "open") {
-      return { block: true, reason: "Pion: web_fetch is available only in open mode until its transport enforces restricted-domain policy." };
+      return { block: true, reason: "Pion: web_fetch requires open mode. The user can review /mode open; a domain exception does not enable this tool." };
     }
     if (!guardedTools.has(event.toolName)) return;
     // grep/find/ls default to cwd when `path` is omitted — nothing explicit
@@ -40,18 +41,18 @@ export default function (pi: ExtensionAPI) {
       if ((event.toolName === "write" || event.toolName === "edit") &&
           roots.some(root => [root, resolveToolPath(root, ctx.cwd)].some(r =>
             [lexical, normalized].some(p => p === r || p.startsWith(r + "/"))))) {
-        return { block: true, reason: "Pion: agent writes to configuration and policy directories are forbidden." };
+        return { block: true, reason: `Pion: write access to "${normalized}" is blocked because it is in a Pion configuration or policy directory. Permission exceptions cannot override this protection.` };
       }
       input.path = normalized;
       if (typeof input.file_path === "string") input.file_path = normalized;
     } catch {
-      return { block: true, reason: "Pion: cannot safely resolve this file path." };
+      return { block: true, reason: `Pion: cannot safely resolve file path "${path}". Check the path or symlink before retrying.` };
     }
     const config = effectivePolicy(ctx.cwd);
     const writing = event.toolName === 'write' || event.toolName === 'edit';
     const denies = writing ? config.filesystem.denyWrite : config.filesystem.denyRead;
     if (matchesDeniedPath(path, ctx.cwd, denies)) {
-      return { block: true, reason: 'Pion: file access denied by filesystem policy.' };
+      return { block: true, reason: `Pion: ${policyDenial(writing ? 'write' : 'read', normalized)}` };
     }
     if (!isSecretPath(path, ctx.cwd) && !isSecretPath(normalized, ctx.cwd)) return;
 

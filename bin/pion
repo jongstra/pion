@@ -27,7 +27,7 @@ PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 export PI_CODING_AGENT_DIR="$PION_AGENT_DIR"
 
 case "${1:-}" in
-  doctor|--doctor) exec node "$PION_DIR/bin/doctor.mjs" ;;
+  doctor|--doctor) shift; exec node "$PION_DIR/bin/doctor.mjs" "$@" ;;
   --version|-v) node -e 'const fs=require("fs"),p=process.argv[1]; console.log("Pion "+JSON.parse(fs.readFileSync(p+"/package.json")).version+" (Pi "+JSON.parse(fs.readFileSync(p+"/node_modules/@earendil-works/pi-coding-agent/package.json")).version+")")' "$PION_DIR"; [ ! -f "$PION_DIR/BUILD_INFO" ] || cat "$PION_DIR/BUILD_INFO"; exit 0 ;;
 esac
 

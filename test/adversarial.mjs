@@ -63,24 +63,22 @@ if (LINUX && !profile.filesystem.denyRead.includes(join(repo, "deny-target"))) {
   console.error("FATAL: resolveProfileSymlinks did not rewrite the symlinked deny fixture");
   process.exit(1);
 }
-await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile },
-  { domains: [], readPaths: [], writePaths: [] }, repo));
-
 // Preflight: this suite drives the REAL OS sandbox, which cannot nest inside
 // another sandbox (agent harnesses, containers without userns). In that case
 // every command fails to even start — "blocked" checks pass coincidentally
 // and "allowed" checks fail, which reads like a profile regression but is
 // pure environment. Detect it and bail with a clear message instead.
-{
-  const probe = await sh("true");
-  if (probe.code !== 0) {
-    const unavailable = /RTM_NEWADDR|uid[_ ]map|No permissions to create|sandbox_apply.*Operation not permitted/i.test(probe.out);
-    const skip = unavailable && process.env.PION_REQUIRE_OS_SANDBOX !== "1";
-    console.error(`${skip ? 'SKIP' : 'FAIL'}: OS sandbox preflight failed:\n  ${probe.out.trim()}\n` +
-      'Run on a host or runner that permits the sandbox; policy checks have not run.');
-    await stopSandbox();
-    process.exit(skip ? 0 : 1);
-  }
+try {
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile },
+    { domains: [], readPaths: [], writePaths: [] }, repo), repo);
+} catch (error) {
+  const reason = error instanceof Error ? error.message : String(error);
+  const unavailable = /RTM_NEWADDR|uid[_ ]map|No permissions to create|sandbox_apply.*Operation not permitted/i.test(reason);
+  const skip = unavailable && process.env.PION_REQUIRE_OS_SANDBOX !== "1";
+  console.error(`${skip ? 'SKIP' : 'FAIL'}: OS sandbox preflight failed:\n  ${reason}\n` +
+    'Run on a host or runner that permits the sandbox; policy checks have not run.');
+  await stopSandbox();
+  process.exit(skip ? 0 : 1);
 }
 
 /** Use the production runner: identical policy conversion, environment and cleanup.

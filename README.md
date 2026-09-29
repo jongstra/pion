@@ -121,10 +121,21 @@ Notes:
 
 ## Diagnostics and release checks
 
-`pion doctor` reports versions, configuration paths, dependency availability,
-and effective grants and denials without contacting endpoints. `/doctor`
-inside a session also reports sandbox readiness, active model and loaded tools.
-Dependency availability alone does not prove OS sandbox enforcement.
+`pion doctor` gives a readable summary of versions, configuration paths,
+dependencies and permissions without contacting endpoints. `/doctor` inside
+a session also shows the active model, loaded tools, session exceptions and
+startup discovery results. It distinguishes unreachable endpoints, rejected
+credentials, invalid responses and empty model lists, with a suggested next
+step. Discovery results are from startup; restart Pion after repairing an
+endpoint or its credentials. Use `pion doctor --json` or `/doctor --json` for
+the full diagnostic report and rule lists.
+
+Pion runs a harmless command through its actual OS sandbox before showing
+**sandbox on**. The check uses the same runner as agent tools and has a
+10-second timeout. Dependency availability alone does not prove the sandbox
+can run: `pion doctor` cannot verify a different process or running session.
+If startup fails, tools and model requests stay blocked; `/doctor` shows the
+failure and `/sandbox-enable` retries after you repair the environment.
 
 Failed sandbox initialization or reinitialization blocks tools and model
 requests. Pion omits `--no-sandbox`, `/sandbox-disable` and the disable hotkey.
@@ -375,8 +386,9 @@ tool that discovers a blocked domain internally can fail without a prompt.
 Use `/sandbox-allow domain <host>` in restricted mode, then retry.
 
 - **`/mode`** shows the current mode; **`/mode closed|restricted|open`**
-  switches. Entering `restricted` or `open` asks for confirmation (`open`'s is
-  a stronger warning); `closed` switches without asking.
+  switches. Widening access asks for confirmation (`open`'s is a stronger
+  warning). Narrowing access, including `open` → `restricted`, switches
+  without asking.
 - A repo can forbid the unbounded `open` mode with `.pi/policy.json`:
   `{"allowOpenMode": false}` (it falls back to `restricted`).
 - Switching restarts pi under the hood: a running pi cannot load or unload
@@ -396,6 +408,15 @@ Closed mode suspends all domain exceptions, including saved ones, and does not
 offer domain grants. Switch to restricted mode to use them. Configured model
 endpoints retain their separate model-authorization rules. Explicit network
 denials win in every mode.
+
+Permission messages identify the blocked target and whether an exception is
+possible. The dialog offers **session** access until Pion exits or restarts,
+**project** access saved for future sessions in this repo, or **all projects**
+access saved globally. Persistent choices require a second confirmation showing
+the rule, scope and removal command; they last until revoked. Cancellation or
+timeout adds no exception. In a noninteractive run, Pion blocks the request
+and explains how to review it interactively. Explicit policy denials cannot
+be overridden by a permission grant.
 
 ### Adding allowed domains by hand
 
