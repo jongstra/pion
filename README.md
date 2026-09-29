@@ -75,10 +75,12 @@ Instead install Node ≥ 22.19 — which bundles npm — from
 — or [`nvm`](https://github.com/nvm-sh/nvm) (`nvm install 22`). On an org
 machine your internal mirror may provide these instead.
 
-WSL / Linux: the bubblewrap sandbox needs **unprivileged user namespaces**
-enabled. Real test: `unshare -Ur true` exits 0 — `bwrap --help` does *not*
-prove it (it prints help even when userns is blocked). WSL2 kernels allow it by
-default; it's usually restricted only on locked-down machines — e.g.
+WSL / Linux: run Pion as an **ordinary user**, with **unprivileged user namespaces**
+enabled. The pinned seccomp helper cannot map UID 0 after Bubblewrap drops
+capabilities, so running as root can fail with `write /proc/self/uid_map`.
+`unshare -Ur true` checks basic namespace support; `npm run test:release`
+verifies the complete sandbox. `bwrap --help` alone proves neither. WSL2 kernels
+allow it by default; it's usually restricted only on locked-down machines — e.g.
 `kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 24.04, or the older
 `kernel.unprivileged_userns_clone=0` (that sysctl is gone on current kernels).
 If it's off, the bash sandbox can't start — enable it or escalate to IT.
@@ -138,16 +140,16 @@ another destination.
 Run `npm run test:release` on **both macOS and Linux** before release. It runs
 types, tests and the real OS suite; unavailable OS isolation is a failure.
 GitLab CI runs this gate on Linux with Node 22.19 and 24, then checks the
-production dependency layout. macOS verification runs locally. The Linux job
-requires a runner that permits Bubblewrap user namespaces; it fails rather than
-skipping sandbox checks when isolation is unavailable. The registered-tool acceptance
-suite also tests project shells, inherited credentials and recursive searches.
+production dependency layout. CI installs OS packages as root, then runs npm
+and the release checks as the image's ordinary `node` user. macOS verification
+runs locally. The Linux job requires a runner that permits Bubblewrap user
+namespaces; it fails rather than skipping sandbox checks when isolation is
+unavailable. The registered-tool acceptance suite also tests project shells,
+inherited credentials and recursive searches.
 A loopback-only launcher test verifies an authorized model response without
 using an external LLM or real credentials.
-The latest Linux verification
-passed 138 tests on both Node versions, then failed because `apply-seccomp` could
-not write `/proc/self/uid_map`. Linux OS enforcement remains unverified until
-this gate passes on a runner with working user namespaces.
+Verification results and remaining limits are recorded in the
+private follow-up audit.
 `npm run test:security` runs fake-data regressions for paths, redirects,
 sandbox faults, model fallback and credentials. These are not OS validation.
 
@@ -473,6 +475,17 @@ For a shell write blocked outside the allowed directories, use
 `/sandbox-allow write <path>` and retry the command. Pion does not automatically
 rerun a partially executed shell command after granting access.
 
+Filesystem policy paths treat `?`, `[` and `]` as literal filename characters,
+including in project/config directory names and alongside `*` wildcards. No
+escaping is needed for these characters. Search patterns and shell globs keep
+their usual syntax. A literal `*` still cannot be represented in policy paths:
+avoid it in project/config directory names, and deny a literal parent directory
+when a filename contains it.
+
+Separately, the pinned Pi extension loader cannot load Pion from a runtime
+directory containing `?`; keep `$PION_DIR`/`$PION_DIST_DIR` free of that
+character. Brackets in runtime paths and `?` in project/config paths work.
+
 ### Project dotfiles and Linux sandbox artifacts
 
 Ordinary project configuration such as `.bashrc`, `.gitconfig`, `.ripgreprc`
@@ -484,10 +497,10 @@ below. Home shell/Git configuration is protected from writes,
 and the entire project `.pi/` directory is read-only to the agent (including
 future policy and extension files). Explicit user/org denials still apply.
 
-The runtime hardcodes generic project-dotfile denials, so `npm install`/`npm ci`
-applies two small, version- and SHA-256-checked edits via
-`lib/sandbox-patch.mjs`. They remove only the automatic deny-list additions on
-Linux/macOS; Pion supplies the explicit policy. Startup refuses an unpatched or
+`npm install`/`npm ci` applies small, version- and SHA-256-checked edits via
+`lib/sandbox-patch.mjs`: remove automatic project-dotfile denials, preserve
+literal `?`/brackets in policy paths, and clean Linux mount points from children
+to parents. Pion supplies the explicit policy. Startup refuses an unpatched or
 unexpected runtime. Do not use `--ignore-scripts` unless you subsequently run
 `node lib/sandbox-patch.mjs`. Runtime upgrades must review this patch; no new
 patching dependency or runtime fork is required.
@@ -497,9 +510,11 @@ do not exist. Redundant child rules under protected directories are omitted,
 so older profiles listing individual `.pi/` files do not create extra artifacts.
 Pion cleans remaining mount points after commands settle, including failed
 starts, cancellation and timeouts. Cleanup waits for overlapping commands in
-the same session. A hard kill can still leave artifacts; do not bulk-delete
-empty dotfiles. Tests inspect discovery output during execution as well as
-checking for leftovers afterward.
+the same session and removes child mounts before parents. Searches retain
+partial results with a notice if a mount or another unreadable path prevents a
+complete scan; malformed patterns still fail. A hard kill can still leave
+artifacts; do not bulk-delete empty dotfiles. Tests inspect discovery output
+during execution as well as checking for leftovers afterward.
 
 ### Extension loading is closed-world
 
@@ -725,11 +740,8 @@ Pion's guards regardless, and exfiltration still has to cross the network
 allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
 checks so a platform change is noticed.
 
-*Re-verification pending:* this was measured on WSL2 against the older 0.0.49
-engine. The 0.0.70 engine narrowed the equivalent macOS gap, so run
-`npm run adversarial` on a Linux host to see whether these two checks now flip
-to FAIL (which would mean the gap closed there too, and this section should
-go).
+Reverified on Linux CI with runtime 0.0.72. The adversarial suite keeps both
+checks so a future runtime change is noticed.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
@@ -767,12 +779,6 @@ to the executor. New files resolve through existing parents. Writes to `.pi`
 and the active configuration directory are blocked, including a custom
 `PION_AGENT_DIR`. This does not defend against a concurrent hostile host
 process changing the filesystem.
-
-**Literal wildcard characters in policy paths:** The runtime treats `?`, `[` and
-`]` as wildcard syntax and has no portable literal escape. Pion refuses to start
-or refresh such an OS policy instead of silently missing a denial. Deny a parent
-directory without these characters; project/config directory names themselves
-must also avoid them. Ordinary tool filenames can still contain these characters.
 
 **Policy changes:** malformed `.pi/policy.json` is an error, not an absent
 policy. Web requests re-check effective mode and every redirect destination.
@@ -836,9 +842,10 @@ gate for Pi or sandbox runtime updates. `install.sh` validates the staged runtim
 before replacing the old one.
 
 The runtime policy patch must also be reviewed when updating sandbox-runtime:
-inspect the new upstream deny-list behavior, update the two reviewed edits and
-hashes in `lib/sandbox-patch.mjs`, then run clean development and production
-installs and `npm run test:release` on macOS and Linux. Do not simply regenerate
+inspect upstream policy matching, deny-list behavior and mount cleanup; update
+the reviewed edits and hashes in `lib/sandbox-patch.mjs`, then run clean
+development and production installs and `npm run test:release` on macOS and
+Linux. Do not simply regenerate
 hashes to bypass a mismatch. Agent instruction templates are only seeded on a
 fresh installation; merge changes to `templates/agent/AGENTS.md` into an existing
 `~/.pion/agent/AGENTS.md` manually if desired.

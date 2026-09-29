@@ -168,20 +168,19 @@ test('registered ls marks directories and both entry and byte truncation', async
   assert.doesNotMatch(output, /\uFFFD/);
 });
 
-test('ambiguous runtime policy paths fail closed, including during refresh', async () => {
+test('literal policy filenames reach the runtime unchanged during refresh', async () => {
   const path = join(cwd, '.pi/sandbox.json'), original = readFileSync(path, 'utf8');
   try {
     for (const name of ['secret[1].txt', 'secret?.txt']) {
       const config = JSON.parse(original);
       config.filesystem.denyRead.push(join(cwd, name));
       writeFileSync(path, JSON.stringify(config));
-      await assert.rejects(start, /sandbox policy paths.*unsupported/);
-      assert.equal(sandboxState.ready, false);
-      assert.equal((await call('bash', { command: 'true' }))?.block, true);
-      writeFileSync(path, original);
       await start();
+      assert.equal(sandboxState.ready, true);
+      assert.ok(runtimeConfig.filesystem.denyRead.includes(realpathSync(cwd) + '/' + name));
+      assert.equal((await call('read', { path: join(cwd, name) }))?.block, true);
     }
-  } finally { writeFileSync(path, original); }
+  } finally { writeFileSync(path, original); await start(); }
 });
 
 test('failed reinitialization invalidates execution', async () => {

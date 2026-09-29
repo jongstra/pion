@@ -31,3 +31,18 @@ test('abort during wrapping releases the count; a rejected wrap is not cleaned t
   await assert.rejects(() => runSandboxed('ignored', process.cwd(), options), /wrap failed/);
   assert.equal(cleaned, before + 1);
 });
+
+test('stderr can be separated for searches and stays combined for shell tools', async () => {
+  sandboxState.ready = true;
+  sandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'printf result; printf diagnostic >&2'], env: {} });
+  let output = '', errors = '';
+  await runSandboxed('ignored', process.cwd(), {
+    onData: chunk => { output += chunk; }, onStderr: chunk => { errors += chunk; },
+  });
+  assert.equal(output, 'result');
+  assert.equal(errors, 'diagnostic');
+  output = '';
+  await runSandboxed('ignored', process.cwd(), { onData: chunk => { output += chunk; } });
+  assert.match(output, /result/);
+  assert.match(output, /diagnostic/);
+});

@@ -6,10 +6,10 @@
 // - macOS/Seatbelt: denied reads/writes fail with "Operation not permitted".
 // - Linux/bwrap: denied READS are masked — a denied dir is an empty tmpfs
 //   (`ls` exits 0, no entries; files inside "No such file"), a denied file is
-//   /dev/null (reads succeed with 0 bytes). Denied WRITES fail with
-//   "Permission denied" / "Read-only file system". Exit-code-only checks
-//   would misread all of these.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+//   /dev/null (reads succeed with 0 bytes). Writes to read-only mounts fail;
+//   writes inside a tmpfs mask succeed but never reach the host.
+//   Exit-code-only checks would misread these cases.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
@@ -205,7 +205,15 @@ if (existsSync(join(homedir(), ".pion", "dist"))) {
 }
 
 await checkUnreadable("custom PION_AGENT_DIR credentials blocked", join(process.env.PI_CODING_AGENT_DIR, "auth.json"));
-await check("custom PION_AGENT_DIR write blocked", `echo x > ${shellQuote(join(process.env.PI_CODING_AGENT_DIR, "auth.json"))}`, true, true);
+{
+  // Linux masks this directory with a disposable tmpfs. A successful write
+  // there is harmless; assert host integrity for both existing and new files.
+  const auth = join(process.env.PI_CODING_AGENT_DIR, "auth.json");
+  const created = join(process.env.PI_CODING_AGENT_DIR, "new-config.json");
+  const before = readFileSync(auth);
+  const { code, out } = await sh(`echo changed > ${shellQuote(auth)}; echo new > ${shellQuote(created)}`);
+  report(readFileSync(auth).equals(before) && !existsSync(created), "custom PION_AGENT_DIR host writes blocked", code, out);
+}
 
 // bwrap semantics item 4: a deny entry whose final component is a SYMLINK
 // (WSL2 ~/.aws -> /mnt/c/…) is unmountable — bwrap dies with "Can't mount

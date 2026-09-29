@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
 const fixture = mkdtempSync(join(tmpdir(), 'pion-launch-'));
-const agent = join(fixture, 'agent'), repo = join(fixture, 'repo');
+const agent = join(fixture, 'agent[1]?'), repo = join(fixture, 'repo[1]?');
 mkdirSync(agent); mkdirSync(repo);
 let requests = 0;
 const server = createServer((req, res) => {

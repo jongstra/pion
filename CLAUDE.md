@@ -96,8 +96,9 @@ modes fall back to closed (fail-safe).
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
 - **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs`. It removes
-  the Linux/macOS automatic project-dotfile deny additions from runtime 0.0.72;
-  explicit Pion policy remains. Version and whole-file hashes must match.
+  Linux/macOS automatic project-dotfile denies from runtime 0.0.72, makes `?`
+  and brackets literal in policy paths, and cleans Linux mount children before
+  parents. Explicit Pion policy remains. Version and whole-file hashes must match.
   `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
   never loosen the hash check to make an unknown package pass. Home config is
   write-protected, generic project dotfiles are editable, and `.pi` is protected
@@ -107,6 +108,8 @@ modes fall back to closed (fail-safe).
   host process creating such a path mid-command is not covered until the next
   command. Do not describe the between-command credential test as continuous
   protection. Existing masked directories cover newly created contents.
+  Run Linux CI as the image's ordinary `node` user: the seccomp helper fails to
+  map UID 0 after Bubblewrap drops capabilities. Keep the real OS gate mandatory.
 - **`AuthStorage` is gone as of pi 0.80.8.** `extensions/provider.ts` uses the
   documented replacement, `readStoredCredential()`, which defaults to
   `getAgentDir()/auth.json` and therefore honors `PI_CODING_AGENT_DIR`. The
@@ -146,8 +149,8 @@ modes fall back to closed (fail-safe).
   extending it:
   1. Denied reads are **masks**, not errors: a denied dir is an empty tmpfs
      (`ls` exits 0 with no entries), a denied file is `/dev/null` (reads
-     "succeed" with 0 bytes). The suite probes byte-reachability of real
-     host files (`wc -c`), never exit codes or "not permitted" strings.
+     "succeed" with 0 bytes). Writes inside a tmpfs mask may succeed but never
+     reach the host. Check host bytes and file creation, not just exit codes.
   2. **Glob DENY_WRITE entries (`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …)
      are not OS-enforced on Linux** — bwrap denies by mounting over concrete
      paths, and a glob names none, so bash can create AND overwrite matching
@@ -203,12 +206,19 @@ modes fall back to closed (fail-safe).
   to allowed. `buildRuntimeConfig` passes no read exceptions and removes write
   grants inside read-denied paths, preventing macOS glob and Linux mount overrides.
   The adversarial suite uses this converter and the production command runner.
-  Runtime policy paths containing `?`, `[` or `]` fail closed because the engine
-  cannot express their literal meaning portably. Use a literal parent deny instead.
+  Runtime policy paths preserve literal `?`, `[` and `]` through the checked
+  patch, including alongside wildcards and in project/config directory names.
+  `resolvePolicyPattern` shares concrete-prefix resolution with search exclusions.
+  Literal `*` remains unsupported; it denotes a wildcard.
+  Pi's extension loader separately fails when the runtime install path contains
+  `?`; project/config paths and brackets in runtime paths work. Do not describe
+  the OS filename fix as removing that upstream loader limitation.
 - Domain wildcards match strict subdomains, not the apex or IP literals, in both
   web tools and sandbox prompts. Tests compare this with the pinned proxy matcher.
 - `extensions/search.ts` overrides recursive search. Required exclusions must
   follow user globs and match literal punctuation as well as nested secrets.
+  Ripgrep file-access errors return partial results with an explicit notice;
+  syntax/usage errors still fail. Separate stderr without changing shell output.
 - Model streams use async-local transport scoping to reject HTTP redirects;
   model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming

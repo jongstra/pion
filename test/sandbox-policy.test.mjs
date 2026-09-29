@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { matchesPattern, buildRuntimeConfig, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
+import { searchExclusions } from '../lib/search.mjs';
 
 test('allow rules resolve against the project, follow symlinks and preserve literal punctuation', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-rules-')));
@@ -53,16 +54,20 @@ test('saved and session grants cannot re-expose read-denied paths to the OS sand
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('runtime conversion rejects literal glob metacharacters in policy roots and denials', () => {
+test('runtime conversion preserves literal punctuation in roots, grants, denials and symlink targets', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-policy-path-')));
   try {
+    const cwd = join(root, 'repo[1]?'); mkdirSync(cwd);
+    symlinkSync(cwd, join(root, 'alias'));
+    const exclusions = searchExclusions(cwd, root, [join(root, 'alias/nested/file[1]?.*')]);
+    assert.ok(exclusions.includes('!nested/file\\[1\\]\\?.*'));
     for (const key of /** @type {const} */ (['denyRead', 'denyWrite', 'allowWrite'])) {
-      const config = effectivePolicy(root);
-      config.filesystem[key].push('name[1]');
-      assert.throws(() => buildRuntimeConfig(config, { domains: [], readPaths: [], writePaths: [] }, root), /unsupported/);
+      const config = effectivePolicy(cwd);
+      config.filesystem[key].push('name[1]?', join(root, 'alias/new[?]'));
+      const runtime = buildRuntimeConfig(config, { domains: [], readPaths: [], writePaths: [] }, cwd);
+      assert.ok(runtime.filesystem[key].includes(join(cwd, 'name[1]?')));
+      assert.ok(runtime.filesystem[key].includes(join(cwd, 'new[?]')));
     }
-    const cwd = join(root, 'repo[1]'); mkdirSync(cwd);
-    assert.throws(() => buildRuntimeConfig(effectivePolicy(cwd), { domains: [], readPaths: [], writePaths: [] }, cwd), /unsupported/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

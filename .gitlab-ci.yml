@@ -11,9 +11,14 @@ release:
     PION_REQUIRE_OS_SANDBOX: '1'
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends ripgrep bubblewrap socat
+    # The seccomp helper cannot map UID 0 after Bubblewrap drops capabilities.
+    - chown -R node:node "$CI_PROJECT_DIR"
   script:
-    - npm ci
-    - npm run test:release
-    - npm ci --omit=dev --omit=peer
-    - node bin/check-runtime.mjs
-    - npm run adversarial
+    - |
+      runuser -u node -- sh -eu <<'SH'
+      npm ci
+      npm run test:release
+      npm ci --omit=dev --omit=peer
+      node bin/check-runtime.mjs
+      npm run adversarial
+      SH
