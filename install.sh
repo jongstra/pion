@@ -13,10 +13,38 @@
 # internal npm mirror.
 set -eu
 
+# Offer missing default docs in a terminal; explicit choices never prompt.
+# Command-line selection takes precedence over legacy environment defaults.
+DOCS=default
+DOCS_PROMPT=--prompt
+if [ "${PION_SKIP_DOC_PACKAGES:-}" = "1" ]; then
+  DOCS=none; DOCS_PROMPT=
+elif [ "${PION_SKIP_DOC_PACKAGES:-}" = "0" ] || [ "${PION_REFRESH_DOC_PACKAGES:-0}" = "1" ]; then
+  DOCS_PROMPT=
+fi
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --docs)
+      if [ "$#" -lt 2 ]; then echo 'ERROR: --docs needs none, default, or comma-separated catalog names.' >&2; exit 1; fi
+      DOCS="$2"; DOCS_PROMPT=; shift 2 ;;
+    --help|-h)
+      echo 'Usage: sh install.sh [--docs none|default|python,node,...]'
+      echo 'Default: offer missing bundled docs in a terminal (No by default); skip docs in scripts and CI.'
+      echo 'Use --docs default for the bundled seven collections, or choose names from templates/context-catalog.txt.'
+      echo 'PION_REFRESH_DOC_PACKAGES=1 rebuilds selected docs; otherwise installed versions are kept.'
+      exit 0 ;;
+    *) echo "ERROR: unknown option '$1'. Use sh install.sh --help." >&2; exit 1 ;;
+  esac
+done
+
 BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "ERROR: Node.js not found. Install Node 22+ first." >&2
+  echo "ERROR: Node.js not found. Install Node >= 22.19 with npm first." >&2
+  exit 1
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  echo "ERROR: npm not found. Install npm alongside Node before running this installer." >&2
   exit 1
 fi
 if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||a===22&&b>=19?0:1)'; then
@@ -26,6 +54,7 @@ fi
 
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
+node "$PION_DIR/bin/install-docs.mjs" "$DOCS" --check
 
 # Older Pion versions installed pi and context as npm globals; pion now runs
 # its own vendored copies and never uses the globals. Mention leftovers once
@@ -132,8 +161,8 @@ if [ "$(uname -s)" = "Linux" ]; then
   # capability rather than a sysctl that may not exist.
   if command -v unshare >/dev/null 2>&1 && ! unshare -Ur true 2>/dev/null; then
     echo "WARNING: unprivileged user namespaces are blocked — the bash sandbox will NOT start." >&2
-    echo "         Fix: Ubuntu 24.04 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0';" >&2
-    echo "         older kernels 'sudo sysctl -w kernel.unprivileged_userns_clone=1'; or escalate to IT." >&2
+    echo "         Run Pion as a regular user on a host that permits Bubblewrap user namespaces." >&2
+    echo "         On a managed host, ask IT for the approved sandbox setup; see README Requirements." >&2
   fi
 fi
 if [ -n "$MISSING" ]; then
@@ -238,46 +267,19 @@ if [ -n "$SEEDED_MODELS" ]; then
   fi
 fi
 
-# Seed default offline doc packages for the `context` CLI (best-effort — a
-# failure warns and continues; re-run install.sh to retry). The set lives in
-# templates/context-packages.txt: edit it to match your org's stack, or skip
-# with PION_SKIP_DOC_PACKAGES=1. Source builds clone real repos (shallow), so
-# the first run can take a few minutes and needs github.com (or your org's
-# mirror). Doc packages are point-in-time builds and never auto-update;
-# PION_REFRESH_DOC_PACKAGES=1 rebuilds every entry from today's docs (a
-# re-add/re-install replaces the .db in place).
-DOCS_FILE="$PION_DIST_DIR/templates/context-packages.txt"
 CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
-if [ "${PION_SKIP_DOC_PACKAGES:-0}" != "1" ] && [ -f "$DOCS_FILE" ]; then
-  echo "==> Installing offline doc packages from templates/context-packages.txt"
-  INSTALLED_DOCS="$("$CONTEXT_BIN" list 2>/dev/null || true)"
-  while IFS= read -r entry; do
-    case "$entry" in ""|"#"*) continue ;; esac
-    # Name as `context list` shows it: the --name value for `add` entries,
-    # the id without its ecosystem prefix for registry `install` entries.
-    case "$entry" in
-      *" --name "*) pkg="${entry##* --name }"; pkg="${pkg%% *}"; listed="$pkg" ;;
-      *) pkg="$(printf '%s' "$entry" | awk '{print $2}')"; listed="${pkg#*/}" ;;
-    esac
-    if [ "${PION_REFRESH_DOC_PACKAGES:-0}" != "1" ] && \
-       printf '%s' "$INSTALLED_DOCS" | grep -qF "$listed@"; then
-      echo "    $pkg already installed"
-      continue
-    fi
-    echo "    context $entry"
-    # shellcheck disable=SC2086
-    "$CONTEXT_BIN" $entry >/dev/null 2>&1 || \
-      echo "    WARNING: '$pkg' failed — retry later with: pion-context $entry" >&2
-  done < "$DOCS_FILE"
-fi
-
-echo "==> Sanity checks"
+echo "==> Runtime checks"
 "$PION_DIST_DIR/node_modules/.bin/pi" --version
 "$CONTEXT_BIN" --version
 "$BIN_DIR/pion" --version
 rm -rf "$DIST_OLD"
 
-echo "==> Done. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
+echo "==> Pion runtime installed."
+# DOCS_PROMPT is either the single internal flag or empty.
+node "$PION_DIST_DIR/bin/install-docs.mjs" "$DOCS" ${DOCS_PROMPT:+"$DOCS_PROMPT"} || \
+  echo 'WARNING: optional docs are incomplete; Pion is installed. Retry the failed collections with /context install.' >&2
+
+echo "==> Ready. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
 echo "    (any pi/context you have via npm or brew stays untouched — pion runs its own pinned copies)"
 echo "    Pion runs from $PION_DIST_DIR — this checkout may be moved or deleted."
 echo "    To update later: git pull in the checkout, then re-run sh install.sh."

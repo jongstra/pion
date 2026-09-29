@@ -16,8 +16,8 @@
 # (npm/pip also cover 100+ libraries not listed here — install them directly
 # as e.g. `install npm/playwright`.) Maven ids are indexed but currently do
 # not resolve on the hosted server — excluded until that works.
-# The default auto-installed set lives in context-packages.txt and should
-# stay a subset of this file.
+# The optional --docs default installer bundle lives in context-packages.txt
+# and should stay a subset of this file. --docs python,node selects entries here.
 #
 # --- languages ---
 python, py | official Python language + stdlib docs | add https://github.com/python/cpython --path Doc --name python/docs --tag main

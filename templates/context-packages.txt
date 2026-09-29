@@ -1,11 +1,13 @@
-# Default offline doc packages for the `context` CLI — installed by
-# install.sh (best-effort; skip entirely with PION_SKIP_DOC_PACKAGES=1;
-# rebuild everything from today's docs with PION_REFRESH_DOC_PACKAGES=1).
+# Optional offline doc bundle for the `context` CLI — installed by
+# sh install.sh --docs default (best-effort). Plain install.sh offers missing
+# docs in a terminal (No by default), and skips docs in scripts/CI.
+# --docs python,node selects catalog entries without prompting.
+# PION_REFRESH_DOC_PACKAGES=1 rebuilds selected collections from today's docs.
 # Edit this list to match your org's stack. Keep entries in sync with
 # context-catalog.txt (the /context install <name> catalog) — this file is
-# the auto-installed subset of that catalog, VERBATIM (a test enforces it).
+# the bundled subset of that catalog, VERBATIM (a test enforces it).
 #
-# Each non-comment line is passed verbatim as arguments to `context`:
+# Each non-comment line selects the matching catalog recipe:
 #   install <ecosystem>/<lib> [version]
 #       pre-built package from the registry — fast, small. Check availability
 #       first with: context browse <ecosystem>/<lib>

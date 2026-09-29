@@ -10,6 +10,27 @@ all running against Pion's own config dir (`~/.pion/agent`). Everything
 security-relevant is pinned and reviewed together, and there is nothing else
 to install: no pi required.
 
+## Quick start
+
+1. Install [Node ≥ 22.19 with npm and the sandbox prerequisites](#requirements).
+2. Build the runtime:
+
+       git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion
+       cd pion
+       sh install.sh
+
+3. Start your model server. The default endpoint is `http://localhost:1234/v1`;
+   for another server, edit `~/.pion/agent/models.json` and its matching key in
+   `auth.json`. See [endpoint configuration](#configuring-your-pion-install).
+4. Run `pion` in your project, then `/doctor` to check setup and `/model` to
+   choose a model. If the command is missing, add `~/.local/bin` to your PATH
+   or run `~/.local/bin/pion` directly.
+
+The installer offers optional offline docs when the default collections are
+missing; press Enter to skip. `sh install.sh --docs python,node` selects specific
+collections without prompting. You can also add them later with `/context install
+python`. Existing documentation stays available across updates.
+
 **Already use pi? It stays vanilla.** `pion` never executes, reads, or
 writes your personal pi — not the npm/brew binary, not `~/.pi/agent`
 (settings, packages, skills, auth, models). Nothing leaks in either
@@ -44,26 +65,30 @@ Install these prerequisites first:
 | **Debian / Ubuntu / WSL** | `sudo apt install -y ripgrep bubblewrap socat` — plus Node ≥ 22.19 + npm (see note) |
 | **Fedora / RHEL** | `sudo dnf install -y ripgrep bubblewrap socat nodejs npm` |
 
-RHEL UBI note: Red Hat's UBI container images (e.g. `ubi10`) ship a repo
-subset that does **not** include bubblewrap, so `dnf install bubblewrap` fails
-with "no match". Fix: add the CentOS Stream BaseOS repo (same package base as
-RHEL) and install from there. In a running container, do this as root
-(`docker exec -u 0 -it <container> bash`):
+RHEL UBI note: UBI's repositories may not include bubblewrap. Prefer an
+organization-approved repository or mirror that provides it for your image.
+For a **UBI 10 development container** where CentOS Stream packages are
+appropriate, the following adds a repository restricted to bubblewrap, with
+package signature verification enabled. Run the package setup as root
+(`docker exec -u 0 -it <container> bash`), then run Pion as an ordinary user:
 
-    cat << 'EOF' > /etc/yum.repos.d/centos-baseos.repo
-    [centos-baseos]
-    name=CentOS Stream 10 - BaseOS
+    cat << 'EOF' > /etc/yum.repos.d/centos-bubblewrap.repo
+    [centos-bubblewrap]
+    name=CentOS Stream 10 - bubblewrap only
     baseurl=https://mirror.stream.centos.org/10-stream/BaseOS/$basearch/os/
-    gpgcheck=0
-    enabled=1
+    enabled=0
+    includepkgs=bubblewrap
+    gpgcheck=1
+    gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
     EOF
-    dnf install -y bubblewrap
+    dnf --enablerepo=centos-bubblewrap install bubblewrap
 
-(Match the `10-stream` path to your UBI major version. `gpgcheck=0` skips
-signature verification — if policy requires it, set `gpgcheck=1` with
-`gpgkey=` pointing at the matching CentOS release key. On an org machine an
-internal mirror may already carry bubblewrap; prefer that.) The other
-dependencies install from the stock UBI repos with plain `dnf install`.
+When DNF asks to import the key, verify its fingerprint against the
+[CentOS official signing-key page](https://www.centos.org/keys/):
+`99DB70FAE1D7CE227FB6488205B555B38483C65D`. The extra repository is disabled
+for ordinary DNF operations and only supplies bubblewrap when explicitly
+enabled. For another UBI major version, use a matching approved repository;
+CentOS packages are additional software, outside the UBI package set.
 
 Node note (Debian/Ubuntu/WSL): **don't `apt install nodejs`** — Debian/Ubuntu
 ship Node older than 22 (bookworm 18, trixie 20, Ubuntu 24.04 18) and package
@@ -83,7 +108,8 @@ verifies the complete sandbox. `bwrap --help` alone proves neither. WSL2 kernels
 allow it by default; it's usually restricted only on locked-down machines — e.g.
 `kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 24.04, or the older
 `kernel.unprivileged_userns_clone=0` (that sysctl is gone on current kernels).
-If it's off, the bash sandbox can't start — enable it or escalate to IT.
+If namespaces are blocked, use a host that supports the sandbox or ask IT to
+allow Bubblewrap under the host's security policy.
 
 ## Install
 
@@ -101,6 +127,31 @@ always runs its own pinned copies (inside pion sessions they shadow PATH, so
 the tested configuration is enforced, not advised).
 
 Then configure your endpoint + key (see below) and run `pion`.
+
+In a terminal, the installer offers any missing collections from the default
+offline documentation bundle after the runtime is installed. It lists what will
+be downloaded and asks `Install these docs now? [y/N]`; Enter skips. No prompt
+appears when the bundle is already installed, input or output is redirected,
+or `CI` is set. Scripts skip docs unless explicitly requested.
+
+Skipping prints a copyable command to add the default bundle later using the
+installed runtime. With the default installation path, it is:
+
+    node "$HOME/.pion/dist/bin/install-docs.mjs" default
+
+This installs missing doc collections without rebuilding Pion. Individual
+collections can also be added inside Pion with `/context install python`.
+
+To choose without prompting, use the same catalog names as `/context`:
+
+    sh install.sh --docs python,node    # selected collections (aliases work)
+    sh install.sh --docs default        # the existing seven-collection bundle
+    sh install.sh --docs none           # runtime only, no prompt
+    sh install.sh --help
+
+Invalid names are reported before the installed runtime is changed. Runtime
+validation finishes before optional docs downloads start; a failed collection
+prints a retry command and leaves the completed runtime installation usable.
 
 Notes:
 
@@ -578,13 +629,23 @@ even in closed mode. A bundled skill tells the agent to consult it before
 using an unfamiliar API, so once packages are present the agent uses them on
 its own.
 
-`install.sh` seeds a **default doc set** from
+`sh install.sh --docs default` adds the **bundled doc set** from
 [`templates/context-packages.txt`](templates/context-packages.txt): Python,
-Go, Rust, Node.js, pandas, Kubernetes, and Helm (~70 MB total), and prints
-the installed list when it finishes so you know what's already covered. Edit
-that file to match your org's stack, or skip the step with
-`PION_SKIP_DOC_PACKAGES=1`. Already-installed packages are never touched, and
-a failed entry only warns — re-run `sh install.sh` to retry.
+Go, Rust, Node.js, pandas, Kubernetes, and Helm. `--docs python,pandas` selects
+individual collections from the existing [catalog](templates/context-catalog.txt),
+including its aliases. Plain `sh install.sh` offers the missing default
+collections in a terminal, with No as the default; scripts skip them. An explicit
+`--docs` selection or legacy skip/refresh setting bypasses the prompt. The
+installer prints the installed list when it finishes. Edit the bundle and catalog
+together to match your org's stack.
+
+Already-installed versions are kept unless refresh is requested. Each failed
+collection prints its `/context install <name>` retry command; other selected
+collections continue. These optional downloads do not change runtime install
+success. For older scripts, `PION_SKIP_DOC_PACKAGES=1` still skips downloads,
+explicit `PION_SKIP_DOC_PACKAGES=0` selects the bundle, and
+`PION_REFRESH_DOC_PACKAGES=1` refreshes the bundle unless `--docs` selects
+something else. Command-line selection takes precedence over these defaults.
 
 Doc packages are **point-in-time snapshots**: a package contains the docs as
 they were when it was built and never updates itself (deliberate — the
@@ -594,7 +655,8 @@ installing; a rebuild replaces the `.db` in place:
 
 - one package: run `/context install <name>` again (e.g. `/context install
   node`), or `pion-context add …` for sources outside the catalog;
-- the whole default set: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh`.
+- selected collections: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh --docs python,node`;
+- the whole bundle: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh --docs default`.
 
 There's no need for a schedule: docs for the library version your project
 pins stay correct regardless of age. Refresh a language's docs after a major

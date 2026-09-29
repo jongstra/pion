@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadCatalog, resolveCatalog } from "../lib/context-catalog.mjs";
+import { loadCatalog, resolveCatalog, selectDocPackages } from "../lib/context-catalog.mjs";
 
 const PKG_ROOT = join(import.meta.dirname, "..");
 
@@ -45,7 +45,7 @@ test("loadCatalog returns [] for a missing file and skips malformed lines", () =
   assert.deepEqual(loadCatalog(root), []);
 });
 
-test("the auto-installed seed set is a verbatim subset of the catalog", () => {
+test("the optional default doc set is a verbatim subset of the catalog", () => {
   // context-packages.txt promises to stay a subset of context-catalog.txt —
   // enforce it: every seed recipe must appear as some catalog entry's args,
   // so /context install <name> can always refresh a seeded package.
@@ -63,6 +63,15 @@ test("the auto-installed seed set is a verbatim subset of the catalog", () => {
     seedLines.some((l) => l.includes("--name node/docs")),
     "node/docs missing from the default seed set",
   );
+});
+
+test('installer doc selection resolves aliases, deduplicates and rejects unknown names', () => {
+  assert.deepEqual(selectDocPackages(PKG_ROOT, 'none'), []);
+  assert.equal(selectDocPackages(PKG_ROOT, 'default').length, 7);
+  assert.deepEqual(selectDocPackages(PKG_ROOT, 'py,python,JS').map(entry => entry.names[0]), ['python', 'node']);
+  for (const names of ['pythno', '', 'node,', 'python; touch BAD']) {
+    assert.throws(() => selectDocPackages(PKG_ROOT, names), /Unknown doc collection/);
+  }
 });
 
 test("the shipped catalog parses and covers the org seed set", () => {

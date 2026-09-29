@@ -27,6 +27,11 @@ modes fall back to closed (fail-safe).
 - `sh install.sh` — build + deploy the runtime to `~/.pion/dist`. **Edits to
   the checkout do nothing until this runs.** `~/.pion/dist/BUILD_INFO` shows
   the deployed version/commit (`-dirty` = built from uncommitted changes).
+  After runtime validation, offer missing default docs only in a terminal
+  outside CI (No by default). Explicit `--docs` or legacy skip/refresh choices
+  never prompt. `--docs python,node` selects from the shared `/context` catalog;
+  `--docs default` installs the bundled seven. Validate selection before building.
+  Doc failures must not invalidate the runtime.
 - Dev loop without reinstalling: `PION_DIR=$PWD pion` runs the checkout in
   place.
 
