@@ -25,6 +25,7 @@ SandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'tru
 SandboxManager.cleanupAfterCommand = () => {};
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const { applyMode } = await load('lib/mode.mjs');
+const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
 applyMode(cwd, 'restricted');
@@ -82,6 +83,7 @@ test('file URLs, encoded names, @ aliases and symlinks cannot expose credentials
     assert.equal((await call('read', { path }))?.block, true, path);
   }
   const policy = join(cwd, '.pi/policy.json');
+  mkdirSync(join(cwd, '.pi'), { recursive: true });
   writeFileSync(policy, '{"allowOpenMode":false}');
   for (const path of [policy, pathToFileURL(policy).href, '@' + policy, pathToFileURL(policy).href.replace('policy', '%70olicy')]) {
     const input = { path, content: '{}' };
@@ -181,7 +183,7 @@ test('domain exceptions obey modes and persistent revocation leaves no session g
 });
 
 test('permission failures identify target, reason and whether a human exception is possible', async () => {
-  const path = join(cwd, '.pi/sandbox.json'), original = readFileSync(path, 'utf8');
+  const path = projectStatePath(cwd, 'sandbox.json'), original = readFileSync(path, 'utf8');
   try {
     const config = JSON.parse(original);
     config.network.deniedDomains.push('denied.example');
@@ -212,7 +214,7 @@ test('registered ls marks directories and both entry and byte truncation', async
 });
 
 test('literal policy filenames reach the runtime unchanged during refresh', async () => {
-  const path = join(cwd, '.pi/sandbox.json'), original = readFileSync(path, 'utf8');
+  const path = projectStatePath(cwd, 'sandbox.json'), original = readFileSync(path, 'utf8');
   try {
     for (const name of ['secret[1].txt', 'secret?.txt']) {
       const config = JSON.parse(original);

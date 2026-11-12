@@ -9,9 +9,14 @@ Modes are a three-tier network-reach ladder (`lib/mode.mjs`): **closed**
 (default; org endpoints only, no web search), **restricted** (org + curated
 `openModeExtraDomains`, web search on), **open** (`*` all domains, web search
 on). The launcher loads extensions/web.ts in restricted+open (not closed) and
-reconciles the global `~/.pion/agent/sandbox.json` as **closed**; per-repo
-`.pi/sandbox.json` (materialized by `applyMode`) elevates from there. Unknown
-modes fall back to closed (fail-safe).
+reconciles the global `~/.pion/agent/sandbox.json` as **closed**; the
+per-project `sandbox.json` (materialized by `applyMode`) elevates from there.
+Unknown modes fall back to closed (fail-safe).
+
+**Project mode and grants live outside the repository**, in
+`~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath` in `lib/paths.mjs`).
+A clone can ship any `.pi/` file, so nothing in the repository may widen what
+the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Commands
 
@@ -39,7 +44,7 @@ modes fall back to closed (fail-safe).
 
 - **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
   before `extensions/sandbox.ts` (last). session_start handlers run
-  sequentially in that order; mode.ts materializes `.pi/sandbox.json` which
+  sequentially in that order; mode.ts materializes the project `sandbox.json` which
   Pion then reads. Verified empirically — see test/extension-ux.test.mjs
   for the harness pattern.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
@@ -81,7 +86,8 @@ modes fall back to closed (fail-safe).
      leaves that checkout readable for good). Only paths that still exist AND
      still carry `org-config.json` + `bin/pion` are dropped; plain grants and
      vanished paths are left alone.
-- **Launcher restart marker** (`.pi/pion-restart`) carries the session id
+- **Launcher restart marker** (`pion-restart`, beside the project's mode
+  under `~/.pion/agent/projects/`) carries the session id
   (line 1) and the owning launcher's pid (line 2, from $PION_LAUNCHER_PID);
   with two pion sessions in one repo, each launcher consumes only its own
   marker. The launcher resumes with `--session-id` (find-or-create). NOT

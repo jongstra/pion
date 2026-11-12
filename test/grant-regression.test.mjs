@@ -8,6 +8,7 @@ import { applyMode } from '../lib/mode.mjs';
 import { buildRuntimeConfig } from '../lib/sandbox-policy.mjs';
 import { formatPermissions } from '../lib/permissions.mjs';
 import { readJson, writeJson } from '../lib/settings.mjs';
+import { projectStatePath } from '../lib/paths.mjs';
 
 test('actual project/global grants preserve mandatory and custom denies', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-grants-')));
@@ -15,11 +16,11 @@ test('actual project/global grants preserve mandatory and custom denies', () => 
   process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
   try {
     writeJson(join(root, 'agent/sandbox.json'), { filesystem: { denyRead: ['/custom-secret'], denyWrite: ['/custom-locked'] } });
-    writeJson(join(root, '.pi/sandbox.json'), { filesystem: { denyWrite: [] } });
+    writeJson(projectStatePath(root, 'sandbox.json'), { filesystem: { denyWrite: [] } });
     for (const scope of /** @type {const} */ (['project', 'global'])) {
       saveGrant(root, scope, 'write', join(root, 'granted'));
       saveGrant(root, scope, 'domain', 'EXAMPLE.COM');
-      const file = join(root, scope === 'global' ? 'agent' : '.pi', 'sandbox.json');
+      const file = scope === 'global' ? join(root, 'agent', 'sandbox.json') : projectStatePath(root, 'sandbox.json');
       assert.ok(readJson(file, {}).network.allowedDomains.includes('example.com'));
       const policy = effectivePolicy(root);
       assert.ok(policy.filesystem.allowWrite.includes(join(root, 'granted')));
@@ -46,7 +47,7 @@ test('actual project/global grants preserve mandatory and custom denies', () => 
     revokeGrant(root, 'global', 'domain', 'example.com');
     assert.equal(effectivePolicy(root).network.allowedDomains.includes('example.com'), false);
     // Valid JSON null is treated like an empty profile, just as at startup.
-    writeJson(join(root, '.pi/sandbox.json'), null);
+    writeJson(projectStatePath(root, 'sandbox.json'), null);
     revokeGrant(root, 'project', 'domain', 'example.com');
     saveGrant(root, 'project', 'domain', 'example.com');
     assert.ok(effectivePolicy(root).network.allowedDomains.includes('example.com'));

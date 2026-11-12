@@ -18,6 +18,7 @@ process.env.PI_OFFLINE = '1';
 process.env.LMSTUDIO_API_KEY = 'FAKE_ENV_CANARY';
 const load = p => import(pathToFileURL(join(root, p)).href);
 const { applyMode } = await load('lib/mode.mjs');
+const { projectStatePath } = await load('lib/paths.mjs');
 const { writeJson, readJson } = await load('lib/settings.mjs');
 const { sandboxManager, stopSandbox } = await load('lib/sandbox-state.mjs');
 const { runSandboxed, shellQuote } = await load('lib/sandbox-exec.mjs');
@@ -35,7 +36,7 @@ symlinkSync(join(cwd, literalSecrets[0]), join(cwd, 'alias-secret'));
 for (const path of ['secret1.txt', 'secreta.txt', 'nested/blocked1x.txt']) writeFileSync(join(cwd, path), 'PION_VISIBLE_VALUE');
 writeFileSync(join(cwd, 'locked[1]?.txt'), 'ORIGINAL');
 writeFileSync(join(cwd, 'visible.txt'), 'PION_VISIBLE_VALUE');
-const config = readJson(join(cwd, '.pi/sandbox.json'), {});
+const config = readJson(projectStatePath(cwd, 'sandbox.json'), {});
 config.filesystem.denyRead.push(...['confidential.txt', 'nested/blocked[1]?.*', ...literalSecrets].map(path => join(cwd, path)));
 config.filesystem.denyWrite.push(...['.pion-missing-protected', '.pion-missing-parent/protected', 'locked[1]?.txt', 'missing[1]?.txt'].map(path => join(cwd, path)));
 config.filesystem.allowWrite.push(home); // Verify explicit HOME protections, not just the default writable roots.
@@ -45,7 +46,7 @@ config.filesystem.allowWrite.push(agent);
 config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions'); // Old saved profile entries.
 writeFileSync(join(home, '.bashrc'), 'USER_CONFIG');
 writeFileSync(join(cwd, '.gitconfig'), ''); // Existing empty user files must survive cleanup.
-writeJson(join(cwd, '.pi/sandbox.json'), config);
+writeJson(projectStatePath(cwd, 'sandbox.json'), config);
 const loaded = await discoverAndLoadExtensions([root], cwd, agent);
 assert.deepEqual(loaded.errors, []);
 const ext = name => loaded.extensions.find(e => e.path.endsWith(`/${name}.ts`));

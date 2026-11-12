@@ -384,7 +384,7 @@ Use `/sandbox-allow domain <host>` in restricted mode, then retry.
 - A repo can forbid the unbounded `open` mode with `.pi/policy.json`:
   `{"allowOpenMode": false}` (it falls back to `restricted`).
 - Switching restarts pi under the hood: a running pi cannot load or unload
-  launcher-passed extensions, so `pion` writes `.pi/pion-restart` (carrying the
+  launcher-passed extensions, so `pion` writes a restart marker in its own config folder (carrying the
   live session's id), pi shuts down, and the launcher relaunches with the new
   extension set and resumes **exactly that session** — a couple of seconds,
   same conversation. (If the session had no messages yet, you get a fresh one
@@ -445,7 +445,9 @@ custom grants and denials may be lost. Neither case stops Pion from starting.
 Saved domain exceptions apply in **restricted/open** and are suspended in
 **closed** without being deleted. For a host that must be reachable while
 closed, add it to the organization `restrictedDomains` list. For a project-only
-exception, choose "Allow for this project" or edit `.pi/sandbox.json`.
+exception, choose "Allow for this project" or edit the project's
+`sandbox.json` under `~/.pion/agent/projects/` (`/sandbox` and the permission
+dialog show the exact folder).
 Use `/mode open` for unrestricted domains; a `*` exception cannot bypass that
 mode's confirmation and organization policy.
 A rule such as `*.example.com` covers subdomains only; add `example.com`
@@ -825,7 +827,7 @@ tmpfs on /newroot/…: No such file or directory`. Pion therefore resolves
 concrete symlinked profile entries to their realpath when materializing
 profiles (`resolveProfileSymlinks`); the realpath mount masks reads through
 both the symlink and the target (verified on WSL2, pinned by the adversarial
-suite). Side effect: the materialized `.pi/sandbox.json` shows the resolved
+suite). Side effect: the materialized project `sandbox.json` shows the resolved
 `/mnt/c/…` path instead of the `~/…` form on such machines.
 
 **File path protection:** Pion normalizes URL, `@`, tilde and Unicode-space
@@ -840,13 +842,18 @@ policy. Web requests re-check effective mode and every redirect destination.
 Restart after changing bash profiles or model authorization; global model
 authorization is deliberately a startup snapshot.
 
-**The project `.pi/` folder is shared with plain pi.** Pion consistently uses
-this directory for project settings and sandbox profiles.
+**Mode and permissions are not stored in the repository.** They live in
+`~/.pion/agent/projects/<folder name>-<hash of the path>/` (`pion.json`,
+`sandbox.json`), which the agent can neither read nor write. A cloned
+repository therefore always starts in closed mode with no extra permissions,
+whatever its `.pi/` folder contains. Moving or renaming a project folder
+starts it fresh. Older Pion versions kept these two files in `.pi/`; they are
+now ignored, and Pion says so once per project. Delete them when convenient.
 
-Sharing is harmless in practice: Pion's per-repo files (`pion.json`,
-`sandbox.json`, `policy.json`, the transient `pion-restart` marker) are
-visible to plain `pi` in that repo but inert there — vanilla pi loads none
-of them. Older Pion versions also wrote `packages` entries into
+**Pion creates nothing in the project.** The only Pion file it reads from a
+project's `.pi/` folder is an optional `policy.json` you put there yourself;
+plain `pi` ignores it. The `.pi/` folder stays write-protected from the agent
+whether or not it exists. Older Pion versions also wrote `packages` entries into
 `.pi/settings.json` (which plain pi *would* load); current Pion loads
 websearch via launcher `-e` flags instead and removes any such legacy
 entries automatically on session start.

@@ -1,25 +1,25 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { applyMode, getMode, openModeAllowed, requestRestart, searchEnabled } from "../lib/mode.mjs";
+import { applyMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
 // Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: bin/pion
 // starts pi with --no-extensions and passes -e flags for Pion plus — in
 // restricted and open modes (not closed) — the bundled websearch package. A
 // running pi cannot change its -e set, so switching mode writes
-// .pi/pion-restart and shuts pi down; the launcher recomputes the set and
+// a restart marker and shuts pi down; the launcher recomputes the set and
 // resumes the exact session with --session-id <id> (--continue only as
 // fallback when the marker has no id).
 
 type Mode = "closed" | "restricted" | "open";
 
 // applyMode, plus the one thing it can do that the user must hear about: a
-// .pi/sandbox.json that did not parse is unrepairable, so it is rebuilt from
+// saved project sandbox.json that did not parse is unrepairable, so it is rebuilt from
 // the base profile and anything hand-added to it is gone. Both call sites
 // report it — a mode switch can be the first thing to touch a file that was
 // hand-edited mid-session.
 function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
   if (!applyMode(ctx.cwd, mode).corrupt) return;
   ctx.ui.notify(
-    ".pi/sandbox.json did not parse and was rebuilt from the Pion base profile — " +
+    "This project's saved sandbox.json did not parse and was rebuilt from the Pion base profile — " +
       "any domains or paths you had added to it by hand are gone. Re-add them and " +
       "check the JSON is valid.",
     "warning",
@@ -49,11 +49,13 @@ export default function (pi: ExtensionAPI) {
         "warning",
       );
     }
-    // No restart needed after (re)materializing .pi/sandbox.json: session_start
+    // No restart needed after (re)materializing the project sandbox.json: session_start
     // handlers run sequentially in package.json extension order, and Pion
     // is listed after mode.ts — its SandboxManager.initialize() reads the config
     // fresh AFTER applyMode wrote it (and per-call guards re-read it anyway).
     applyModeReporting(ctx, mode);
+    const notice = repoStateNotice(ctx.cwd);
+    if (notice) ctx.ui.notify(notice, "warning");
     setStatus(ctx, mode);
   });
 

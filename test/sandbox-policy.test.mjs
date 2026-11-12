@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
+import { projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 
@@ -91,7 +92,7 @@ test('permission cancellation and headless execution fail closed', async () => {
 test('native permission dialogs validate edits and confirm persistent grants', async () => {
   const f = fixture(['Edit rule', 'Allow for this project']);
   assert.deepEqual(await promptPermission(f.pi, f.ctx, 'domain', 'api.example.com'), { action: 'project', value: '*.example.com' });
-  assert.ok(f.saved[0].includes(join(process.cwd(), '.pi/sandbox.json')));
+  assert.ok(f.saved[0].includes(projectStatePath(process.cwd(), 'sandbox.json')));
   assert.match(f.saved[0], /including future sessions, until revoked/);
   assert.match(f.saved[0], /\/sandbox-revoke project domain \*\.example.com/);
   const session = fixture(['Allow for this session']);

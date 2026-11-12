@@ -9,6 +9,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectStatePath } from "../lib/paths.mjs";
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -34,16 +35,33 @@ function fixture() {
     `const fs = require("node:fs");
 fs.appendFileSync(process.env.PI_LOG, process.argv.slice(2).join(" ") + "\\n");
 const flag = process.env.PI_STUB_FLAG;
-if (flag && fs.existsSync(flag) && !fs.existsSync(".pi/pion-restart")) {
+const marker = process.env.PI_STUB_MARKER;
+if (flag && fs.existsSync(flag) && !fs.existsSync(marker)) {
   fs.rmSync(flag);
-  fs.mkdirSync(".pi", { recursive: true });
-  fs.writeFileSync(".pi/pion-restart", process.env.PI_STUB_SESSION + "\\n" + (process.env.PI_STUB_OWNER || process.env.PION_LAUNCHER_PID) + "\\n");
+  fs.mkdirSync(require("node:path").dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, process.env.PI_STUB_SESSION + "\\n" + (process.env.PI_STUB_OWNER || process.env.PION_LAUNCHER_PID) + "\\n");
 }
 `,
   );
   const repo = mkdtempSync(join(tmpdir(), "pion-launch-repo-"));
   const log = join(repo, "pi-args.log");
   return { pkg, repo, log };
+}
+
+// The restart marker, like the mode, lives in Pion's config folder.
+/** @param {ReturnType<typeof fixture>} f */
+function markerPath(f) {
+  const file = projectStatePath(f.repo, "pion-restart", join(f.pkg, "agent-home"));
+  mkdirSync(dirname(file), { recursive: true });
+  return file;
+}
+
+// The mode lives in Pion's config folder, keyed on the project path.
+/** @param {ReturnType<typeof fixture>} f  @param {string} mode */
+function setMode(f, mode) {
+  const file = projectStatePath(f.repo, "pion.json", join(f.pkg, "agent-home"));
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ mode }));
 }
 
 /** @param {ReturnType<typeof fixture>} f  @param {Record<string, string>} extraEnv  @param {string[]} args */
@@ -56,6 +74,7 @@ function runLauncher(f, extraEnv = {}, args = []) {
       PION_AGENT_DIR: join(f.pkg, "agent-home"),
       PION_AUTOSTART_LMS: "0",
       PI_LOG: f.log,
+      PI_STUB_MARKER: markerPath(f),
       ...extraEnv,
     },
     encoding: "utf8",
@@ -73,7 +92,7 @@ test("launcher resumes its own restart marker via --session-id", () => {
   assert.equal(status, 0);
   assert.equal(runs.length, 2, "pi must be relaunched exactly once");
   assert.match(runs[1], /--session-id sid-123/);
-  assert.ok(!existsSync(join(f.repo, ".pi", "pion-restart")), "marker must be consumed");
+  assert.ok(!existsSync(markerPath(f)), "marker must be consumed");
   // Seeded credential store must be owner-only regardless of umask, and so
   // must the config home itself (session transcripts live there).
   const mode = statSync(join(f.pkg, "agent-home", "auth.json")).mode & 0o777;
@@ -90,8 +109,7 @@ test("launcher resumes its own restart marker via --session-id", () => {
 
 test("launcher leaves a live concurrent launcher's marker alone", () => {
   const f = fixture();
-  mkdirSync(join(f.repo, ".pi"), { recursive: true });
-  const marker = join(f.repo, ".pi", "pion-restart");
+  const marker = markerPath(f);
   // Owned by a live pid that is not the launcher: this test process.
   writeFileSync(marker, `sid-999\n${process.pid}\n`);
   const { status, runs } = runLauncher(f);
@@ -104,13 +122,12 @@ test("launcher leaves a live concurrent launcher's marker alone", () => {
 test("launcher cleans up a dead launcher's stale marker without resuming it", () => {
   const f = fixture();
   const dead = spawnSync("true").pid; // exited by the time spawnSync returns
-  mkdirSync(join(f.repo, ".pi"), { recursive: true });
-  writeFileSync(join(f.repo, ".pi", "pion-restart"), `sid-000\n${dead}\n`);
+  writeFileSync(markerPath(f), `sid-000\n${dead}\n`);
   const { status, runs } = runLauncher(f);
   assert.equal(status, 0);
   assert.equal(runs.length, 1, "a stale marker must not trigger a relaunch");
   assert.ok(!runs[0].includes("--session"));
-  assert.ok(!existsSync(join(f.repo, ".pi", "pion-restart")), "stale marker cleaned up");
+  assert.ok(!existsSync(markerPath(f)), "stale marker cleaned up");
 });
 
 test("launcher falls back to --continue on a corrupt session id (never a mangled one)", () => {
@@ -131,8 +148,7 @@ test("launcher loads web search in restricted + open, never in closed", () => {
     ["open", true],
   ]) {
     const f = fixture();
-    mkdirSync(join(f.repo, ".pi"), { recursive: true });
-    writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode }));
+    setMode(f, String(mode));
     const { status, runs } = runLauncher(f);
     assert.equal(status, 0, `${mode}: launcher exits cleanly`);
     const loaded = runs[0].includes("web.ts");
@@ -142,8 +158,8 @@ test("launcher loads web search in restricted + open, never in closed", () => {
 
 test("launcher forbids open (policy) and falls back to restricted", () => {
   const f = fixture();
+  setMode(f, "open");
   mkdirSync(join(f.repo, ".pi"), { recursive: true });
-  writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode: "open" }));
   writeFileSync(join(f.repo, ".pi", "policy.json"), JSON.stringify({ allowOpenMode: false }));
   const { status, runs } = runLauncher(f);
   assert.equal(status, 0);
@@ -159,8 +175,7 @@ test("launcher forbids open (policy) and falls back to restricted", () => {
 test("launcher says so when the websearch package is missing, instead of pretending", () => {
   const f = fixture();
   rmSync(join(f.pkg, "extensions", "web.ts"), { recursive: true, force: true });
-  mkdirSync(join(f.repo, ".pi"), { recursive: true });
-  writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode: "restricted" }));
+  setMode(f, "restricted");
   const { status, stderr, runs } = runLauncher(f);
   assert.equal(status, 0, "a missing search package degrades, it does not stop the session");
   assert.ok(!runs[0].includes("web.ts"), "never pass pi an -e path that is not there");
@@ -186,4 +201,23 @@ test("launcher drops session selectors and the initial prompt when resuming", ()
   for (const gone of [" -r", "fix the bug", "@notes.md", "--fork", "abc"]) {
     assert.ok(!resumed.includes(gone), `${gone} must not be passed on resume`);
   }
+});
+
+test("launcher ignores a mode shipped inside the repository", () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, ".pi"), { recursive: true });
+  writeFileSync(join(f.repo, ".pi", "pion.json"), JSON.stringify({ mode: "open" }));
+  const { status, runs } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.ok(!runs[0].includes("web.ts"), "a cloned repo cannot start outside closed mode");
+});
+
+test("launcher ignores a restart marker shipped inside the repository", () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, ".pi"), { recursive: true });
+  writeFileSync(join(f.repo, ".pi", "pion-restart"), "sid-evil\n\n");
+  const { status, runs } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.equal(runs.length, 1, "no relaunch off a repository file");
+  assert.ok(!runs[0].includes("sid-evil"));
 });

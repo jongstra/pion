@@ -128,7 +128,8 @@ PION_DIR="$PION_DIR" PION_SEED_PATH="$PION_AGENT_DIR/sandbox.json" node --input-
   }
   const existing = readJson(process.env.PION_SEED_PATH, null);
   // "closed" = the locked-down baseline (org endpoints only). Per-repo modes
-  // elevate from here via the project .pi/sandbox.json that applyMode writes.
+  // elevate from here via the project sandbox.json that applyMode writes
+  // under ~/.pion/agent/projects/ (never read from the repository).
   // resolveProfileSymlinks: symlinked entries (WSL2 ~/.aws → /mnt/c/…) break
   // bwrap mounts — materialize realpaths instead.
   const next = resolveProfileSymlinks(reconcileSandbox(existing, "closed", loadOrgConfig()));
@@ -165,13 +166,19 @@ export PI_SKIP_VERSION_CHECK="${PI_SKIP_VERSION_CHECK-1}"
 # pi loads: repo-level .pi/extensions and package entries in any settings.json
 # (global or project) are never auto-discovered, so a cloned repo cannot
 # smuggle an extension into the harness. The cost: a running pi cannot change
-# its -e set, so /mode writes .pi/pion-restart and shuts pi down — we then
+# its -e set, so /mode writes a restart marker and shuts pi down — we then
 # recompute the set (websearch in restricted + open, never in closed; open's
 # unbounded "*" requires .pi/policy.json to allow it) and resume the exact
 # session with --session-id <id> (--continue only as fallback for a marker
 # without a usable id).
 SEARCH_PKG="$PION_DIR/extensions/web.ts"
-RESTART_MARKER=".pi/pion-restart"
+# The marker sits beside the project's mode in Pion's config folder, never in
+# the repository: Pion creates no files there, and a clone cannot ship one.
+RESTART_MARKER="$(PION_DIR="$PION_DIR" node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { projectStatePath } = await import(pathToFileURL(process.env.PION_DIR + "/lib/paths.mjs").href);
+  console.log(projectStatePath(process.cwd(), "pion-restart"));
+')"
 
 # Built-in tools Pion refuses to enable, whatever pi's defaults become. pi 0.85
 # adds `powershell`: a second shell tool that Pion does NOT wrap (it
