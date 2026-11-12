@@ -493,6 +493,20 @@ Revocation removes that exact rule in that scope. Organization rules and other
 matching grants still apply. Restart other running sessions after revoking a
 saved grant; their existing sandbox policy is not updated automatically.
 
+### Machine-wide policy
+
+An administrator can tighten every project on a machine with
+`/etc/pion/policy.json`. It takes the same two settings as a project's own
+`.pi/policy.json`:
+
+    { "allowOpenMode": false, "secretGuard": "block" }
+
+Both files can only tighten. Open mode is forbidden when either file forbids
+it, and secret files are blocked without a prompt when either asks for
+`"block"`; neither file can undo the other. A file that does not parse stops
+Pion with an error instead of being ignored. Keep the file root-owned; Pion
+only reads it. `/sandbox` shows the limits in force.
+
 ### Audit log
 
 Pion appends one line to `~/.pion/agent/audit.log` for every permission event:

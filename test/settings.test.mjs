@@ -89,3 +89,40 @@ test("isCorruptJson separates an unparseable file from a missing one", () => {
   assert.equal(isCorruptJson(p), true, "a trailing comma is corrupt, not absent");
   assert.equal(readJson(p, null), null, "readJson still degrades to its fallback");
 });
+
+// A machine-wide policy file lets an administrator tighten every project on
+// the machine. Like a project's own policy it can only tighten.
+test("machine policy and project policy combine; the stricter setting always wins", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { readPolicy, MACHINE_POLICY_PATH } = await import("../lib/settings.mjs");
+  assert.equal(MACHINE_POLICY_PATH, "/etc/pion/policy.json");
+  const dir = mkdtempSync(join(tmpdir(), "pion-machine-policy-"));
+  const cwd = join(dir, "repo"), machine = join(dir, "machine.json");
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  const project = (/** @type {object} */ value) => writeFileSync(join(cwd, ".pi", "policy.json"), JSON.stringify(value));
+
+  assert.deepEqual(readPolicy(cwd, machine), {}, "no files, no policy");
+  writeFileSync(machine, JSON.stringify({ allowOpenMode: false, secretGuard: "block" }));
+  assert.deepEqual(readPolicy(cwd, machine), { allowOpenMode: false, secretGuard: "block", machine: true });
+
+  project({ allowOpenMode: true, secretGuard: "prompt" });
+  const tightened = readPolicy(cwd, machine);
+  assert.equal(tightened.allowOpenMode, false, "a project cannot re-allow open mode");
+  assert.equal(tightened.secretGuard, "block", "a project cannot relax the secret guard");
+
+  writeFileSync(machine, JSON.stringify({}));
+  project({ allowOpenMode: false });
+  assert.equal(readPolicy(cwd, machine).allowOpenMode, false, "a project may still tighten on its own");
+  project({});
+  writeFileSync(machine, JSON.stringify({ secretGuard: "prompt", allowOpenMode: true }));
+  const relaxed = readPolicy(cwd, machine);
+  assert.notEqual(relaxed.allowOpenMode, false);
+  assert.notEqual(relaxed.secretGuard, "block");
+
+  for (const text of ["{", "null", '{"allowOpenMode":"no"}', '{"secretGuard":"off"}']) {
+    writeFileSync(machine, text);
+    assert.throws(() => readPolicy(cwd, machine), /invalid.*machine\.json/, "a malformed machine policy fails closed");
+  }
+});

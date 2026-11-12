@@ -269,6 +269,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming
   before recording full-file hashes. The executor receives the checked path.
+- **Policy files only tighten.** `readPolicy` (`lib/settings.mjs`) combines a
+  project's `.pi/policy.json` with `/etc/pion/policy.json`; the stricter value
+  wins and a malformed file is an error. Do not add an environment override
+  for the machine path: tests pass the path as an argument.
 - **Audit log** (`lib/audit.mjs`, `~/.pion/agent/audit.log`): one JSON line
   per grant, refusal, revocation and mode switch. Log targets (paths, hosts)
   and Pion's own reasons only, never a command line or file content.
