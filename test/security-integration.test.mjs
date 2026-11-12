@@ -335,6 +335,26 @@ test('a secret-file allowance is session state like any other: listed by /sandbo
   }
 });
 
+test('grants, refusals and revocations are written to the audit log, without command text', async () => {
+  const log = () => readFileSync(join(agent, 'audit.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const commands = ext('sandbox.ts').commands;
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  ctx.hasUI = true;
+  ctx.ui.select = async () => 'Allow for this session';
+  try {
+    const before = log().length;
+    assert.equal(await call('bash', { command: 'curl -H "Authorization: Bearer FAKE_TOKEN_123" https://audited.example/x' }), undefined);
+    assert.equal((await call('read', { path: '.env' }))?.block, true);
+    await commands.get('sandbox-revoke').handler('session domain audited.example', ctx);
+    const added = log().slice(before);
+    assert.deepEqual(added.map(entry => entry.event), ['grant', 'deny', 'revoke']);
+    assert.deepEqual([added[0].kind, added[0].target, added[0].scope], ['domain', 'audited.example', 'session']);
+    assert.deepEqual([added[1].tool, added[1].target], ['read', '.env']);
+    assert.equal(added.every(entry => entry.project === cwd), true);
+    assert.doesNotMatch(readFileSync(join(agent, 'audit.log'), 'utf8'), /FAKE_TOKEN_123/);
+  } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; }
+});
+
 // Open mode's wildcard stops at this machine and private networks. The user
 // decides: web_fetch asks through the same dialog as any other domain.
 test('open-mode web_fetch asks before reaching a local address; shell commands never prompt for one', async () => {

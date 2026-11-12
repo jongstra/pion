@@ -6,6 +6,7 @@ import { getMode } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { readPolicy } from "../lib/settings.mjs";
 import { requireSandbox, sandboxState } from "../lib/sandbox-state.mjs";
+import { audit } from "../lib/audit.mjs";
 
 // The only place a file tool call is authorized: lib/authorize.mjs decides,
 // this handler asks the user when the decision is "ask". Recursive search adds
@@ -32,7 +33,10 @@ export default function (pi: ExtensionAPI) {
       // (secret, then grant) are the most one call can need.
       for (let asked = 0; asked < 4; asked++) {
         const result = authorizeFile(event.toolName, given ?? ".", ctx.cwd, effectivePolicy(ctx.cwd), allowances, guardMode);
-        if (result.verdict === "deny") return block(result.reason);
+        if (result.verdict === "deny") {
+          audit(ctx.cwd, "deny", { tool: event.toolName, target: given ?? ".", reason: result.reason });
+          return block(result.reason);
+        }
         if (result.verdict === "allow") {
           // The executor receives the very path that was checked.
           if (typeof input.path === "string") input.path = result.path;
@@ -47,6 +51,7 @@ export default function (pi: ExtensionAPI) {
             `The agent wants to ${event.toolName} "${given}", which matches an org secret pattern.\n` +
               `Allow ${event.toolName} for this session? (Allowances are per tool, memory-only, and reset when pi exits.)`,
           );
+          audit(ctx.cwd, ok ? "secret" : "declined", { kind: "secret", tool: event.toolName, target: result.path });
           if (!ok) return block(`access to secret file "${given}" was denied by the user.`);
           (allowances.secretPaths ??= []).push(result.key);
           continue;

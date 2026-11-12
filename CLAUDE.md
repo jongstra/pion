@@ -269,6 +269,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming
   before recording full-file hashes. The executor receives the checked path.
+- **Audit log** (`lib/audit.mjs`, `~/.pion/agent/audit.log`): one JSON line
+  per grant, refusal, revocation and mode switch. Log targets (paths, hosts)
+  and Pion's own reasons only, never a command line or file content.
 - **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
   decision about a file tool call (fixed order: unresolvable, Pion config,
   git, deny list, ask-first secret, grant). `extensions/guard.ts` is the only

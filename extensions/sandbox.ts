@@ -8,6 +8,7 @@ import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { promptPermission, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, shellHostVerdict } from '../lib/address.mjs';
+import { audit } from '../lib/audit.mjs';
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
@@ -50,6 +51,7 @@ export default function (pi: ExtensionAPI) {
     if (kind === 'domain' && target === '*' && config.mode !== 'open') return 'Allowing all domains requires /mode open and its confirmation.';
     if (!ctx.hasUI) return `Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`;
     const choice = await promptPermission(pi, ctx, kind, target, reason);
+    if (choice.action === 'abort') audit(ctx.cwd, 'declined', { kind, target });
     if (choice.action === 'abort') return `Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`;
     // A broad human grant never removes a deny; the runtime checks denies first.
     const value = kind === 'domain' ? choice.value.toLowerCase() : resolveToolPath(choice.value, ctx.cwd);
@@ -59,6 +61,7 @@ export default function (pi: ExtensionAPI) {
     if (choice.action !== 'session') saveGrant(ctx.cwd, choice.action, kind, value);
     const entries = kind === 'domain' ? allowances.domains : kind === 'read' ? allowances.readPaths : allowances.writePaths;
     if (choice.action === 'session' && !entries.includes(value)) entries.push(value);
+    audit(ctx.cwd, 'grant', { kind, target: value, scope: choice.action });
     await refresh(ctx);
     ctx.ui.notify(`Allowed ${kind}: ${value}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
   }
@@ -91,6 +94,8 @@ export default function (pi: ExtensionAPI) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // The tool name and the refusal only: a command line may hold secrets.
+      audit(ctx.cwd, 'deny', { tool: event.toolName, reason: message });
       return { block: true, reason: message.startsWith('Pion:') ? message : `Pion: ${message}` };
     }
   });
@@ -103,6 +108,7 @@ export default function (pi: ExtensionAPI) {
       if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
       const file = canonicalKey(parts.join(' '), ctx.cwd);
       allowances.secretPaths = (allowances.secretPaths ?? []).filter(key => key.slice(key.indexOf(':') + 1) !== file);
+      audit(ctx.cwd, 'revoke', { kind: 'secret', target: file, scope: 'session' });
       ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
     }
     if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
@@ -113,6 +119,7 @@ export default function (pi: ExtensionAPI) {
       const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
       allowances[key] = allowances[key].filter(entry => entry !== value);
     } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', parts.join(' '));
+    audit(ctx.cwd, 'revoke', { kind, target: value, scope });
     await refresh(ctx);
     ctx.ui.notify('Exception removed. Base policy and other scopes still apply; use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
   } });

@@ -493,6 +493,20 @@ Revocation removes that exact rule in that scope. Organization rules and other
 matching grants still apply. Restart other running sessions after revoking a
 saved grant; their existing sandbox policy is not updated automatically.
 
+### Audit log
+
+Pion appends one line to `~/.pion/agent/audit.log` for every permission event:
+a grant, a declined prompt, a refusal, a revocation, a secret-file allowance
+and a mode switch. Each line is JSON with the time, the project folder and the
+target (a path or host name):
+
+    {"time":"2026-11-12T16:02:11.412Z","project":"/work/app","event":"grant","kind":"domain","target":"example.com","scope":"session"}
+
+The agent can neither read nor write that folder. The log never contains
+command text or file contents. It stays on the machine; at 5 MB it is renamed
+to `audit.log.1` and a new one starts. Writing it is best effort: a log that
+cannot be written does not stop a session.
+
 ### Secret files: prompt by default, hard-block by policy
 
 Explicit `denyRead` and `denyWrite` rules are hard denials across the file

@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { audit } from "../lib/audit.mjs";
 import { applyMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
 // Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: lib/launcher.mjs
@@ -110,6 +111,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       applyModeReporting(ctx, target);
+      audit(ctx.cwd, 'mode', { from: current, to: target });
       if (target === 'closed') ctx.ui.notify('Domain exceptions are suspended in closed mode. Saved exceptions resume in restricted/open mode.', 'info');
       setStatus(ctx, target);
       // Search tools load/unload only when crossing the closed boundary.
