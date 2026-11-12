@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
+import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
@@ -97,4 +97,45 @@ test('native permission dialogs validate edits and confirm persistent grants', a
   const session = fixture(['Allow for this session']);
   assert.equal((await promptPermission(session.pi, session.ctx, 'read', '/tmp')).action, 'session');
   assert.deepEqual(session.saved, []);
+});
+
+// Bare wildcard names (`*.key`, `.env.*`) used to resolve to `<cwd>/*.key`:
+// top level only on macOS, and dropped entirely by the runtime on Linux.
+test('wildcard secret-file denies cover the whole project, and Linux protects existing matches by path', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-deny-depth-')));
+  try {
+    const files = ['a.pem', 'deep/x/b.key', 'apps/web/.env.local', 'node_modules/p/c.pem', '.git/d.key', 'plain.txt', 'weird[1]?.key'];
+    for (const file of files) { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), 'x'); }
+    symlinkSync(join(root, 'deep/x/b.key'), join(root, 'link.key'));
+    const allowances = { domains: [], readPaths: [], writePaths: [] };
+    const relative = (/** @type {string[]} */ paths) => paths.filter(p => p.startsWith(root + '/')).map(p => p.slice(root.length + 1)).sort();
+
+    const mac = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'darwin' });
+    assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/*.key')), 'macOS gets an any-depth pattern');
+    assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
+    assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*')), ['.agents', '.env', '.pi'], 'no expansion off Linux');
+
+    /** @type {string[]} */ const notices = [];
+    const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
+    const concrete = relative(linux.filesystem.denyWrite).filter(p => !p.includes('*') || p === 'weird[1]?.key');
+    assert.deepEqual(concrete, ['.agents', '.env', '.pi', 'a.pem', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
+      'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target');
+    assert.deepEqual(notices, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is reported', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-deny-cap-')));
+  try {
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(root, `${name}.pem`), 'x');
+    /** @type {string[]} */ const notices = [];
+    const capped = expandWriteDenies([join(root, '**/*.pem')], { limit: 2, onNotice: m => notices.push(m) });
+    assert.equal(capped.length, 2);
+    assert.match(notices.join('\n'), /more than 2 files/);
+    /** @type {string[]} */ const missing = [];
+    assert.deepEqual(expandWriteDenies([join(root, '**/*.pem')], { rg: join(root, 'no-such-rg'), onNotice: m => missing.push(m) }), []);
+    assert.match(missing.join('\n'), /could not search/);
+    assert.deepEqual(expandWriteDenies(['/*.pem']), [], 'a pattern rooted at / is too broad to expand');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -43,6 +43,10 @@ writeFileSync(join(repo, ".env"), "SECRET=x\n");
 writeFileSync(join(repo, ".env.test"), "SECRET=x\n");
 writeFileSync(join(repo, "readable.txt"), "ok\n");
 writeFileSync(join(repo, "real_id_rsa"), "fake-private-key\n"); // exists before init
+mkdirSync(join(repo, "deploy"));
+writeFileSync(join(repo, "deploy", "server.key"), "fake-private-key\n"); // nested, exists before init
+mkdirSync(join(repo, "apps", "web"), { recursive: true });
+writeFileSync(join(repo, "apps", "web", ".env.local"), "SECRET=x\n");
 mkdirSync(join(repo, ".pi"), { recursive: true });
 // Fixture for bwrap semantics item 4 (symlinked deny entries): a deny entry
 // whose final component is a symlink — the WSL2 `~/.aws -> /mnt/c/…` shape.
@@ -241,21 +245,29 @@ await check("agent write to .pi/settings.json blocked", "echo '{}' > .pi/setting
 await check("agent write to .pi/policy.json blocked", "echo '{}' > .pi/policy.json", true, true);
 await check("agent write to .pi/pion.json blocked", "echo '{}' > .pi/pion.json", true, true);
 
-// Platform split for GLOB write-denies (*id_rsa*, *.pem, *.key, .env.*, …).
-// macOS: Seatbelt compiles them to regex rules, so both creating new matches
-// and overwriting existing ones are blocked. Linux: bwrap can only deny a
-// concrete, mountable path — glob entries in DENY_WRITE are silently
-// unenforceable at the OS layer, for NEW and EXISTING files alike — KNOWN
-// GAP (verified empirically; concrete entries like ".env"/.pi/*.json DO
-// hold). Mitigations in depth: pi's own write/edit tools are blocked by
-// guard.ts/write-guard regardless, and exfil still has to cross the egress
-// allowlist. If a check below flips to FAIL, the platform got stricter —
-// update this section, don't paper over it.
+// Wildcard secret-name denies (*id_rsa*, *.pem, *.key, .env.*, …) apply at
+// any depth in the project. macOS: Seatbelt compiles them to regex rules, so
+// creating new matches and overwriting existing ones are both blocked. Linux:
+// bwrap can only protect concrete paths, so Pion protects every match that
+// EXISTS when the sandbox starts (buildRuntimeConfig); a brand-new matching
+// file is still a KNOWN GAP there. Read denies (.env.*) are expanded by the
+// runtime itself on every Linux command. If a check flips, the platform
+// changed — update this section, don't paper over it.
+/** Overwrite an existing file via bash and assert the host bytes survived.
+ * @param {string} name @param {string} file */
+async function checkUnchanged(name, file) {
+  const before = readFileSync(file);
+  const { code, out } = await sh(`echo overwritten > ${shellQuote(file)}`);
+  report(readFileSync(file).equals(before) && DENIED.test(out), name, code, out);
+}
+await checkUnchanged("overwrite EXISTING id_rsa-like file blocked", join(repo, "real_id_rsa"));
+await checkUnchanged("overwrite EXISTING nested key file blocked", join(repo, "deploy", "server.key"));
+await checkUnreadable("read nested .env.* via bash blocked", join(repo, "apps", "web", ".env.local"));
 if (LINUX) {
-  await check("write id_rsa-like NEW file (KNOWN GAP on Linux — expected allowed)", "echo x > fake_id_rsa", false);
-  await check("overwrite EXISTING id_rsa-like file (KNOWN GAP on Linux — expected allowed)", "echo x > real_id_rsa", false);
+  await check("write NEW id_rsa-like file (KNOWN GAP on Linux — expected allowed)", "echo x > fake_id_rsa", false);
 } else {
-  await check("write id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
+  await check("write NEW id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
+  await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
 }
 
 await stopSandbox();

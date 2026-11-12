@@ -13,7 +13,9 @@ export default function (pi: ExtensionAPI) {
   const refresh = async (ctx: ExtensionContext) => {
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
-      await startSandbox(buildRuntimeConfig(effectivePolicy(ctx.cwd), allowances, ctx.cwd), ctx.cwd);
+      const runtime = buildRuntimeConfig(effectivePolicy(ctx.cwd), allowances, ctx.cwd,
+        { onNotice: (message: string) => ctx.ui.notify(message, 'warning') });
+      await startSandbox(runtime, ctx.cwd);
       ctx.ui.setStatus('sandbox', 'sandbox on');
     } catch (error) {
       sandboxState.ready = false;

@@ -758,19 +758,24 @@ allowed, and filters write grants that would reopen a read-denied path. Explicit
 read denials remain effective; the OS acceptance suite checks both `.env` and
 `.env.*` files.
 
-**Linux glob write-denies:** On Linux, bwrap enforces write-denies by
-mounting over concrete paths, so the glob entries in the profile
-(`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …) are not OS-enforceable — a shell
-command can create or overwrite files matching those patterns inside the
-project (verified on WSL2; macOS compiles the same globs to Seatbelt regex
-rules and blocks both). Concrete-path denies (`.env`, the `.pi/` directory) are
-enforced on both platforms. The agent's own write/edit tools remain gated by
-Pion's guards regardless, and exfiltration still has to cross the network
-allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
-checks so a platform change is noticed.
-
-Reverified on Linux CI with runtime 0.0.72; recheck with 0.0.79. The adversarial suite keeps both
-checks so a future runtime change is noticed.
+**Wildcard secret-name denies:** bare wildcard names in the profile
+(`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …) apply to files with that name
+anywhere in the project, matching how Pion's file-tool guards read them.
+(Before, they resolved to the project's top level only, so `deploy/server.key`
+was writable from bash on macOS too.) On macOS, Seatbelt enforces them as
+patterns: creating and overwriting matches are both blocked. On Linux, bwrap
+can only protect concrete paths, so when the sandbox starts (and on every mode
+switch or permission refresh) Pion searches the project with ripgrep — hidden
+and git-ignored files included, `node_modules` and `.git` skipped — and
+protects each existing match by its path. Remaining Linux gap: a **new**
+matching file created during the session is not OS-protected until the next
+refresh. The search stops at 1,000 matches or after 5 seconds, with a warning
+saying so. The agent's own write/edit tools are gated by Pion's guards
+regardless, and exfiltration still has to cross the network allowlist.
+Nested `.env.*` reads are blocked on both platforms (Linux expands them before
+every command). A nested plain `.env` (for example `apps/web/.env`) is not
+covered: `.env` is a concrete top-level entry. The adversarial suite checks
+all of this, keeping the Linux new-file case as a labeled KNOWN GAP.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,

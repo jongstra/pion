@@ -165,13 +165,14 @@ modes fall back to closed (fail-safe).
      "succeed" with 0 bytes). Writes inside a tmpfs mask may succeed but never
      reach the host. Check host bytes and file creation, not just exit codes.
   2. **Glob DENY_WRITE entries (`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …)
-     are not OS-enforced on Linux** — bwrap denies by mounting over concrete
-     paths, and a glob names none, so bash can create AND overwrite matching
-     files (verified empirically; macOS compiles them to Seatbelt regex and
-     blocks both). Concrete entries (`.env`, the `.pi` directory) hold. Mitigations:
-     guard.ts/write-guard cover pi's own tools; egress allowlist gates exfil.
-     Possible hardening (not done): expand globs to existing matches when
-     applyMode materializes the per-repo profile.
+     are dropped by the runtime on Linux** — bwrap denies by mounting over
+     concrete paths. `buildRuntimeConfig` expands them to EXISTING matches
+     (`expandWriteDenies`: ripgrep listing, node_modules/.git skipped, capped,
+     symlinks to realpath) at every sandbox (re)initialization. New matching
+     files created mid-session stay writable until the next refresh (KNOWN
+     GAP in the adversarial suite). Bare wildcard names are rewritten to
+     `<cwd>/**/<name>` on both platforms; without that they matched the
+     project's top level only, macOS included.
   3. **bwrap cannot mount over a path whose final component is a symlink** —
      `--tmpfs`/`--ro-bind` die with "Can't mount tmpfs on /newroot/…: No such
      file or directory", killing EVERY wrapped command. Endemic on WSL2 where
