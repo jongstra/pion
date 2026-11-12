@@ -203,7 +203,7 @@ fi
 # at the org is a two-line edit (models.json URL + auth.json key).
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
 SEEDED_MODELS=""
-for f in models.json auth.json settings.json AGENTS.md; do
+for f in models.json auth.json settings.json; do
   if [ ! -f "$PION_AGENT_DIR/$f" ]; then
     cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"
@@ -212,6 +212,11 @@ for f in models.json auth.json settings.json AGENTS.md; do
     echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
   fi
 done
+# AGENTS.md: seeded like the others, and replaced when it is an unchanged
+# older Pion default (never when you edited it) so instruction fixes reach
+# existing installs.
+node "$PION_DIST_DIR/lib/agent-instructions.mjs" "$PION_AGENT_DIR/AGENTS.md" "$PION_DIST_DIR/templates/agent/AGENTS.md" ||
+  echo "    WARNING: could not check $PION_AGENT_DIR/AGENTS.md against the new default; compare it with $PION_DIST_DIR/templates/agent/AGENTS.md by hand." >&2
 # auth.json holds the real org API key: owner-only, always (a plain cp
 # inherits the umask — 644 on most machines). The dir itself too: session
 # transcripts (everything the model saw) live here.

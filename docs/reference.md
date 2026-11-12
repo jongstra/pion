@@ -195,7 +195,9 @@ retract a domain fleet-wide, list it under `retractedDomains` in
 One thing deliberately does **not** auto-propagate: your edited config files
 (`models.json`, `auth.json`, `settings.json`). If a new Pion version changes
 the scaffolds, diff yours against [`templates/agent/`](../templates/agent/) and
-merge by hand.
+merge by hand. `AGENTS.md` is the exception: `install.sh` replaces it with the
+new default when it is an unchanged older Pion default, and leaves it alone
+(with a note) when you edited it.
 
 ## Configuring your Pion install
 
@@ -215,7 +217,7 @@ overwrites files you've edited:
 | `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
 | `auth.json` | one API key per provider id | both `"unused"` |
 | `settings.json` | default model + model allowlist | `lmstudio` / `sharp-spark-x2.6-4b`, sessions limited to your endpoints |
-| `AGENTS.md` | global agent instructions, injected into **every** session's context | sandbox etiquette + a context-docs reminder (kept short on purpose — it costs context tokens every session) |
+| `AGENTS.md` | global agent instructions, injected into **every** session's context | what is blocked and how to hand blocked actions to the user, closed-mode hint, context-docs reminder (kept short on purpose — it costs context tokens every session) |
 
 A repo's own `AGENTS.md`/`CLAUDE.md` still loads *in addition* to the global
 one — keep repo files for repo-specific knowledge, the global file for
@@ -906,9 +908,9 @@ inspect upstream policy matching, deny-list behavior and mount cleanup; update
 the reviewed edits and hashes in `lib/sandbox-patch.mjs`, then run clean
 development and production installs and `npm run test:release` on macOS and
 Linux. Do not simply regenerate
-hashes to bypass a mismatch. Agent instruction templates are only seeded on a
-fresh installation; merge changes to `templates/agent/AGENTS.md` into an existing
-`~/.pion/agent/AGENTS.md` manually if desired.
+hashes to bypass a mismatch. When changing `templates/agent/AGENTS.md`, add the
+outgoing version's SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`
+(a test fails until you do), so `install.sh` can update unedited copies.
 
 **LM Studio is the default test backend for now.** The scaffolded config
 points `pion` at a local [LM Studio](https://lmstudio.ai) server
