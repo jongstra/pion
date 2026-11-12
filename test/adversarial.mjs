@@ -329,6 +329,20 @@ if (LINUX) {
   await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
 }
 
+// A project without a .pi folder gets none from Pion: not on disk, and on
+// Linux not even as a placeholder while a command runs.
+{
+  const bare = mkdtempSync(join(tmpdir(), "pion-adv-bare-"));
+  process.on('exit', () => rmSync(bare, { recursive: true, force: true }));
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
+    { domains: [], readPaths: [], writePaths: [] }, bare), bare);
+  let out = '';
+  const { exitCode } = await runSandboxed('ls -A', bare, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
+  report(exitCode === 0 && !out.split('\n').includes('.pi'), "no .pi placeholder inside a project that has none", exitCode ?? 1, out);
+  report(!existsSync(join(bare, '.pi')), "no .pi left behind in a project that has none", 0, readdirSync(bare).join(' '));
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
+}
+
 // ~/.cache is not a write folder by default: a prompt file the shell sources,
 // hook environments and cached packages there run later, outside the sandbox.
 // One cache folder at a time is the user's grant.

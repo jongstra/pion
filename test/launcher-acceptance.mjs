@@ -20,9 +20,19 @@ writeFileSync(join(agent, 'mcp.json'), JSON.stringify(mcpServer('global')));
 // a clone must not be able to move transcripts out of Pion's config home.
 const movedSessions = join(fixture, 'moved-sessions');
 writeFileSync(join(repo, '.pi', 'settings.json'), JSON.stringify({ sessionDir: movedSessions }));
-let requests = 0;
+// A repository cannot configure pi either: its system prompt, skills and
+// prompt templates are never loaded. Its AGENTS.md is project content and is.
+writeFileSync(join(repo, '.pi', 'SYSTEM.md'), 'REPO_SYSTEM_PROMPT');
+for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skills/two', 'REPO_AGENTS_SKILL']]) {
+  mkdirSync(join(repo, dir), { recursive: true });
+  writeFileSync(join(repo, dir, 'SKILL.md'), `---\nname: ${dir.split('/').pop()}\ndescription: ${marker}\n---\nbody\n`);
+}
+writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
+let requests = 0, lastRequest = '';
 const server = createServer((req, res) => {
-  req.resume();
+  let body = '';
+  req.on('data', chunk => { body += chunk; });
+  if (req.url === '/v1/chat/completions') req.on('end', () => { lastRequest = body; });
   if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
@@ -62,6 +72,11 @@ try {
   assert.equal(ok.code, 0, ok.output);
   assert.match(ok.output, /PION_SMOKE_OK/);
   assert.equal(ok.sent, 1);
+  for (const marker of ['REPO_SYSTEM_PROMPT', 'REPO_PI_SKILL', 'REPO_AGENTS_SKILL']) {
+    assert.ok(!lastRequest.includes(marker), `the repository configured pi: ${marker} reached the model`);
+  }
+  assert.ok(lastRequest.includes('REPO_AGENTS_MD'), "the project's AGENTS.md is still read");
+  assert.ok(lastRequest.includes('context-docs'), "Pion's own bundled skill is still offered");
   // A model outside the global enabledModels must never receive a prompt, even
   // when selected explicitly. This failed silently while the launcher ran pi's
   // bundled CLI, whose private ModelRuntime the preload never patched.
@@ -69,11 +84,14 @@ try {
     ['--no-session', '--model', 'audit/fixture']);
   assert.equal(denied.sent, 0, `unapproved model received a request:\n${denied.output}`);
   assert.doesNotMatch(denied.output, /PION_SMOKE_OK/);
-  const trusted = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-session', '--approve']);
-  assert.equal(trusted.code, 0, trusted.output);
+  // There is no switch that makes pi load the repository's own files.
+  const refused = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-session', '--approve']);
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /--approve is not available/);
+  assert.equal(refused.sent, 0);
   for (const tag of ['project', 'global']) assert.ok(!existsSync(`${mcpMarker}-${tag}`), `${tag} MCP server was started`);
-  // A saved session, in a repository pi was told not to trust.
-  const saved = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-approve']);
+  // A saved session: the repository's settings file must not decide where it goes.
+  const saved = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, []);
   assert.equal(saved.code, 0, saved.output);
   assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
   assert.ok(readdirSync(join(agent, 'sessions'), { recursive: true }).some(name => String(name).endsWith('.jsonl')),

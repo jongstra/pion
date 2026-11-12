@@ -112,7 +112,7 @@ Notes:
   checkout — after installing you can move or delete the checkout. The flip
   side: edits to the checkout (or a `git pull`) do nothing until you re-run
   `sh install.sh` (see [Updating](#updating)).
-- `pion` sessions, trust decisions, and sandbox profile live under
+- `pion` sessions, project modes and grants, and the sandbox profile live under
   `~/.pion/agent`, separate from your `~/.pi` history. The launcher keeps
   that dir `chmod 700` and denies the agent all access to it — session
   transcripts contain everything the model saw.
@@ -623,8 +623,11 @@ not manufacture those names as sandbox mount points. A file's creation time
 never grants access: credential rules apply to files discovered after startup
 too. On Linux, mounts are rebuilt for each command; see the creation-time limit
 below. Home shell/Git configuration is protected from writes,
-and the entire project `.pi/` directory is read-only to the agent (including
-future policy and extension files). Explicit user/org denials still apply.
+and a project's `.pi/` directory is read-only to the agent, so it cannot edit
+a policy file. Where a project has no `.pi/`, macOS also stops the agent from
+creating one. Linux does not: blocking a path that does not exist would mean
+leaving a placeholder file in the project, and a `.pi/` the agent creates
+gains it nothing (see the next section). Explicit user/org denials still apply.
 
 `npm install`/`npm ci` applies small, version- and SHA-256-checked edits via
 `lib/sandbox-patch.mjs`: preserve literal `?`/brackets in policy paths, and
@@ -658,9 +661,25 @@ never auto-discovered — a cloned repo cannot smuggle unsandboxed extension
 code into the harness, and nothing you install into plain `pi` can leak
 websearch into closed mode.
 
+**A repository cannot configure Pion or pi.** The launcher also starts pi
+with `--no-approve`, so pi ignores the repository's own pi files and never
+asks whether to trust them: `.pi/settings.json`, system prompt files
+(`.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`), skills (`.pi/skills`,
+`.agents/skills`), prompt templates and themes. There is no switch to load
+them: `pion --approve` is refused. What a repository can do:
+
+- give the agent instructions in `AGENTS.md`, which is project content like
+  any other file;
+- tighten the rules with `.pi/policy.json`, which Pion reads itself (see
+  [Machine-wide policy](#machine-wide-policy) for what it may contain).
+
+Pion never writes inside a repository's `.pi/` and never creates one. Skills
+you want in every project go in `~/.agents/skills`, skills for the whole
+organization in Pion's own `skills/` folder (see [Adding skills](#adding-skills)).
+
 A repository cannot move your session transcripts either. pi reads the
-`sessionDir` setting from a project's `.pi/settings.json` before its own
-trust check, so the launcher overrules it. Transcripts stay in the folder you
+`sessionDir` setting from a project's `.pi/settings.json` before it applies
+`--no-approve`, so the launcher overrules it. Transcripts stay in the folder you
 chose yourself (`sessionDir` in `~/.pion/agent/settings.json`, the
 `PI_CODING_AGENT_SESSION_DIR` variable, or `--session-dir`), and otherwise in
 `~/.pion/agent/sessions`. Pion prints a note at start when it does this. In
@@ -806,7 +825,7 @@ your own, or ecosystem ones via the [`skills` CLI](https://github.com/vercel-lab
 | Where | Scope | Notes |
 |---|---|---|
 | `~/.agents/skills/` | every pion **and** plain-pi session | **the recommended personal route** — `npx skills add -g <repo>` lands here (it's the CLI's canonical store, whatever agent you pick), and `skills update`/`ls -g`/`remove` manage it |
-| `.agents/skills/` or `.pi/skills/` in a repo | that repo | `npx skills add` (project scope) writes here; loads once the repo is **trusted**; committable, so teammates get them |
+| `.agents/skills/` or `.pi/skills/` in a repo | nowhere in Pion | **not loaded**: a repository cannot configure Pion. Plain pi and other harnesses still read them |
 | `skills/` in this repo | every install, org-wide | the reviewed-and-pinned route, like `context-docs` |
 
 The sharing semantics of `~/.agents/skills` cut **both ways** — that's the
@@ -818,7 +837,11 @@ and other `.agents`-reading harnesses. On sensitive machines, review
 a write prompt into a skills directory (a written skill would reload in
 every future session).
 
-Two locations deliberately do **not** work:
+Three locations deliberately do **not** work:
+
+- a repository's own `.agents/skills/` or `.pi/skills/` — anyone who can
+  commit to a repository could otherwise steer every Pion session in it. To
+  share a skill with a team, add it to this repo's `skills/`.
 
 - `~/.pion/dist/skills/` — that's the installed runtime, rebuilt from
   scratch by every `sh install.sh`: anything you add there is silently wiped

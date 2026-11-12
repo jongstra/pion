@@ -126,8 +126,8 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
     const concrete = relative(linux.filesystem.denyWrite).filter(p => !p.includes('*') || p === 'weird[1]?.key');
-    assert.deepEqual(concrete, ['.agents', '.env', '.pi', 'a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
-      'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target');
+    assert.deepEqual(concrete, ['.agents', '.env', 'a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
+      'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target; a missing .pi gets no placeholder');
     assert.deepEqual(notices, []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -192,5 +192,29 @@ test('local ports reach the runtime only when granted, and never in closed mode'
     assert.equal(runtime('restricted', true, false), true, 'a project grant');
     assert.equal(runtime('open', false, true), true, 'a session grant');
     assert.equal(runtime('closed', true, true), false, 'suspended in closed mode, like domain exceptions');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// Linux can only stop a missing path from being created by putting a
+// placeholder file in the project. Pion reads nothing in `.pi` but
+// policy.json, which can only tighten, so a missing `.pi` gets no placeholder.
+// An existing one stays protected: the agent must not edit a policy.
+test('Linux puts no placeholder where a project has no .pi folder; an existing one stays protected', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-nopi-')));
+  const none = { domains: [], readPaths: [], writePaths: [] };
+  const denies = (/** @type {NodeJS.Platform} */ platform, /** @type {string[]} */ extra = []) => {
+    const policy = effectivePolicy(root);
+    policy.filesystem.denyWrite.push(...extra);
+    return buildRuntimeConfig(policy, none, root, { platform }).filesystem.denyWrite;
+  };
+  try {
+    const pi = join(root, '.pi');
+    assert.ok(denies('darwin').includes(pi), 'macOS denies it without leaving anything behind');
+    assert.ok(!denies('linux').includes(pi));
+    // Entries of older saved profiles must not bring the placeholder back.
+    assert.deepEqual(denies('linux', ['.pi/policy.json', '.pi/extensions']).filter(path => path.startsWith(pi)), []);
+    mkdirSync(pi);
+    assert.ok(denies('linux').includes(pi), 'an existing .pi is protected');
+    assert.ok(denies('darwin').includes(pi));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

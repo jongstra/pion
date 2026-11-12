@@ -82,7 +82,7 @@ test("pi is started locked down: no discovered extensions, no MCP, refused tools
   const { status, runs } = runLauncher(f, { PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }, ["--model", "my model"]);
   assert.equal(status, 0);
   assert.equal(runs.length, 1);
-  assert.equal(runs[0], `--no-extensions -e ${f.pkg} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --model my model`);
+  assert.equal(runs[0], `--no-extensions -e ${f.pkg} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --no-approve --model my model`);
   const env = json(envFile);
   assert.equal(env.PI_CODING_AGENT_DIR, f.agentHome, "pi uses Pion's config home, not ~/.pi");
   assert.ok(env.PATH.startsWith(join(f.pkg, "node_modules", ".bin") + ":"), "vendored tools win over PATH");
@@ -130,6 +130,18 @@ test("a repository cannot move session transcripts; the user's own choice of fol
   writeFileSync(settings, JSON.stringify({ ...json(settings), sessionDir: "~/my-sessions" }));
   run = runLauncher(f, { PI_STUB_ENV: envFile });
   assert.equal(pinned(), "~/my-sessions");
+});
+
+// A repository cannot configure Pion or pi: its .pi files, skills and prompts
+// are never loaded, and there is no switch to load them.
+test("--approve is refused before pi starts: a repository's own pi files are never loaded", () => {
+  for (const flag of ["--approve", "-a"]) {
+    const f = fixture();
+    const { status, stderr, runs } = runLauncher(f, {}, ["--model", "x", flag]);
+    assert.equal(status, 1, flag);
+    assert.match(stderr, /--approve is not available/);
+    assert.deepEqual(runs, [], "pi must not run");
+  }
 });
 
 test("--no-sandbox is refused before pi starts", () => {

@@ -182,6 +182,11 @@ agent can reach services such as GitHub, where anyone can upload with their
 own account, so a misled agent could send files there. Use `restricted` and
 `open` for work you would be comfortable sharing with those services.
 
+**A repository cannot configure Pion.** Its own `.pi/` settings, skills and
+prompt templates are ignored, and Pion never creates a `.pi/` folder. The
+project's `AGENTS.md` is still read. Skills of your own go in
+`~/.agents/skills`.
+
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.
 

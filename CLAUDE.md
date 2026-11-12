@@ -18,10 +18,13 @@ Each rule below is one line. **Its reason and details are in
   nothing in a repository may widen what the agent can do.
 - **Policy files only tighten:** a project's `.pi/policy.json` and
   `/etc/pion/policy.json` (`readPolicy`); the stricter value wins.
+- **A repository cannot configure Pion or pi.** `.pi/policy.json` is the only
+  repository file Pion reads; pi runs with `--no-approve`, and `--approve` is
+  refused. Pion never writes inside a repository's `.pi/` or creates one.
 - **Launcher:** `lib/launcher.mjs`; `bin/pion` is a shim whose inline program
   must stay ES5 without single quotes. It runs pi's modular `dist/cli.js`
   (never `.bin/pi`) with the `lib/runtime.mjs` preload, `--no-extensions`,
-  `--no-mcp` and the refused tools excluded.
+  `--no-mcp`, `--no-approve` and the refused tools excluded.
 
 ## Commands
 
@@ -85,6 +88,8 @@ Sandbox runtime
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
+- An existing `.pi` is write-protected. A missing one gets no Linux
+  placeholder (`withoutMissingPi`): the agent may create it there, to no gain.
 - Linux differs from macOS: denied reads are masks, wildcard write-denies
   cover existing files only, bwrap cannot mount on a symlink
   (`resolveProfileSymlinks`). Assert host bytes, not exit codes or phrasing.

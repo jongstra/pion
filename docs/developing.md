@@ -232,10 +232,31 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
   asserts an unapproved model gets zero requests. Patching a class from the
   modular tree only works when pi runs from that same tree.
+- **A repository cannot configure Pion or pi.** The launcher passes
+  `--no-approve`, so pi ignores the project's own pi files (`.pi/settings.json`,
+  `SYSTEM.md`, skills in `.pi/` and `.agents/`, prompt templates, themes) and
+  never shows its "Trust project folder?" question, whose wording promises
+  package installs and extensions that Pion never allows. `--approve` is
+  refused: with it, a repository's settings applied, including the command
+  the external editor runs on the host. `AGENTS.md` is still read (project
+  content), the user's `~/.agents/skills` and Pion's own package resources
+  still load; `test/launcher-acceptance.mjs` shows all of this with the real
+  pi. The only repository file Pion itself reads is `.pi/policy.json`
+  (tighten-only), and Pion never writes inside a repository's `.pi/`: its
+  state lives in the config home.
+  Because nothing else in `.pi/` counts, a missing `.pi` needs no protection
+  from being created. Linux could only give that with a placeholder file in
+  the project during every command, so `withoutMissingPi`
+  (`lib/sandbox-policy.mjs`) drops the deny there; an agent-made `.pi/` can at
+  most hold a policy that tightens or stops the next start with a clear
+  error. An existing `.pi` stays write-protected on both platforms, so a
+  policy file cannot be edited, and macOS still blocks creation (Seatbelt
+  leaves nothing behind). On Linux a `.pi` created mid-session is protected
+  from the next refresh. If `--approve` ever comes back, this must too.
 - **The launcher pins the session folder against the repository**
   (`lib/session-folder.mjs`). pi builds its first settings manager without
   the "not trusted" flag and takes `sessionDir` from it, so a project's
-  `.pi/settings.json` decided where transcripts go even after "do not trust".
+  `.pi/settings.json` decided where transcripts go even with `--no-approve`.
   When that file has a `sessionDir` key (read as pi reads it: BOM stripped, a
   file that does not parse counts as empty), the launcher sets pi's own
   `PI_CODING_AGENT_SESSION_DIR` to the user's global `sessionDir`, else to

@@ -75,21 +75,19 @@ test("applyMode never writes package entries (websearch loads via launcher -e)",
   assert.ok(!existsSync(join(cwd, ".pi", "settings.json")));
 });
 
-test("applyMode removes legacy open-mode package entries, keeps others", () => {
+// Pion keeps its state in its own config folder. It never writes inside a
+// repository's .pi: not to create it, and not to tidy a file that is there.
+test("applyMode leaves a repository's .pi folder exactly as it is", () => {
   const cwd = repo();
-  writeJson(join(cwd, ".pi", "settings.json"), {
-    theme: "dark",
-    packages: [
-      "npm:other",
-      { source: "/old/checkout/node_modules/pi-native-search" },
-      { source: "/old/checkout/node_modules/pi-mem" },
-    ],
-  });
-  const { changed } = applyMode(cwd, "restricted", org);
-  assert.equal(changed, true);
-  const settings = JSON.parse(readFileSync(join(cwd, ".pi", "settings.json"), "utf8"));
-  assert.deepEqual(settings.packages, ["npm:other"]);
-  assert.equal(settings.theme, "dark");
+  applyMode(cwd, "restricted", org);
+  assert.ok(!existsSync(join(cwd, ".pi")), "no .pi folder is created");
+  const settings = join(cwd, ".pi", "settings.json");
+  const text = JSON.stringify({ theme: "dark", packages: ["npm:other", { source: "/old/checkout/node_modules/pi-mem" }] });
+  mkdirSync(join(cwd, ".pi"));
+  writeFileSync(settings, text);
+  applyMode(cwd, "open", org);
+  assert.equal(readFileSync(settings, "utf8"), text);
+  assert.deepEqual(readdirSync(join(cwd, ".pi")), ["settings.json"]);
 });
 
 test("applyMode is idempotent (changed=false second time)", () => {

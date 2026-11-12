@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isCorruptJson, readJson, removePackagesBySuffix, widenModelGlobs, writeJson } from "../lib/settings.mjs";
+import { isCorruptJson, readJson, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 
 const temp = mkdtempSync(join(tmpdir(), "pion-settings-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -18,31 +18,9 @@ test("settings migrations preserve malformed roots and fields without throwing",
     const p = tempSettings();
     writeJson(p, value);
     const before = readFileSync(p, "utf8");
-    assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), false);
     assert.equal(widenModelGlobs(p), false);
     assert.equal(readFileSync(p, "utf8"), before);
   }
-});
-
-test("removePackagesBySuffix keeps (not crashes on) entries without a source field", () => {
-  const p = tempSettings();
-  writeJson(p, { packages: [{ enabled: true }, { source: "/a/node_modules/pi-mem" }, 42] });
-  assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), true);
-  const s = JSON.parse(readFileSync(p, "utf8"));
-  assert.deepEqual(s.packages, [{ enabled: true }, 42]);
-});
-
-test("removePackagesBySuffix removes matching entries only, handles missing file", () => {
-  const p = tempSettings();
-  assert.equal(removePackagesBySuffix(p, ["/pi-mem"]), false);
-  writeJson(p, {
-    theme: "dark",
-    packages: ["npm:other", { source: "/a/node_modules/pi-native-search" }, { source: "/a/node_modules/pi-mem" }],
-  });
-  assert.equal(removePackagesBySuffix(p, ["/pi-native-search", "/pi-mem"]), true);
-  const s = JSON.parse(readFileSync(p, "utf8"));
-  assert.deepEqual(s.packages, ["npm:other"]);
-  assert.equal(s.theme, "dark");
 });
 
 test("readJson returns fallback for missing or corrupt file", () => {
