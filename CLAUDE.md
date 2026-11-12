@@ -157,7 +157,11 @@ modes fall back to closed (fail-safe).
   worktree's pointer file); macOS also denies them before a repo exists, Linux
   only existing paths. The runtime pins parent folders of every deny (macOS
   move rules, Linux self-binds), so `.git` cannot be renamed to escape them.
-  `isGitProtectedPath` gates the write/edit tools.
+  `isGitProtectedPath` gates the write/edit tools. Git must keep working in
+  the Linux sandbox: an absent write-protected `~/.gitconfig` under a writable
+  home becomes an unreadable placeholder and git aborts on it, so
+  `agentEnvironment` sets `GIT_CONFIG_GLOBAL` to the global config that exists
+  (or `/dev/null`); the project/repo root also goes in `git.safeDirectories`.
 - Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
   in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 

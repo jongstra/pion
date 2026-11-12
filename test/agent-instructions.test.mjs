@@ -44,3 +44,16 @@ test('the last committed AGENTS.md default is either current or recorded as a pr
   assert.ok(hash === sha(readFileSync(TEMPLATE)) || PREVIOUS_DEFAULTS.has(hash),
     `add ${hash} to PREVIOUS_DEFAULTS in lib/agent-instructions.mjs`);
 });
+
+// install.sh runs the script by path; started through a symlinked folder
+// (macOS /tmp -> /private/tmp) it used to exit silently without seeding.
+test('the install-time script also runs when started through a symlinked path', async () => {
+  const { mkdirSync, symlinkSync, existsSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'pion-agents-cli-'));
+  try {
+    symlinkSync(join(ROOT, 'lib'), join(dir, 'lib-link'));
+    mkdirSync(join(dir, 'home'));
+    execFileSync(process.execPath, [join(dir, 'lib-link', 'agent-instructions.mjs'), join(dir, 'home', 'AGENTS.md'), TEMPLATE]);
+    assert.ok(existsSync(join(dir, 'home', 'AGENTS.md')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
