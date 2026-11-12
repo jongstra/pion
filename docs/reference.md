@@ -236,6 +236,11 @@ a local LM Studio server. The launcher adds any file that is missing and never
 overwrites one, so a checkout run through `$PION_DIR` works without
 `install.sh`.
 
+Pion keeps more in that folder: your grants (`sandbox.json`, see
+[Permissions](#permissions)), an optional policy file of your own
+(`policy.json`, see [Policy files](#policy-files)), each project's mode and
+grants (`projects/`), the audit log and your sessions.
+
 A project's own `AGENTS.md` or `CLAUDE.md` is read in addition to the global
 one. Use the project file for what is specific to that project, the global one
 for your machine and organization.
@@ -584,6 +589,8 @@ Limits:
   readable as before, and so do hidden folders outside the credential list.
 - Pion lists the home folder when the sandbox starts and after every grant. A
   folder that appears later is closed from the next start or grant on.
+- Names stay visible. A command can list your home folder and see what a
+  closed folder or file is called; it cannot open it.
 - A link in the home folder is not closed itself; what it points to is judged
   where it lies. A grant with a wildcard does not count for commands.
 - Started in the home folder itself, or with a grant for it, Pion has nothing
