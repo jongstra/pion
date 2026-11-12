@@ -168,12 +168,10 @@ async function checkDirUnreadable(label, dir) {
 }
 
 // In-sandbox readiness gate for the network checks. The sandbox wrapper
-// backgrounds socat proxy listeners (127.0.0.1:3128) and runs the command
-// immediately — an upstream race (sandbox-runtime 0.0.49): a curl that starts
-// before socat binds gets ECONNREFUSED, which reads like a policy failure but
-// is pure timing (bwrap warm-cache bias makes it deterministic from the 2nd
-// wrapped command on). Wait for the proxy port before curling; policy is what
-// we're testing, not listener startup latency.
+// used to background socat proxy listeners (127.0.0.1:3128) and run the
+// command immediately, so a curl could beat socat's bind (ECONNREFUSED).
+// Fixed upstream (anthropics/sandbox-runtime#616); waiting for the port stays
+// as a cheap guard so a regression reads as timing, not as a policy failure.
 const WAIT_PROXY =
   'for i in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && { exec 3>&-; break; }; sleep 0.1; done; ';
 

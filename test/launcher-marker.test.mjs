@@ -22,7 +22,7 @@ function fixture() {
   cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
   mkdirSync(join(pkg, "extensions"), { recursive: true });
   writeFileSync(join(pkg, "extensions", "web.ts"), "");
-  mkdirSync(join(pkg, "node_modules", "@carderne", "sandbox-runtime"), { recursive: true });
+  mkdirSync(join(pkg, "node_modules", "@anthropic-ai", "sandbox-runtime"), { recursive: true });
   // The launcher runs `node <pkg>/node_modules/@earendil-works/pi-coding-agent/dist/cli.js`
   // with lib/runtime.mjs preloaded; the fixture's preload is a no-op.
   writeFileSync(join(pkg, "lib", "runtime.mjs"), "");

@@ -4,8 +4,9 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, realpathSy
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { checkSandboxPatch, sandboxPatches } from '../lib/sandbox-patch.mjs';
-import { wrapCommandWithSandboxLinux, cleanupBwrapMountPoints } from '../node_modules/@carderne/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js';
-import { containsGlobChars, globToRegex, expandGlobPattern } from '../node_modules/@carderne/sandbox-runtime/dist/sandbox/sandbox-utils.js';
+import { wrapCommandWithSandboxLinux, cleanupBwrapMountPoints } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js';
+import { containsGlobChars, expandGlobPattern } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js';
+import { globToRegex } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js';
 
 test('Linux command generation retains explicit protection without generic dotfile mounts', async () => {
   // Runs on macOS too; actual Bubblewrap enforcement is covered by Linux acceptance.
@@ -36,12 +37,12 @@ test('Linux command generation retains explicit protection without generic dotfi
 test('the runtime patch is reproducible, idempotent, and rejects unreviewed source', () => {
   checkSandboxPatch();
   const root = mkdtempSync(join(tmpdir(), 'pion-patch-'));
-  const directory = join(root, 'node_modules/@carderne/sandbox-runtime');
+  const directory = join(root, 'node_modules/@anthropic-ai/sandbox-runtime');
   mkdirSync(join(directory, 'dist/sandbox'), { recursive: true });
   try {
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.79' }));
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.82' }));
     for (const patch of sandboxPatches) {
-      const patched = readFileSync(new URL(`../node_modules/@carderne/sandbox-runtime/${patch.file}`, import.meta.url), 'utf8');
+      const patched = readFileSync(new URL(`../node_modules/@anthropic-ai/sandbox-runtime/${patch.file}`, import.meta.url), 'utf8');
       // The original whole-file hash anchors this reconstruction to upstream.
       const original = patch.edits.toReversed().reduce((text, [before, after]) => text.replaceAll(after, () => before), patched);
       writeFileSync(join(directory, patch.file), original);
@@ -53,7 +54,7 @@ test('the runtime patch is reproducible, idempotent, and rejects unreviewed sour
     const path = join(directory, sandboxPatches[0].file);
     writeFileSync(path, readFileSync(path, 'utf8') + '\n// changed upstream\n');
     assert.throws(() => checkSandboxPatch({ root, apply: true }), /unexpected sandbox source/);
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.80' }));
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.83' }));
     assert.throws(() => checkSandboxPatch({ root, apply: true }), /runtime pin/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

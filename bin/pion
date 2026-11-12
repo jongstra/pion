@@ -64,7 +64,7 @@ fi
 # the bundle Pion's model authorization, redirect scoping and sandbox gating of
 # model requests silently did nothing. runtime.mjs refuses any other entry.
 PI_CLI="$PION_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"
-if [ ! -f "$PI_CLI" ] || [ ! -d "$PION_DIR/node_modules/@carderne/sandbox-runtime" ]; then
+if [ ! -f "$PI_CLI" ] || [ ! -d "$PION_DIR/node_modules/@anthropic-ai/sandbox-runtime" ]; then
   echo "ERROR: $PION_DIR is missing its vendored dependencies." >&2
   echo "       Installed runtime: re-run 'sh install.sh' from a Pion checkout." >&2
   echo "       Dev checkout (\$PION_DIR): run 'npm install' in it first." >&2

@@ -114,7 +114,7 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/*.key')), 'macOS gets an any-depth pattern');
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
-    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*')), ['.agents', '.env', '.pi'], 'no expansion off Linux');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*')), ['.agents', '.env', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
@@ -146,30 +146,25 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
 test('git protections cover hooks and config of the project repository on both platforms', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-')));
   try {
-    const mac = gitProtections(root, 'darwin');
-    assert.deepEqual(mac.allowWrite, []);
-    assert.ok(mac.denyWrite.includes(join(root, '.gi*t')), 'the .git entry itself cannot be replaced');
-    assert.ok(mac.denyWrite.includes(join(root, '.git/**/hooks/**/*')), 'no trailing /** (the runtime strips it)');
-    assert.deepEqual(gitProtections(root, 'linux'), { allowWrite: [], denyWrite: [] }, 'no repository: nothing to mount');
+    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config')],
+      'macOS denies them before a repository exists');
+    assert.deepEqual(gitProtections(root, 'linux'), [], 'Linux: no repository, nothing to mount');
 
     for (const dir of ['.git/hooks', '.git/modules/sub/hooks', '.git/worktrees/wt']) mkdirSync(join(root, dir), { recursive: true });
     for (const file of ['.git/config', '.git/modules/sub/config', '.git/worktrees/wt/config.worktree']) writeFileSync(join(root, file), '');
-    const linux = gitProtections(root, 'linux');
-    assert.deepEqual(linux.allowWrite, [join(root, '.git')], '.git becomes a mount point, so it cannot be renamed');
-    assert.deepEqual([...linux.denyWrite].sort(), ['.git/config', '.git/hooks', '.git/modules/sub/config', '.git/modules/sub/hooks',
-      '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort());
+    const expected = ['.git/config', '.git/hooks', '.git/modules/sub/config', '.git/modules/sub/hooks',
+      '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort();
+    assert.deepEqual([...gitProtections(root, 'linux')].sort(), expected);
+    assert.deepEqual([...gitProtections(root, 'darwin')].sort(), expected);
 
     // A linked worktree: .git is a pointer file into the main repository.
     const main = join(root, 'main.git'), wt = join(root, 'checkout'), gitdir = join(main, 'worktrees', 'checkout');
     mkdirSync(join(main, 'hooks'), { recursive: true }); mkdirSync(gitdir, { recursive: true }); mkdirSync(wt);
     writeFileSync(join(main, 'config'), ''); writeFileSync(join(gitdir, 'commondir'), '../..\n');
     writeFileSync(join(wt, '.git'), `gitdir: ${gitdir}\n`);
-    const worktree = gitProtections(wt, 'linux');
-    assert.deepEqual(worktree.allowWrite, []);
-    assert.deepEqual([...worktree.denyWrite].sort(), [join(wt, '.git'), join(main, 'config'), join(main, 'hooks')].sort());
+    assert.deepEqual([...gitProtections(wt, 'linux')].sort(), [join(wt, '.git'), join(main, 'config'), join(main, 'hooks')].sort());
 
     const runtime = buildRuntimeConfig(effectivePolicy(root), { domains: [], readPaths: [], writePaths: [] }, root, { platform: 'linux' });
-    assert.ok(runtime.filesystem.allowWrite.includes(join(root, '.git')));
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.git/hooks')));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

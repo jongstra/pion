@@ -37,7 +37,7 @@
     "postinstall": "node lib/sandbox-patch.mjs"
   },
   "dependencies": {
-    "@carderne/sandbox-runtime": "0.0.79",
+    "@anthropic-ai/sandbox-runtime": "0.0.82",
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@neuledge/context": "1.4.3",
     "minimatch": "11.0.3",

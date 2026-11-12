@@ -512,9 +512,8 @@ future policy and extension files). Explicit user/org denials still apply.
 
 `npm install`/`npm ci` applies small, version- and SHA-256-checked edits via
 `lib/sandbox-patch.mjs`: preserve literal `?`/brackets in policy paths, and
-clean Linux mount points from children to parents. (Runtime 0.0.79 dropped its
-automatic project-dotfile denials upstream, which this patch used to remove.)
-Pion supplies the explicit policy. Startup refuses an unpatched or
+remove the runtime's built-in project-dotfile, `.vscode`/`.idea` and any-depth
+git denials. Pion supplies the explicit policy. Startup refuses an unpatched or
 unexpected runtime. Do not use `--ignore-scripts` unless you subsequently run
 `node lib/sandbox-patch.mjs`. Runtime upgrades must review this patch; no new
 patching dependency or runtime fork is required.
@@ -737,7 +736,9 @@ identity. `allowUnauthenticatedSocksProxy` (on by default on macOS) removes
 authentication from that proxy so the built-in `nc` can use it — which also
 lets **any** other local process borrow the sandbox's allowlisted egress for
 as long as a session runs. Both are forced to `false` by `lib/profiles.mjs`
-and cannot be re-enabled from a profile on disk.
+and cannot be re-enabled from a profile on disk. (Anthropic's runtime, which
+Pion now uses, has neither option: its SOCKS proxy always requires
+authentication.)
 
 pi's built-in MCP support (pi 1.x) is switched off: MCP stdio servers would run
 as unsandboxed host processes, configured by `~/.pion/agent/mcp.json` or a
@@ -781,13 +782,12 @@ all of this, keeping the Linux new-file case as a labeled KNOWN GAP.
 
 **Git hooks and config of the project repository:** hooks and git config
 (`core.hooksPath`, `core.fsmonitor`, aliases, filters) run **outside** the
-sandbox the next time you use git in the project. The sandbox runtime Pion
-pins dropped its own protection for them, so Pion adds it: the agent cannot
+sandbox the next time you use git in the project. Pion's runtime patch
+removes the runtime's own (any-depth) version, so Pion adds its own: the agent cannot
 write `.git/hooks`, `.git/config` (including submodule and worktree git dirs),
-or rename/replace `.git` itself, from bash or from the write/edit tools. On
-Linux, `.git` is mounted onto itself so it cannot be renamed; on macOS the
-`.git` entry is protected by the pattern `.gi*t`, which also makes other
-root-level names matching it (such as `.gitlint`) read-only. Ordinary git work
+or rename/replace `.git` itself, from bash or from the write/edit tools. The
+sandbox runtime blocks renaming or removing the parent folders of protected
+paths on both platforms, so `.git` cannot be swapped out. Ordinary git work
 (add, commit, branch, checkout) keeps working. What the agent cannot do:
 `git init` in the project root (macOS), and anything that writes git config —
 adding remotes, `git push -u`, `git config`. Do those yourself. Repositories
@@ -827,13 +827,6 @@ profiles (`resolveProfileSymlinks`); the realpath mount masks reads through
 both the symlink and the target (verified on WSL2, pinned by the adversarial
 suite). Side effect: the materialized `.pi/sandbox.json` shows the resolved
 `/mnt/c/…` path instead of the `~/…` form on such machines.
-
-**Shared sandbox temp directory:** since runtime 0.0.79, sandboxed commands
-use `/tmp/agents` as `TMPDIR`. The runtime creates it `0700` and refuses to run
-when it is owned by another user or writable by others. On a multi-user host,
-whoever creates `/tmp/agents` first owns it, so other users' sandboxed commands
-fail until it is removed (and another local user can cause this on purpose).
-The path is fixed upstream; a per-user location would need an upstream change.
 
 **File path protection:** Pion normalizes URL, `@`, tilde and Unicode-space
 forms, checks lexical names and symlink targets, and passes the resolved path
@@ -896,7 +889,7 @@ re-run `install.sh`:
     sh install.sh                    # deploy your changes to ~/.pion/dist
 
 Pion owns the sandbox manager, execution, policy conversion and permission prompts.
-It uses `@carderne/sandbox-runtime` directly; no pi-sandbox dependency or peer
+It uses `@anthropic-ai/sandbox-runtime` directly; no pi-sandbox dependency or peer
 override is needed. Permission prompts use Pi's native dialogs, support editable
 rules and session/project/global grants, and abort after ten minutes. Persistent
 grants show their destination and require confirmation. Re-run the full release
@@ -976,7 +969,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.5.2  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
-| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.79  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
+| [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.82  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.4.3   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,

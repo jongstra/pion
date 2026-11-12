@@ -40,7 +40,7 @@ test('web redirects are checked before request; a blocked destination receives n
 });
 
 test('web and permission domain rules agree with the pinned sandbox proxy', async () => {
-  const { matchesDomainPattern } = await import('../node_modules/@carderne/sandbox-runtime/dist/sandbox/domain-pattern.js');
+  const { matchesDomainPattern } = await import('../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/domain-pattern.js');
   for (const [host, pattern, expected] of [
     ['example.com', '*.example.com', false],
     ['a.example.com', '*.example.com', true],

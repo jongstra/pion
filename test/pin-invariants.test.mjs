@@ -10,7 +10,7 @@ test("Pion's command runner always cleans sandbox mount points", () => {
 
 test('the installed sandbox engine matches the exact production pin', () => {
   const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
-  const engine = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/@carderne/sandbox-runtime/package.json'), 'utf8'));
-  assert.match(pkg.dependencies['@carderne/sandbox-runtime'], /^\d+\.\d+\.\d+$/);
-  assert.equal(engine.version, pkg.dependencies['@carderne/sandbox-runtime']);
+  const engine = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/@anthropic-ai/sandbox-runtime/package.json'), 'utf8'));
+  assert.match(pkg.dependencies['@anthropic-ai/sandbox-runtime'], /^\d+\.\d+\.\d+$/);
+  assert.equal(engine.version, pkg.dependencies['@anthropic-ai/sandbox-runtime']);
 });

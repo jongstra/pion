@@ -104,10 +104,12 @@ modes fall back to closed (fail-safe).
   and native permission dialogs. `lib/sandbox-policy.mjs` retains attribution
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
-- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on runtime
-  0.0.79. It makes `?` and brackets literal in policy paths and cleans Linux
-  mount children before parents. (0.0.79 removed the automatic project-dotfile
-  denies upstream; earlier pins patched them out.) Explicit Pion policy remains. Version and whole-file hashes must match.
+- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
+  `@anthropic-ai/sandbox-runtime` 0.0.82 (Anthropic's original; Pion used the
+  carderne fork until it fell ~290 commits behind). It makes `?` and brackets
+  literal in policy paths (glob-pattern.js parser, containsGlobChars, static
+  prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
+  any-depth git denies. Explicit Pion policy remains. Version and whole-file hashes must match.
   `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
   never loosen the hash check to make an unknown package pass. Home config is
   write-protected, generic project dotfiles are editable, and `.pi` is protected
@@ -148,13 +150,14 @@ modes fall back to closed (fail-safe).
   core tools, so `test/tool-coverage.test.mjs` does not see them.
   `--no-extensions` keeps them out and `--no-mcp` is passed as well; recheck
   `dist/extensions/index.js` and the acceptance MCP probe on every bump.
-- **Git hooks/config are Pion's to protect.** The carderne fork removed
-  upstream's `.git/hooks` + `.git/config` denies, and Pion's patch strips the
-  mandatory list anyway. `gitProtections` (sandbox-policy.mjs) adds them per
-  platform — macOS patterns incl. `.gi*t` for the `.git` entry; Linux concrete
-  existing paths plus `.git` in allowWrite so it becomes an unrenameable mount
-  point — and `isGitProtectedPath` gates the write/edit tools. Write-deny
-  patterns must not end in `/**`: the runtime strips that suffix.
+- **Git hooks/config are Pion's to protect.** Pion's patch strips the
+  runtime's built-in git denies (their any-depth form breaks git init/clone
+  into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
+  `.git/hooks` and `.git/config` (plus submodule/worktree git dirs and a
+  worktree's pointer file); macOS also denies them before a repo exists, Linux
+  only existing paths. The runtime pins parent folders of every deny (macOS
+  move rules, Linux self-binds), so `.git` cannot be renamed to escape them.
+  `isGitProtectedPath` gates the write/edit tools.
 - Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
   in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 
@@ -191,12 +194,10 @@ modes fall back to closed (fail-safe).
      launcher reconcile, adversarial suite) — mounting on the realpath works
      and masks both routes (same inode). Tool-layer SECRET_PATTERNS matching
      stays lexical on the as-typed `~/…` form, so it is unaffected.
-  4. sandbox-runtime 0.0.49's wrapper backgrounds its socat proxy listeners
-     and runs the command immediately — a command whose first packet beats
-     socat's bind gets ECONNREFUSED (deterministic from the 2nd wrapped
-     command on: warm caches make the command spawn faster). The suite gates
-     network checks on a wait-for-proxy-port loop; real sessions can hit
-     this rarely (a retry fixes it) — worth reporting upstream.
+  4. Older runtimes backgrounded the in-sandbox socat proxy listeners and ran
+     the command immediately, so a first packet could get ECONNREFUSED.
+     Upstream fixed it (anthropics/sandbox-runtime#616, in 0.0.82); the
+     suite's wait-for-proxy-port loop stays as a harmless guard.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine —
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
