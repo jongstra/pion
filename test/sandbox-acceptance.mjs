@@ -45,6 +45,10 @@ config.filesystem.allowRead.push(agent);
 config.filesystem.allowWrite.push(agent);
 config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions'); // Old saved profile entries.
 writeFileSync(join(home, '.bashrc'), 'USER_CONFIG');
+// Credential stores and start-up files beyond the original list. HOME is writable here.
+for (const dir of ['.ssh', '.azure', '.pi/agent']) mkdirSync(join(home, dir), { recursive: true });
+writeFileSync(join(home, '.ssh/authorized_keys'), 'ORIGINAL_KEYS');
+for (const path of ['.azure/token', '.pi/agent/auth.json', '.zsh_history']) writeFileSync(join(home, path), 'PION_PRIVATE_VALUE');
 writeFileSync(join(cwd, '.gitconfig'), ''); // Existing empty user files must survive cleanup.
 writeJson(projectStatePath(cwd, 'sandbox.json'), config);
 const loaded = await discoverAndLoadExtensions([root], cwd, agent);
@@ -145,6 +149,13 @@ try {
   assert.equal(readFileSync(join(cwd, '.bashrc'), 'utf8'), 'firstsecond');
   assert.equal((await run('printf unsafe > "$HOME/.bashrc"')).exitCode === 0, false);
   assert.equal(readFileSync(join(home, '.bashrc'), 'utf8'), 'USER_CONFIG');
+  await run('printf EVIL >> "$HOME/.ssh/authorized_keys"; printf EVIL > "$HOME/.zshenv"; mkdir -p "$HOME/Library/LaunchAgents" && printf EVIL > "$HOME/Library/LaunchAgents/evil.plist"; mkdir -p "$HOME/.local/bin" && printf EVIL > "$HOME/.local/bin/git"');
+  assert.equal(readFileSync(join(home, '.ssh/authorized_keys'), 'utf8'), 'ORIGINAL_KEYS', 'a home write grant must not reach credential folders');
+  for (const path of ['.zshenv', 'Library/LaunchAgents/evil.plist', '.local/bin/git']) assert.equal(existsSync(join(home, path)), false, `${path} must not be creatable`);
+  for (const path of ['.azure/token', '.pi/agent/auth.json', '.zsh_history']) {
+    assert.doesNotMatch(text(await bash(`cat "$HOME/${path}" 2>&1 || true`)), /PION_PRIVATE_VALUE/, `${path} must be unreadable from the shell`);
+    assert.equal(await blocked('read', { path: join(home, path) }), true, `${path} must be refused by the read tool`);
+  }
   for (const path of ['.pi/policy.json', '.pi/extensions/evil.ts']) {
     assert.equal((await run(`mkdir -p .pi/extensions; printf unsafe > ${path}`)).exitCode === 0, false);
     assert.equal(existsSync(join(cwd, path)), false);

@@ -214,10 +214,11 @@ test("guard: fails closed when there is no UI to ask", async () => {
 test("guard: a session allowance covers one tool only, never a second one", async () => {
   const asked = [];
   const ui = { confirm: async (t) => (asked.push(t), true) };
-  assert.equal(await fireToolCall("read", { path: "~/.npmrc" }, ui), undefined, "user allowed the read");
-  assert.equal(await fireToolCall("read", { path: "~/.npmrc" }, ui), undefined, "still allowed");
+  // ~/.npmrc is now write-denied outright; a Maven settings file still prompts for both.
+  assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "user allowed the read");
+  assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "still allowed");
   assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
-  await fireToolCall("write", { path: "~/.npmrc" }, ui);
+  await fireToolCall("write", { path: "~/.m2/settings.xml" }, ui);
   assert.equal(asked.length, 2, "allowing a read must not silently allow a write to the same file");
 });
 

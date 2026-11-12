@@ -469,8 +469,10 @@ Explicit `denyRead` and `denyWrite` rules are hard denials across the file
 tools and shell policy. A permission prompt cannot override them. This includes
 `.env`, protected credential directories, Pion configuration and custom denials.
 
-Other secret-looking paths (such as `~/.npmrc` and key files outside denied
-regions) require confirmation for direct file-tool access. Grants are per path
+Other secret-looking paths (`~/.npmrc`, `~/.m2/settings.xml`,
+`~/.gradle/gradle.properties` and key files outside denied regions) require
+confirmation for direct file-tool access. Builds must read those settings
+files, so the shell can. Grants are per path
 and per tool, remain in memory, and reset when Pion exits. Without a UI, access
 is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
 in `.pi/policy.json`, makes these checks unconditional denials. A repository's
@@ -803,11 +805,26 @@ refresh. Project files that run code by design (`package.json` scripts, a
 before running them.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
-denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
-`~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.git-credentials`,
-`~/.config/gh`, `~/.netrc`, `~/.pypirc`, `~/.pion/agent`, `.env`);
-everything else on disk is readable
-from bash. The `*.pem`/`*.key`-style name patterns are deliberately
+denies reads only inside the explicit `denyRead` regions; everything else on
+disk is readable from bash. The denied regions are `.env`, `.env.*` and the
+home credential stores in `CREDENTIAL_PATHS` (`lib/guard.mjs`):
+
+| Kind | Paths |
+|---|---|
+| Keys and cloud | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.config/op`, `~/.vault-token`, `~/.terraform.d/credentials.tfrc.json` |
+| Git and registries | `~/.git-credentials`, `~/.config/gh`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.gem/credentials` |
+| Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
+| Coding agents | `~/.pion/agent`, `~/.pi/agent`, `~/.claude`, `~/.codex`, `~/.gemini` |
+| Keychains and browsers | `~/Library/Keychains`, `~/Library/Cookies`, Chrome and Firefox profile folders |
+
+The same paths are write-denied: a read denial alone does not stop writes on
+macOS, so a home write grant could otherwise append to
+`~/.ssh/authorized_keys`. A home write grant also cannot reach files that run
+code later: shell start-up files, `~/Library/LaunchAgents`, systemd user units,
+`~/.local/bin` and `~/.npmrc`. `/sandbox` prints the full lists.
+
+Anything not listed (a company-specific credentials folder, for example) is
+readable from bash; add it to `denyRead` in `~/.pion/agent/sandbox.json`. The `*.pem`/`*.key`-style name patterns are deliberately
 **tool-layer only** — an OS-level glob deny would break legitimate builds
 that read their own certificates — so a shell command can read key files
 that live outside the denied directories. Corollary for sensitive work: keep

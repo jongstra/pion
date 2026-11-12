@@ -42,7 +42,8 @@ test("every OS-layer secret deny entry is also tool-layer guarded (lists must no
   const fs = baseProfile("restricted", org).filesystem;
   const isConfigProtection = (/** @type {string} */ e) =>
     e === ".pi" || e.startsWith(".pi/") || e.startsWith("~/.pi/") || e === agentDirectory() ||
-    ["~/.context", "~/.agents", ".agents", "~/.bashrc", "~/.bash_profile", "~/.zshrc", "~/.zprofile", "~/.profile", "~/.gitconfig", "~/.config/git/config", "~/.ripgreprc", "~/.mcp.json"].includes(e) || existsSync(`${e}/org-config.json`);
+    ["~/.context", "~/.agents", ".agents", "~/.bashrc", "~/.bash_profile", "~/.zshrc", "~/.zprofile", "~/.profile", "~/.gitconfig", "~/.config/git/config", "~/.ripgreprc", "~/.mcp.json",
+      "~/.zshenv", "~/.zlogin", "~/.bash_login", "~/.config/fish", "~/Library/LaunchAgents", "~/.config/systemd/user", "~/.config/autostart", "~/.local/bin", "~/.npmrc"].includes(e) || existsSync(`${e}/org-config.json`);
   for (const entry of fs.denyRead) {
     assert.ok(SECRET_PATTERNS.includes(entry) || entry === agentDirectory(), `denyRead "${entry}" missing from SECRET_PATTERNS`);
   }
@@ -267,4 +268,31 @@ test("reconcile keeps ordinary granted read paths and paths it cannot identify",
   const fixed = reconcileSandbox(existing, "closed", org, { isPionRoot: () => false });
   assert.ok(fixed.filesystem.allowRead.includes("/data/shared"), "user grants are preserved");
   assert.ok(fixed.filesystem.allowRead.includes("/gone/checkout"), "unidentifiable paths are left alone");
+});
+
+test("other credential stores are denied for reading and writing", () => {
+  const fs = baseProfile("closed", org).filesystem;
+  for (const path of ["~/.pi/agent", "~/.azure", "~/.config/op", "~/.zsh_history", "~/.claude", "~/Library/Keychains", "~/.cargo/credentials.toml", "~/.ssh"]) {
+    assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
+    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied: a read denial does not stop writes on macOS`);
+  }
+  for (const path of ["~/.zshenv", "~/Library/LaunchAgents", "~/.local/bin", "~/.npmrc"]) {
+    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
+  }
+  // Builds read these for registry settings: the file tools ask, the shell may read.
+  for (const path of ["~/.npmrc", "~/.m2/settings.xml", "~/.gradle/gradle.properties"]) {
+    assert.ok(!fs.denyRead.includes(path));
+    assert.ok(SECRET_PATTERNS.includes(path));
+  }
+});
+
+test("plain pi's folder and ~/Library are no longer no-prompt read roots, also in saved profiles", () => {
+  const fs = baseProfile("closed", org).filesystem;
+  assert.ok(!fs.allowRead.includes("~/.pi"));
+  assert.ok(!fs.allowRead.includes("~/Library"));
+  assert.ok(fs.allowRead.includes("~/Library/Caches"));
+  const saved = { filesystem: { allowRead: [".", "~/.pi", "~/Library", "/my/own/grant"] } };
+  const merged = reconcileSandbox(saved, "closed", org).filesystem.allowRead;
+  assert.ok(!merged.includes("~/.pi") && !merged.includes("~/Library"), "retired roots are dropped from saved profiles");
+  assert.ok(merged.includes("/my/own/grant"), "real grants survive");
 });
