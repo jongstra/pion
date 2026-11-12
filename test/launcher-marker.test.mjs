@@ -22,18 +22,25 @@ function fixture() {
   cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
   mkdirSync(join(pkg, "extensions"), { recursive: true });
   writeFileSync(join(pkg, "extensions", "web.ts"), "");
-  mkdirSync(join(pkg, "node_modules", ".bin"), { recursive: true });
   mkdirSync(join(pkg, "node_modules", "@carderne", "sandbox-runtime"), { recursive: true });
-  const stub = join(pkg, "node_modules", ".bin", "pi");
+  // The launcher runs `node <pkg>/node_modules/@earendil-works/pi-coding-agent/dist/cli.js`
+  // with lib/runtime.mjs preloaded; the fixture's preload is a no-op.
+  writeFileSync(join(pkg, "lib", "runtime.mjs"), "");
+  const piDist = join(pkg, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
+  mkdirSync(piDist, { recursive: true });
+  const stub = join(piDist, "cli.js");
   writeFileSync(
     stub,
-    '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$PI_LOG"\n' +
-      'if [ -n "${PI_STUB_FLAG:-}" ] && [ -f "$PI_STUB_FLAG" ] && [ ! -f .pi/pion-restart ]; then\n' +
-      '  rm -f "$PI_STUB_FLAG"\n  mkdir -p .pi\n' +
-      '  printf \'%s\\n%s\\n\' "$PI_STUB_SESSION" "${PI_STUB_OWNER:-$PION_LAUNCHER_PID}" > .pi/pion-restart\n' +
-      "fi\nexit 0\n",
+    `const fs = require("node:fs");
+fs.appendFileSync(process.env.PI_LOG, process.argv.slice(2).join(" ") + "\\n");
+const flag = process.env.PI_STUB_FLAG;
+if (flag && fs.existsSync(flag) && !fs.existsSync(".pi/pion-restart")) {
+  fs.rmSync(flag);
+  fs.mkdirSync(".pi", { recursive: true });
+  fs.writeFileSync(".pi/pion-restart", process.env.PI_STUB_SESSION + "\\n" + (process.env.PI_STUB_OWNER || process.env.PION_LAUNCHER_PID) + "\\n");
+}
+`,
   );
-  chmodSync(stub, 0o755);
   const repo = mkdtempSync(join(tmpdir(), "pion-launch-repo-"));
   const log = join(repo, "pi-args.log");
   return { pkg, repo, log };

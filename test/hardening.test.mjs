@@ -11,6 +11,8 @@ import { domainMatches, fetchText, searchResults } from '../lib/web.mjs';
 import { budgetedExcerpt, estimateTokens, readBudget } from '../lib/read-guard.mjs';
 const root = join(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'pion-hardening-'));
+const PI_PKG = join(root, 'node_modules/@earendil-works/pi-coding-agent');
+const PI_CLI = join(PI_PKG, 'dist/cli.js');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 test('malformed security policy fails closed, and atomic JSON updates preserve permissions', () => {
@@ -92,10 +94,27 @@ test('mandatory runtime preload rejects malformed authorization before Pi starts
   const agent = join(dir, 'preload'); mkdirSync(agent);
   writeFileSync(join(agent, 'models.json'), '{"providers":{"local":{"baseUrl":"http://localhost:1234/v1"}}}');
   writeFileSync(join(agent, 'settings.json'), '{"enabledModels":[]}');
-  const run = spawnSync(process.execPath, ['--import', join(root, 'lib/runtime.mjs'), '-e', 'console.log("SHOULD_NOT_START")'], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, ['--import', join(root, 'lib/runtime.mjs'), PI_CLI, '--version'], { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /enabledModels must be a nonempty/);
-  assert.doesNotMatch(run.stdout, /SHOULD_NOT_START/);
+  assert.doesNotMatch(run.stdout, /\d+\.\d+\.\d+/, 'pi must not start');
+});
+
+// pi's .bin/pi is its BUNDLED CLI, which carries a private ModelRuntime the
+// preload cannot patch: under it, model authorization silently did nothing.
+test('mandatory runtime preload refuses any entry but the modular pi CLI', () => {
+  const agent = join(dir, 'preload-entry'); mkdirSync(agent);
+  writeFileSync(join(agent, 'models.json'), '{"providers":{"local":{"baseUrl":"http://localhost:1234/v1"}}}');
+  writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["local/**"]}');
+  const env = { ...process.env, PI_CODING_AGENT_DIR: agent };
+  const preload = ['--import', join(root, 'lib/runtime.mjs')];
+  for (const entry of [join(PI_PKG, 'dist/bundle/cli.js'), join(root, 'node_modules/.bin/pi')]) {
+    const run = spawnSync(process.execPath, [...preload, entry, '--version'], { env, encoding: 'utf8' });
+    assert.notEqual(run.status, 0, `${entry} must be refused`);
+    assert.match(run.stderr, /modular entry/);
+  }
+  const ok = spawnSync(process.execPath, [...preload, PI_CLI, '--version'], { env, encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
 });
 
 test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {

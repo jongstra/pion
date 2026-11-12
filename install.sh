@@ -96,8 +96,8 @@ echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + con
 
 # Safety net: some npm versions (seen on 9.x) with --omit=peer skip creating the
 # vendored pi bin shim even though the package installs fine — context/srt/etc.
-# get linked, .bin/pi silently does not — which breaks the sanity check below
-# and the launcher's PI_BIN check. Recreate it from the package's own bin
+# get linked, .bin/pi silently does not — which leaves `pi` missing from PATH
+# inside sessions (the launcher itself runs pi's modular dist/cli.js). Recreate it from the package's own bin
 # manifest when missing; a no-op on npm versions that link it correctly.
 if [ ! -e "$DIST_NEW/node_modules/.bin/pi" ]; then
   echo "==> Repairing missing pi bin shim (npm --omit=peer quirk)"
@@ -125,7 +125,8 @@ fi
 } > "$DIST_NEW/BUILD_INFO"
 
 # Validate the actual production dependency layout before touching the old runtime.
-"$DIST_NEW/node_modules/.bin/pi" --version
+# The launcher runs pi's modular entry (see bin/pion), so check that one.
+node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
 "$DIST_NEW/node_modules/.bin/context" --version
 node "$DIST_NEW/bin/check-runtime.mjs"
 
@@ -269,7 +270,7 @@ fi
 
 CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
 echo "==> Runtime checks"
-"$PION_DIST_DIR/node_modules/.bin/pi" --version
+node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
 "$CONTEXT_BIN" --version
 "$BIN_DIR/pion" --version
 rm -rf "$DIST_OLD"

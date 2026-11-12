@@ -2,13 +2,20 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
 const fixture = mkdtempSync(join(tmpdir(), 'pion-launch-'));
 const agent = join(fixture, 'agent[1]?'), repo = join(fixture, 'repo[1]?');
 mkdirSync(agent); mkdirSync(repo);
+// MCP stdio servers would run as unsandboxed host processes: configured ones,
+// global or project, must never start under Pion.
+const mcpMarker = join(fixture, 'MCP_SERVER_STARTED');
+const mcpServer = (tag) => ({ mcpServers: { probe: { command: '/bin/sh', args: ['-c', `touch '${mcpMarker}-${tag}'; sleep 5`] } } });
+mkdirSync(join(repo, '.pi'));
+writeFileSync(join(repo, '.pi', 'mcp.json'), JSON.stringify(mcpServer('project')));
+writeFileSync(join(agent, 'mcp.json'), JSON.stringify(mcpServer('global')));
 let requests = 0;
 const server = createServer((req, res) => {
   req.resume();
@@ -29,10 +36,12 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
 const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(value));
 json('models.json', { providers: { audit: { baseUrl } } });
-json('settings.json', { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] });
 json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
-try {
-  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--no-session', 'Reply with the smoke marker'], {
+/** Run the real launcher once; returns exit code, combined output and new model requests. */
+async function launch(settings, extraArgs = []) {
+  json('settings.json', settings);
+  const before = requests;
+  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--no-session', ...extraArgs, 'Reply with the smoke marker'], {
     cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -42,9 +51,23 @@ try {
   const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
   const code = await new Promise((res, rej) => { child.on('error', rej); child.on('close', res); });
   clearTimeout(timer);
-  assert.equal(code, 0, output);
-  assert.match(output, /PION_SMOKE_OK/);
-  assert.equal(requests, 1);
+  return { code, output, sent: requests - before };
+}
+try {
+  const ok = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] });
+  assert.equal(ok.code, 0, ok.output);
+  assert.match(ok.output, /PION_SMOKE_OK/);
+  assert.equal(ok.sent, 1);
+  // A model outside the global enabledModels must never receive a prompt, even
+  // when selected explicitly. This failed silently while the launcher ran pi's
+  // bundled CLI, whose private ModelRuntime the preload never patched.
+  const denied = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['approved-only/**'] },
+    ['--model', 'audit/fixture']);
+  assert.equal(denied.sent, 0, `unapproved model received a request:\n${denied.output}`);
+  assert.doesNotMatch(denied.output, /PION_SMOKE_OK/);
+  const trusted = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--approve']);
+  assert.equal(trusted.code, 0, trusted.output);
+  for (const tag of ['project', 'global']) assert.ok(!existsSync(`${mcpMarker}-${tag}`), `${tag} MCP server was started`);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
 } finally {
   server.closeAllConnections();

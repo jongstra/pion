@@ -11,7 +11,7 @@
 // invoked directly with stub contexts.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,11 @@ import { pathToFileURL } from "node:url";
 const PKG_ROOT = join(import.meta.dirname, "..");
 const PI = join(PKG_ROOT, "node_modules", "@earendil-works", "pi-coding-agent");
 const piImport = (p) => import(pathToFileURL(join(PI, p)).href);
+// pi-tui as pi itself resolves it: nested under pi when npm could not hoist
+// it (older pins), otherwise the top-level copy.
+const PI_TUI = [join(PI, "node_modules", "@earendil-works", "pi-tui"), join(PKG_ROOT, "node_modules", "@earendil-works", "pi-tui")]
+  .find((dir) => existsSync(dir));
+const tuiImport = (p) => import(pathToFileURL(join(PI_TUI, p)).href);
 
 const cwd = mkdtempSync(join(tmpdir(), "pion-ux-repo-"));
 const agentDir = mkdtempSync(join(tmpdir(), "pion-ux-agent-"));
@@ -27,10 +32,8 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 after(() => { rmSync(cwd, { recursive: true, force: true }); rmSync(agentDir, { recursive: true, force: true }); });
 
 const { discoverAndLoadExtensions } = await piImport("dist/core/extensions/loader.js");
-const { CombinedAutocompleteProvider } = await piImport(
-  "node_modules/@earendil-works/pi-tui/dist/autocomplete.js",
-);
-const { Editor } = await piImport("node_modules/@earendil-works/pi-tui/dist/components/editor.js");
+const { CombinedAutocompleteProvider } = await tuiImport("dist/autocomplete.js");
+const { Editor } = await tuiImport("dist/components/editor.js");
 
 const result = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
 assert.deepEqual(

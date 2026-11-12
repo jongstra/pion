@@ -37,8 +37,9 @@ function stubInstaller(f, terminal = false) {
   // agent. Runtime dependency validation has its own production-layout tests.
   writeFileSync(join(stubs, 'npm'), `#!/bin/sh
 set -eu
-mkdir -p node_modules/.bin node_modules/@earendil-works/pi-coding-agent
+mkdir -p node_modules/.bin node_modules/@earendil-works/pi-coding-agent/dist
 printf '{"version":"fixture"}\n' > node_modules/@earendil-works/pi-coding-agent/package.json
+printf 'process.exit(0);\n' > node_modules/@earendil-works/pi-coding-agent/dist/cli.js
 printf '#!/bin/sh\nexit 0\n' > node_modules/.bin/pi
 cp "$PION_TEST_CONTEXT" node_modules/.bin/context
 chmod +x node_modules/.bin/pi node_modules/.bin/context

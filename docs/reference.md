@@ -736,6 +736,12 @@ lets **any** other local process borrow the sandbox's allowlisted egress for
 as long as a session runs. Both are forced to `false` by `lib/profiles.mjs`
 and cannot be re-enabled from a profile on disk.
 
+pi's built-in MCP support (pi 1.x) is switched off: MCP stdio servers would run
+as unsandboxed host processes, configured by `~/.pion/agent/mcp.json` or a
+repo's `.pi/mcp.json`. `--no-extensions` already keeps pi's built-in extensions
+(MCP, codemode, tool search, llama.cpp) out, and the launcher passes `--no-mcp`
+as well; the launcher acceptance test checks that configured servers never start.
+
 pi's `powershell` tool (added in pi 0.85) is likewise **never enabled**: it is
 a second shell, and Pion registers its secured runner for `bash` only, so it would be an
 unsandboxed command runner sitting beside the sandboxed one. The launcher
@@ -935,9 +941,9 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 0.87.1 | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.5.2  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.72  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.2.9   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
+| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.4.3   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,
 `/mode` toggle, `/context` doc manager + catalog, secret guard, read/write

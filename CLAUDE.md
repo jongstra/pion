@@ -144,6 +144,10 @@ modes fall back to closed (fail-safe).
   - `test/pin-invariants.test.mjs` checks the engine pin and helper behavior.
   - `test/sandbox-acceptance.mjs` drives the actual registered tools against
     fake secrets on the real OS sandbox. Engine-only drills are not sufficient.
+- pi 1.x built-in extensions (mcp, codemode, tool-search, llama.cpp) are not
+  core tools, so `test/tool-coverage.test.mjs` does not see them.
+  `--no-extensions` keeps them out and `--no-mcp` is passed as well; recheck
+  `dist/extensions/index.js` and the acceptance MCP probe on every bump.
 - Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
   in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 
@@ -195,6 +199,13 @@ modes fall back to closed (fail-safe).
 
 ## Pion-owned authorization
 
+- **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
+  Since pi 0.84.3 `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
+  own private ModelRuntime, which the preload cannot patch — under it, model
+  authorization silently did nothing (an unapproved model received prompts).
+  `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
+  asserts an unapproved model gets zero requests. Patching a class from the
+  modular tree only works when pi runs from that same tree.
 - The mandatory `lib/runtime.mjs` preload filters the pinned ModelRuntime and
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;

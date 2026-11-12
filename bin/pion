@@ -58,8 +58,13 @@ fi
 # pi and context are vendored: pion runs its own pinned copies from the package
 # dir, never whatever pi/context happens to be on PATH (brew, npm, nvm switches
 # — all irrelevant). The .bin shims also shadow PATH inside sessions below.
-PI_BIN="$PION_DIR/node_modules/.bin/pi"
-if [ ! -x "$PI_BIN" ] || [ ! -d "$PION_DIR/node_modules/@carderne/sandbox-runtime" ]; then
+# Run pi's MODULAR entry (dist/cli.js), never the .bin/pi shim: that shim is
+# pi's bundled CLI (dist/bundle/cli.js), which carries private copies of
+# ModelRuntime and friends. lib/runtime.mjs patches the modular class, so under
+# the bundle Pion's model authorization, redirect scoping and sandbox gating of
+# model requests silently did nothing. runtime.mjs refuses any other entry.
+PI_CLI="$PION_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"
+if [ ! -f "$PI_CLI" ] || [ ! -d "$PION_DIR/node_modules/@carderne/sandbox-runtime" ]; then
   echo "ERROR: $PION_DIR is missing its vendored dependencies." >&2
   echo "       Installed runtime: re-run 'sh install.sh' from a Pion checkout." >&2
   echo "       Dev checkout (\$PION_DIR): run 'npm install' in it first." >&2
@@ -174,6 +179,10 @@ RESTART_MARKER=".pi/pion-restart"
 # beside the sandboxed one. Kept in step with lib/guard.mjs EXCLUDED_TOOLS by
 # test/tool-coverage.test.mjs. Harmless on a pi that has no such tool.
 EXCLUDE_TOOLS="powershell"
+# pi 1.x ships built-in extensions (mcp, codemode, tool-search, llama.cpp).
+# --no-extensions already keeps them out, but MCP stdio servers would run as
+# unsandboxed host processes configured by ~/.pion/agent/mcp.json or a repo's
+# .pi/mcp.json, so --no-mcp is passed too, as a second, explicit off switch.
 
 # Restart markers are owned: line 1 is the session id, line 2 the pid of the
 # launcher whose session wrote it (requestRestart reads $PION_LAUNCHER_PID).
@@ -237,9 +246,9 @@ while :; do
   # Search paths remain quoted; only the validated resume flag/id is split.
   PION_RUNTIME_URL="$(node -e 'console.log(require("url").pathToFileURL(process.argv[1]).href)' "$PION_DIR/lib/runtime.mjs")"
   if [ -n "$SEARCH_ARGS" ]; then
-    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" "$PI_BIN" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" node "$PI_CLI" --no-extensions -e "$PION_DIR" -e "$SEARCH_PKG" -xt "$EXCLUDE_TOOLS" --no-mcp $RESUME "$@" || CODE=$?
   else
-    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" "$PI_BIN" --no-extensions -e "$PION_DIR" -xt "$EXCLUDE_TOOLS" $RESUME "$@" || CODE=$?
+    NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PION_RUNTIME_URL" node "$PI_CLI" --no-extensions -e "$PION_DIR" -xt "$EXCLUDE_TOOLS" --no-mcp $RESUME "$@" || CODE=$?
   fi
   if marker_is_ours; then
     # The marker holds the session id that was live at the mode switch.

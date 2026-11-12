@@ -43,6 +43,7 @@ const CASES = [
   ["--list-models", "qwen"],
   ["--my-ext-flag", "value", "message"],
   ["--my-ext-flag", "--approve", "-a", "-nc", "msg"],
+  ["--no-mcp", "msg", "--offline", "more"],
   ["--my-ext=1", "msg"],
   ["-t", "read,bash", "-xt", "edit", "-e", "./x.ts", "--skill", "s", "msg"],
   ["--model", "m", "--", "-r", "@x"],
