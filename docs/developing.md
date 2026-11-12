@@ -234,7 +234,7 @@ that cannot start is a failure, not a skip.
   GitHub index: neuledge/context `registry/`); maven ids are indexed but do
   not resolve. The catalog (`templates/context-catalog.txt`) works around
   both — verify recipes by installing, not by searching.
-- Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in four ways
+- Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in five ways
   the adversarial suite encodes — assert substance, not phrasing, when
   extending it:
   1. Denied reads are **masks**, not errors: a denied dir is an empty tmpfs
@@ -263,6 +263,10 @@ that cannot start is a failure, not a skip.
      stays lexical on the as-typed `~/…` form, so it is unaffected.
   4. The suite waits for the in-sandbox proxy port before network checks. The
      race it guarded against is fixed upstream; the loop stays as a guard.
+  5. Placeholders for denied paths that do not exist are removed after
+     commands settle. Clean-up waits for overlapping commands in the same
+     session and removes child mounts before parents. The tests look at
+     discovery output while a command runs, as well as for leftovers after.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine —
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`

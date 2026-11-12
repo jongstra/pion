@@ -170,7 +170,7 @@ remembers its own mode:
 |---|---|---|
 | `closed` *(default)* | org endpoints only | no |
 | `restricted` | + GitHub, GitLab, PyPI, Hugging Face, Google Drive | yes |
-| `open` | any website | yes, plus page fetching |
+| `open` | any public host | yes, plus page fetching |
 
 Switch with `/mode restricted` (or `closed` / `open`). Pion restarts in a
 couple of seconds and continues the same conversation. The sandbox and
@@ -186,6 +186,17 @@ own account, so a misled agent could send files there. Use `restricted` and
 prompt templates are ignored, and Pion never creates a `.pi/` folder. The
 project's `AGENTS.md` is still read. Skills of your own go in
 `~/.agents/skills`.
+
+**Optional: keep commands out of your own files.** By default a command the
+agent runs can read most of your home folder, except passwords and keys. With
+"protect home content" on, it reads only the project, your tools and the
+folders you allow, and Pion asks before a command reads anything else:
+
+```bash
+echo '{"protectHome": true}' > ~/.pion/agent/policy.json
+```
+
+Details: [what commands may read](docs/reference.md#what-commands-may-read).
 
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.
@@ -242,6 +253,8 @@ Running inside a dev container instead? See
 - **The agent can't `git init`, add a remote or change git config** — that's
   deliberate: git hooks and config run outside the sandbox, so Pion keeps the
   agent away from them. Run those git commands yourself.
+- **`git push` or `gh` fails** — also deliberate: the agent has no access to
+  your SSH keys, git credentials or tokens. Push yourself.
 - **A tool fails on its cache folder** (uv, Hugging Face, pre-commit:
   `Operation not permitted` or `Read-only file system` under `~/.cache`) —
   commands may write in the project and `/tmp` only. Pion asks whether to
