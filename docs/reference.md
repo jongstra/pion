@@ -199,6 +199,7 @@ to run without them.
 Both steps are needed: the pull updates the checkout, and `install.sh`
 rebuilds what actually runs. No checkout any more? Clone again and run
 `sh install.sh`; your config and sessions in `~/.pion/agent` are not touched.
+[CHANGELOG.md](../CHANGELOG.md) says what you will notice after an update.
 
 - **`install.sh` can be run any number of times.** It rebuilds `~/.pion/dist`
   with the pinned dependencies, links the commands again, adds config files

@@ -261,7 +261,7 @@ cd pion && git pull && sh install.sh
 
 Both steps are needed: `git pull` only updates the checkout; `install.sh`
 rebuilds what actually runs. Your config and sessions in `~/.pion/agent` are
-kept.
+kept. [CHANGELOG.md](CHANGELOG.md) says what you will notice after an update.
 
 ## Uninstall
 
