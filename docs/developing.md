@@ -388,7 +388,7 @@ that cannot start is a failure, not a skip.
   Restricted mode offers DDG search; web_fetch requires open mode.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for
   web tools and shell). `startSandbox` strips `*` before the runtime sees it
-  and installs `proxyDecision` as the ask callback; never pass `*` to the
+  and installs `decideHost` as the ask callback; never pass `*` to the
   proxy, it also matches literal local addresses and `localhost`. Private
   hosts need a named rule; link-local/metadata cannot be granted. Do not add
   private ranges to `deniedResolvedAddresses`: the runtime has no per-name
@@ -415,6 +415,20 @@ that cannot start is a failure, not a skip.
   answer is the control. A declined folder is not offered again that session.
   On Linux the runtime skips write paths that do not exist, so a granted
   cache folder is created (`prepareCacheFolder`); macOS needs nothing.
+- **A host no rule covers is the user's call, at the moment of the
+  connection.** The runtime calls Pion's ask callback for every such host
+  (`decideHost` in `lib/sandbox-state.mjs`, verdicts from `hostVerdict` in
+  `lib/address.mjs`). When the session can ask, `sandboxState.ask`
+  (`extensions/sandbox.ts`) raises the ordinary domain grant while the command
+  waits on its connection, so hosts a command never named (a package install,
+  a git fetch) no longer fail in silence. Rules: one question per host, one
+  at a time; only a person's no is remembered, for the session; never in
+  closed mode, never for link-local and metadata addresses, and without a
+  UI the host is refused as before. The question goes to the context of the
+  latest session event (`live`). pi has no guard against a dialog while a
+  tool runs (its own subagent example asks from inside `execute`); this was
+  not seen in a real terminal. The check of URLs named in the command stays:
+  it asks before anything runs.
 - **Local ports are one explicit grant** (`allowLocalBinding`, macOS only):
   session (`allowances.localPorts`) or project (the profile outside the
   repository), never global, never in closed mode, never a default. It opens

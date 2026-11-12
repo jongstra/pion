@@ -2,7 +2,10 @@
 // tools (host process) and the sandbox proxy that carries shell traffic.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressClass, hostClass, isLoopbackHost, loopbackNeeds, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
+import { addressClass, hostAnswer, hostClass, hostVerdict, isLoopbackHost, loopbackNeeds, shellHostVerdict } from "../lib/address.mjs";
+
+/** What the proxy is told when nobody is asked. @param {string} host @param {boolean} wildcard @param {(host: string) => Promise<string[]>} [resolve] */
+const proxyDecision = async (host, wildcard, resolve) => hostAnswer(host, await hostVerdict(host, wildcard, resolve));
 
 /** @param {Record<string, string[]>} table */
 const resolver = (table) => async (/** @type {string} */ host) => table[host] ?? [];
@@ -87,4 +90,23 @@ test("a command that names this machine: macOS needs local ports, Linux needs no
   assert.equal(loopbackNeeds("linux"), "nothing");
   // Anywhere else, the ordinary domain rule decides.
   assert.equal(loopbackNeeds("freebsd"), "domain-rule");
+});
+
+// The proxy puts every host that no rule covers to Pion. The answer is to let
+// it through, to ask the user, or to refuse.
+test("a host no rule covers is allowed, put to the user, or refused", async () => {
+  const lookup = resolver({ "public.example": ["93.184.216.34"], "intranet.example": ["10.0.0.5"], "meta.example": ["169.254.169.254"] });
+  // Open mode: public hosts pass, private ones are the user's call.
+  assert.equal(await hostVerdict("public.example", true, lookup), "allow");
+  assert.equal(await hostVerdict("intranet.example", true, lookup), "ask-private");
+  assert.equal(await hostVerdict("10.0.0.5", true, lookup), "ask-private");
+  assert.equal(await hostVerdict("meta.example", true, lookup), "blocked");
+  assert.equal(await hostVerdict("nowhere.example", true, lookup), "unresolved");
+  // Without the wildcard every host is the user's call, and no name is looked up.
+  const never = async () => { throw new Error("no lookup expected"); };
+  assert.equal(await hostVerdict("public.example", false, never), "ask");
+  assert.equal(await hostVerdict("intranet.example", false, never), "ask");
+  // Link-local and metadata addresses are never the user's call.
+  assert.equal(await hostVerdict("169.254.169.254", false, never), "blocked");
+  assert.equal(await hostVerdict("169.254.169.254", true, lookup), "blocked");
 });

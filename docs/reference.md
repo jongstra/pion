@@ -377,9 +377,7 @@ Google Drive with their own account or token, so a misled agent could send
 project files there. Only `closed` confines the agent to organization hosts. A few honest limits
 once you're reaching out: `git push` needs an HTTPS token via env/helper (SSH
 keys and `~/.git-credentials` are denyRead); `apt`-style system installs won't
-work (they need root and write outside the sandbox); and in `restricted`, a
-tool that discovers a blocked domain internally can fail without a prompt.
-Use `/sandbox-allow domain <host>` in restricted mode, then retry.
+work (they need root and write outside the sandbox).
 
 - **`/mode`** shows the current mode; **`/mode closed|restricted|open`**
   switches. Widening access asks for confirmation (`open`'s is a stronger
@@ -394,12 +392,13 @@ Use `/sandbox-allow domain <host>` in restricted mode, then retry.
   same conversation. (If the session had no messages yet, you get a fresh one
   with your current `settings.json` defaults.)
 
-In restricted mode, one-off access to a specific URL can be granted: when the agent
-runs a command that literally names a URL (e.g. `curl https://host/…`), the
-sandbox asks whether to allow that domain. (Tools that reach a domain
-*internally*, like a package install against a non-allowlisted registry, don't
-name a URL in the command, so they're blocked with no prompt — allowlist the
-domain with `/sandbox-allow domain <host>` and retry.)
+In restricted mode Pion asks about a host that is not on the list, in two
+moments. When a command names a URL (`curl https://host/…`), it asks before
+the command runs. When a running command reaches a host it did not name (a
+package install against another registry, a git fetch), it asks at that
+moment, and the command goes on if you allow it. A tool that gives up before
+you answer has to be run again. A host you decline is not asked about again in
+that session; `/sandbox-allow domain <host>` still allows it.
 Closed mode suspends all domain exceptions, including saved ones, and does not
 offer domain grants. Switch to restricted mode to use them. Configured model
 endpoints retain their separate model-authorization rules. Explicit network

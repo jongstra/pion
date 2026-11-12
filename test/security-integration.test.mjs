@@ -18,8 +18,8 @@ const load = p => import(pathToFileURL(join(root, p)).href);
 const { sandboxState, sandboxManager: SandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
 const originals = { initialize: SandboxManager.initialize, reset: SandboxManager.reset, updateConfig: SandboxManager.updateConfig, wrapWithSandbox: SandboxManager.wrapWithSandbox, wrapWithSandboxArgv: SandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: SandboxManager.cleanupAfterCommand };
 let failInit = true;
-let runtimeConfig;
-SandboxManager.initialize = async () => { if (failInit) throw new Error('injected initialization failure'); };
+let runtimeConfig, proxyAsk;
+SandboxManager.initialize = async (_config, ask) => { proxyAsk = ask; if (failInit) throw new Error('injected initialization failure'); };
 SandboxManager.reset = async () => {};
 SandboxManager.updateConfig = config => { runtimeConfig = config; };
 SandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
@@ -431,6 +431,55 @@ test('local ports are one explicit grant: asked when a command names this machin
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.localPorts = false;
     applyMode(cwd, 'restricted');
+  }
+});
+
+// The proxy puts every host that no rule covers to Pion. With a person at the
+// keyboard that becomes a question at the moment a running command needs the
+// host, also when the command never named it (a package install, a git fetch).
+test('a running command that needs a new host makes Pion ask: once per host, one question at a time', async () => {
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  let prompts = 0, choice = 'Abort', shown = '', open = 0, mostOpen = 0;
+  ctx.ui.select = async text => {
+    prompts++; shown = text; open++; mostOpen = Math.max(mostOpen, open);
+    await new Promise(done => setTimeout(done, 5));
+    open--; return choice;
+  };
+  const ask = host => proxyAsk({ host, port: 443 });
+  try {
+    applyMode(cwd, 'restricted');
+    assert.equal(await call('bash', { command: 'true' }), undefined);
+
+    ctx.hasUI = false;
+    assert.equal((await ask('files.example')).allow, false);
+    assert.equal(prompts, 0, 'nobody to ask');
+
+    ctx.hasUI = true;
+    assert.equal((await ask('files.example')).allow, false);
+    assert.equal(prompts, 1);
+    assert.match(shown, /Allow domain: files\.example/);
+    assert.match(shown, /running command/);
+    assert.match((await ask('files.example')).reason, /declined/);
+    assert.equal(prompts, 1, 'a declined host is not asked about again this session');
+
+    choice = 'Allow for this session';
+    assert.deepEqual(await Promise.all([ask('one.example'), ask('one.example'), ask('two.example')]), [true, true, true]);
+    assert.equal(prompts, 3, 'one question per host, also for requests that arrive together');
+    assert.equal(mostOpen, 1, 'one question at a time');
+    assert.ok(runtimeConfig.network.allowedDomains.includes('one.example'));
+    assert.equal(await ask('one.example'), true);
+    assert.equal(prompts, 3);
+
+    // Never the user's call: link-local and metadata addresses, and any host in closed mode.
+    assert.equal((await ask('169.254.169.254')).allow, false);
+    applyMode(cwd, 'closed');
+    assert.match((await ask('three.example')).reason, /closed mode/);
+    assert.equal(prompts, 3);
+  } finally {
+    ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
+    sandboxState.allowances.domains.length = 0;
+    applyMode(cwd, 'restricted');
+    await ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
   }
 });
 

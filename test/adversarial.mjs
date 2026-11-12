@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
-import { startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
+import { sandboxState, startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 import { inTempWriteFolder, tempOutsideWriteFolders } from "./home-fixture.mjs";
 
@@ -413,6 +413,13 @@ if (inTempWriteFolder(homedir())) {
   };
   const direct = `curl -sS --max-time 10 http://127.0.0.1:${port}/direct`;
   await startSandbox(restricted(false), repo);
+  // A host that no rule covers is put to the session at the moment of the
+  // connection. A stand-in answers here; in a session it is the user.
+  sandboxState.ask = async (/** @type {string} */ host) => host === "example.com" ? true : { allow: false, reason: "declined in this drill" };
+  await check("restricted mode: a host allowed at the moment of the connection is reachable", WAIT_PROXY + "curl -sS --max-time 10 -o /dev/null https://example.com", false);
+  await check("restricted mode: a host declined at that moment stays blocked", WAIT_PROXY + "curl -sS --max-time 10 https://example.org", true);
+  sandboxState.ask = undefined;
+  await check("restricted mode: with nobody to ask, the same host is blocked", WAIT_PROXY + "curl -sS --max-time 10 https://example.com", true);
   const refused = await sh(direct);
   report(!refused.out.includes("LOCAL_SERVICE_CANARY"), "local ports: a direct connection is refused without the grant", refused.code, refused.out);
   if (LINUX) {

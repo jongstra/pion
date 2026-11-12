@@ -81,6 +81,9 @@ Network
 - Open mode's `*` means public hosts only (`lib/address.mjs`). Never pass `*`
   to the proxy. No private ranges in `deniedResolvedAddresses`. Link-local and
   metadata addresses cannot be granted.
+- A host no rule covers is asked about when a running command reaches it
+  (`sandboxState.ask`): once per host, one question at a time, never in closed
+  mode. Only a person's no is remembered.
 - Local ports: one explicit grant, macOS only, session or project, never in
   closed mode, never a default.
 - `NETWORK_OFF_BY_POLICY` stays off in every mode. Domain wildcards match

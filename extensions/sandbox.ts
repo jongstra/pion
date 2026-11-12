@@ -6,7 +6,7 @@ import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
-import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON } from '../lib/permissions.mjs';
+import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
@@ -31,16 +31,24 @@ export default function (pi: ExtensionAPI) {
   };
   const bash = createBashToolDefinition(process.cwd(), { operations: { exec: runSandboxed }, shellPath: '/bin/bash' });
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
-  // Cache folders the user declined: asked once per session, not per command.
+  // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
+  const refusedHosts = new Set<string>();
+  // The session a running command belongs to: where a question about it goes.
+  let live: ExtensionContext | undefined;
   pi.on('session_start', async (_event, ctx) => {
+    live = ctx;
     refusedCaches.clear();
+    refusedHosts.clear();
     await refresh(ctx);
   });
   pi.on('session_shutdown', stopSandbox);
-  pi.on('user_bash', async () => sandboxState.ready
-    ? { operations: { exec: runSandboxed } }
-    : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } });
+  pi.on('user_bash', async (_event, ctx) => {
+    live = ctx;
+    return sandboxState.ready
+      ? { operations: { exec: runSandboxed } }
+      : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
+  });
 
   // A failure returns an actionable reason; a successful grant reports its scope.
   async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext, reason?: string) {
@@ -93,7 +101,43 @@ export default function (pi: ExtensionAPI) {
   // File tools (guard.ts) and web tools (web.ts) ask for a grant through here.
   sandboxState.grant = grant;
 
+  // The proxy puts every host that no rule covers to Pion (sandbox-state.mjs).
+  // With a person at the keyboard that becomes the usual domain question, at
+  // the moment a running command needs the host, also when the command never
+  // named it (a package install, a git fetch). One question per host, one at
+  // a time; a host the user declined is not asked about again this session.
+  type HostAnswer = true | { allow: false, reason: string };
+  const pendingHosts = new Map<string, Promise<HostAnswer>>();
+  let hostQuestions: Promise<unknown> = Promise.resolve();
+  async function askAboutHost(host: string, isPrivate: boolean): Promise<HostAnswer> {
+    const refuse = (reason: string) => ({ allow: false as const, reason });
+    const ctx = live;
+    if (!ctx) return refuse('host is not on the allow list');
+    const config = effectivePolicy(ctx.cwd);
+    // Granted while this request waited in line.
+    const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+    if (allowed.some(p => p !== '*' && domainMatches(host, p))) return true;
+    if (refusedHosts.has(host)) return refuse(`${host} was declined earlier in this session; the user can allow it with /sandbox-allow domain ${host}`);
+    const failure = await grant('domain', host, ctx, isPrivate ? LOCAL_ADDRESS_REASON : RUNNING_COMMAND_REASON);
+    if (!failure) return true;
+    // Only a person's no is remembered: closed mode and a session without UI can change.
+    if (ctx.hasUI && config.mode !== 'closed') refusedHosts.add(host);
+    return refuse(failure);
+  }
+  sandboxState.ask = (host, isPrivate) => {
+    const name = host.toLowerCase();
+    let answer = pendingHosts.get(name);
+    if (!answer) {
+      answer = hostQuestions.then(() => askAboutHost(name, isPrivate)).catch(error => ({ allow: false as const, reason: error instanceof Error ? error.message : String(error) }));
+      hostQuestions = answer;
+      pendingHosts.set(name, answer);
+      void answer.finally(() => pendingHosts.delete(name));
+    }
+    return answer;
+  };
+
   pi.on('tool_call', async (event, ctx) => {
+    live = ctx;
     try {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
