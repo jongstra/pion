@@ -308,6 +308,33 @@ test('file tools may read and write environment templates, never the .env files 
   }
 });
 
+test('a secret-file allowance is session state like any other: listed by /sandbox, removable, asked again after', async () => {
+  const commands = ext('sandbox.ts').commands;
+  const hadUI = ctx.hasUI, hadConfirm = ctx.ui.confirm;
+  let questions = 0;
+  ctx.hasUI = true;
+  ctx.ui.confirm = async () => { questions++; return true; };
+  try {
+    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
+    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
+    assert.equal(questions, 1, 'asked once per session');
+    await commands.get('sandbox').handler('', ctx);
+    assert.match(notices.at(-1), /secret files: read .*certs\/server\.pem/);
+    await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
+    assert.equal(JSON.parse(notices.at(-1)).sessionGrants.secretPaths.length, 1);
+    await commands.get('sandbox-revoke').handler('session secret certs/server.pem', ctx);
+    await commands.get('sandbox').handler('', ctx);
+    assert.doesNotMatch(notices.at(-1), /server\.pem/);
+    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
+    assert.equal(questions, 2, 'a revoked allowance is asked for again');
+    await commands.get('sandbox-revoke').handler('project secret certs/server.pem', ctx);
+    assert.match(notices.at(-1), /session/i, 'secret allowances exist for the session only');
+  } finally {
+    ctx.hasUI = hadUI; ctx.ui.confirm = hadConfirm;
+    sandboxState.allowances.secretPaths = [];
+  }
+});
+
 // Open mode's wildcard stops at this machine and private networks. The user
 // decides: web_fetch asks through the same dialog as any other domain.
 test('open-mode web_fetch asks before reaching a local address; shell commands never prompt for one', async () => {

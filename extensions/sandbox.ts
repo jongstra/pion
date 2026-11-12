@@ -3,9 +3,9 @@ import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy, saveGrant, revokeGrant } from '../lib/policy.mjs';
 import { resolveToolPath } from '../lib/paths.mjs';
-import { matchesDeniedPath, EXCLUDED_TOOLS } from '../lib/guard.mjs';
+import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, matchesPattern, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { promptPermission, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, shellHostVerdict } from '../lib/address.mjs';
 
@@ -63,8 +63,8 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.notify(`Allowed ${kind}: ${value}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
   }
 
-  // Web tools run in their own extension; they ask for a local host through here.
-  sandboxState.grantDomain = (host, ctx, reason) => grant('domain', host, ctx, reason);
+  // File tools (guard.ts) and web tools (web.ts) ask for a grant through here.
+  sandboxState.grant = grant;
 
   pi.on('tool_call', async (event, ctx) => {
     try {
@@ -89,19 +89,6 @@ export default function (pi: ExtensionAPI) {
           }
         }
       }
-      if (['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName)) {
-        const input = event.input as { path?: unknown };
-        const path = resolveToolPath(typeof input.path === 'string' ? input.path : '.', ctx.cwd);
-        const writing = event.toolName === 'write' || event.toolName === 'edit';
-        const denies = writing ? config.filesystem.denyWrite : config.filesystem.denyRead;
-        if (matchesDeniedPath(path, ctx.cwd, denies)) throw new Error(policyDenial(writing ? 'write' : 'read', path));
-        const allowed = writing ? [...config.filesystem.allowWrite, ...allowances.writePaths]
-          : [...config.filesystem.allowRead, ...config.filesystem.allowWrite, ...allowances.readPaths, ...allowances.writePaths];
-        if (!matchesPattern(path, allowed, ctx.cwd)) {
-          const failure = await grant(writing ? 'write' : 'read', path, ctx);
-          if (failure) throw new Error(failure);
-        }
-      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { block: true, reason: message.startsWith('Pion:') ? message : `Pion: ${message}` };
@@ -112,8 +99,14 @@ export default function (pi: ExtensionAPI) {
   } });
   pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
     const [scope, kind, ...parts] = args.trim().split(/\s+/);
+    if (kind === 'secret' && parts.length) {
+      if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
+      const file = canonicalKey(parts.join(' '), ctx.cwd);
+      allowances.secretPaths = (allowances.secretPaths ?? []).filter(key => key.slice(key.indexOf(':') + 1) !== file);
+      ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
+    }
     if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
-      ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>', 'error'); return;
+      ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write|secret> <rule>', 'error'); return;
     }
     const value = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
     if (scope === 'session') {

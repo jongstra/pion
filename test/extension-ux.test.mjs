@@ -214,12 +214,30 @@ test("guard: fails closed when there is no UI to ask", async () => {
 test("guard: a session allowance covers one tool only, never a second one", async () => {
   const asked = [];
   const ui = { confirm: async (t) => (asked.push(t), true) };
-  // ~/.npmrc is now write-denied outright; a Maven settings file still prompts for both.
-  assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "user allowed the read");
-  assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "still allowed");
-  assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
-  await fireToolCall("write", { path: "~/.m2/settings.xml" }, ui);
-  assert.equal(asked.length, 2, "allowing a read must not silently allow a write to the same file");
+  // The file is outside the granted folders, so after the secret question the
+  // guard asks for a grant. Stand in for the sandbox extension, which owns
+  // that dialog (and must not be started here: it would initialize the OS sandbox).
+  const { sandboxState } = await import("../lib/sandbox-state.mjs");
+  const before = { ready: sandboxState.ready, grant: sandboxState.grant };
+  const grants = [];
+  sandboxState.ready = true;
+  sandboxState.grant = async (kind, target) => {
+    grants.push(`${kind} ${target}`);
+    sandboxState.allowances[kind === "write" ? "writePaths" : "readPaths"].push(target);
+    return undefined;
+  };
+  try {
+    // ~/.npmrc is now write-denied outright; a Maven settings file still prompts for both.
+    assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "user allowed the read");
+    assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "still allowed");
+    assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
+    assert.equal(grants.length, 1, "the secret question is followed by one grant question");
+    await fireToolCall("write", { path: "~/.m2/settings.xml" }, ui);
+    assert.equal(asked.length, 2, "allowing a read must not silently allow a write to the same file");
+  } finally {
+    Object.assign(sandboxState, before);
+    Object.assign(sandboxState.allowances, { readPaths: [], writePaths: [], secretPaths: [] });
+  }
 });
 
 test("guard: a refused prompt blocks and is not remembered as an allowance", async () => {

@@ -271,6 +271,13 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming
   before recording full-file hashes. The executor receives the checked path.
+- **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
+  decision about a file tool call (fixed order: unresolvable, Pion config,
+  git, deny list, ask-first secret, grant). `extensions/guard.ts` is the only
+  caller and asks the user; `extensions/sandbox.ts` checks shell commands and
+  owns the grant dialog (`sandboxState.grant`). Add a new check as a step in
+  that function, never as a second tool_call handler. All session exceptions,
+  secret-file allowances included, live in `sandboxState.allowances`.
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
   Restricted mode offers DDG search; web_fetch requires open mode.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for

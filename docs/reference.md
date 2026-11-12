@@ -482,6 +482,11 @@ exceptions. Remove a saved or session exception with, for example:
 
     /sandbox-revoke project domain example.com
     /sandbox-revoke session write /absolute/path
+    /sandbox-revoke session secret ~/.npmrc
+
+Secret-file allowances (see below) exist for the session only. `/sandbox`
+lists them under the session exceptions, per tool; after a restart or resume
+Pion asks again by itself the first time a tool needs the file.
 
 Revocation removes that exact rule in that scope. Organization rules and other
 matching grants still apply. Restart other running sessions after revoking a

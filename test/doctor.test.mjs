@@ -24,7 +24,7 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.equal(report.endpoints[0].url, 'https://models.example/v1');
     assert.match(report.sandbox, /not checked in this process/);
     assert.match(report.endpoints[0].discovery.status, /not checked in this process/);
-    assert.deepEqual(report.sessionGrants, { domains: [], readPaths: [], writePaths: [] });
+    assert.deepEqual(report.sessionGrants, { domains: [], readPaths: [], writePaths: [], secretPaths: [] });
     const text = formatDiagnostics(report);
     assert.match(text, /^Pion .*Pi .*Node /);
     assert.match(text, /Model scope: local\/\*\*/);

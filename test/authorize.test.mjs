@@ -1,0 +1,91 @@
+// The one decision about a file tool call: allow, deny, ask about a secret,
+// or ask for a grant. Checks run in a fixed order; the first obstacle wins.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pion-agent-"));
+const { authorizeFile } = await import("../lib/authorize.mjs");
+const { effectivePolicy } = await import("../lib/policy.mjs");
+
+const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pion-authz-")));
+mkdirSync(join(cwd, ".git"));
+/** @returns {{domains: string[], readPaths: string[], writePaths: string[], secretPaths: string[]}} */
+const session = () => ({ domains: [], readPaths: [], writePaths: [], secretPaths: [] });
+/** @param {string} tool @param {string} path @param {ReturnType<typeof session>} [allowances] @param {"prompt"|"block"} [guardMode] */
+const decide = (tool, path, allowances = session(), guardMode = "prompt") =>
+  /** @type {{verdict: string, path?: string, reason?: string, key?: string, kind?: string}} */ (
+    authorizeFile(tool, path, cwd, effectivePolicy(cwd), allowances, guardMode));
+
+test("ordinary project files are allowed and come back as the checked path", () => {
+  const result = decide("read", "src/../src/app.ts");
+  assert.equal(result.verdict, "allow");
+  assert.equal(result.path, join(cwd, "src/app.ts"));
+  assert.equal(decide("write", "src/app.ts").verdict, "allow");
+  assert.equal(decide("grep", ".").verdict, "allow");
+});
+
+test("refusals come in a fixed order: config, git, deny list", () => {
+  const config = decide("write", ".pi/policy.json");
+  assert.equal(config.verdict, "deny");
+  assert.match(config.reason ?? "", /Pion configuration or policy directory/);
+  const git = decide("edit", ".git/hooks/pre-commit");
+  assert.equal(git.verdict, "deny");
+  assert.match(git.reason ?? "", /git hooks/);
+  for (const [tool, path] of [["read", ".env"], ["write", ".env.local"], ["read", "~/.ssh/id_ed25519"], ["write", "certs/server.pem"], ["write", "~/.zshrc"]]) {
+    const denied = decide(tool, path);
+    assert.equal(denied.verdict, "deny", `${tool} ${path}`);
+    assert.match(denied.reason ?? "", /explicitly denied by policy/);
+  }
+  assert.equal(decide("read", ".pi/policy.json").verdict, "allow", "reading policy is fine");
+});
+
+test("an ask-first file asks about the secret before anything else, per tool", () => {
+  const allowances = session();
+  const first = decide("read", "certs/server.pem", allowances);
+  assert.equal(first.verdict, "ask-secret");
+  allowances.secretPaths.push(first.key ?? "");
+  assert.equal(decide("read", "certs/server.pem", allowances).verdict, "allow");
+  assert.equal(decide("read", "CERTS/Server.PEM", allowances).verdict, "allow", "the allowance is per file, not per spelling");
+  assert.equal(decide("grep", "certs/server.pem", allowances).verdict, "ask-secret", "allowing a read does not allow another tool");
+});
+
+test("after the secret question comes the grant question, for files outside granted folders", () => {
+  const allowances = session();
+  const first = decide("read", "~/.m2/settings.xml", allowances);
+  assert.equal(first.verdict, "ask-secret");
+  allowances.secretPaths.push(first.key ?? "");
+  const second = decide("read", "~/.m2/settings.xml", allowances);
+  assert.equal(second.verdict, "ask-grant");
+  assert.equal(second.kind, "read");
+  allowances.readPaths.push(second.path ?? "");
+  assert.equal(decide("read", "~/.m2/settings.xml", allowances).verdict, "allow");
+});
+
+test("guard mode block turns the secret question into a refusal; deny lists are unaffected", () => {
+  const blocked = decide("read", "certs/server.pem", session(), "block");
+  assert.equal(blocked.verdict, "deny");
+  assert.match(blocked.reason ?? "", /never prompted/);
+  assert.equal(decide("read", "src/app.ts", session(), "block").verdict, "allow");
+});
+
+test("paths outside the granted folders ask for a grant of the right kind", () => {
+  const read = decide("read", "/etc/hosts");
+  assert.deepEqual([read.verdict, read.kind], ["ask-grant", "read"]);
+  const write = decide("write", "~/Documents/report.txt");
+  assert.deepEqual([write.verdict, write.kind], ["ask-grant", "write"]);
+  const allowances = session();
+  allowances.writePaths.push(write.path ?? "");
+  assert.equal(decide("write", "~/Documents/report.txt", allowances).verdict, "allow");
+  assert.equal(decide("read", "~/Documents/report.txt", allowances).verdict, "allow", "a write grant covers reading");
+});
+
+test("a symlink is judged by its target as well as its name", () => {
+  writeFileSync(join(cwd, ".env"), "SECRET=fake\n");
+  mkdirSync(join(cwd, "linked"));
+  const { symlinkSync } = /** @type {typeof import("node:fs")} */ (process.getBuiltinModule("node:fs"));
+  symlinkSync(join(cwd, ".env"), join(cwd, "linked/settings.txt"));
+  assert.equal(decide("read", "linked/settings.txt").verdict, "deny");
+});

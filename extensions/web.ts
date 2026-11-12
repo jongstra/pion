@@ -9,8 +9,8 @@ import { LOCAL_ADDRESS_REASON } from '../lib/permissions.mjs';
 async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: ExtensionContext) {
   for (let asked = 0; ; asked++) {
     try { return await fetchText(url, webPolicy(ctx.cwd, sandboxState.allowances.domains), signal); } catch (error) {
-      if (!(error instanceof LocalDestinationError) || asked === 3 || !sandboxState.grantDomain) throw error;
-      const failure = await sandboxState.grantDomain(error.host, ctx, LOCAL_ADDRESS_REASON);
+      if (!(error instanceof LocalDestinationError) || asked === 3 || !sandboxState.grant) throw error;
+      const failure = await sandboxState.grant('domain', error.host, ctx, LOCAL_ADDRESS_REASON);
       if (failure) throw new Error(failure.startsWith('Pion:') ? failure : `Pion: ${failure}`);
     }
   }
