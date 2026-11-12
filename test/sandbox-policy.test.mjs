@@ -23,7 +23,9 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     assert.ok(matchesPattern('real/new', ['/'], root));
     const config = { ...effectivePolicy(root), mode: /** @type {const} */ ('restricted') };
     // Older installations retain per-file entries; these must not become
-    // mounts beneath the already protected .pi directory.
+    // mounts beneath the already protected .pi directory. The folder exists
+    // here: Linux protects a .pi only when there is one.
+    mkdirSync(join(root, '.pi'));
     config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions');
     const allowances = { domains: ['added.example'], readPaths: [], writePaths: [join(root, 'link')] };
     const runtime = buildRuntimeConfig(config, allowances, root);
