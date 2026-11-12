@@ -30,10 +30,11 @@
   },
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
+    "test:as-linux": "[ \"$(uname -s)\" = Linux ] && echo 'Already on Linux: nothing to simulate.' || TMPDIR=/tmp node --import ./test/as-linux.mjs --test 'test/*.test.mjs'",
     "check": "tsc --noEmit",
     "adversarial": "node test/adversarial.mjs && node test/sandbox-acceptance.mjs && node test/launcher-acceptance.mjs",
     "test:security": "node --test test/security-integration.test.mjs test/model-policy.test.mjs test/model-redirect.test.mjs test/policy.test.mjs test/hardening.test.mjs test/sandbox-policy.test.mjs test/grant-regression.test.mjs test/sandbox-patch.test.mjs test/sandbox-exec.test.mjs",
-    "test:release": "npm run check && npm test && PION_REQUIRE_OS_SANDBOX=1 npm run adversarial",
+    "test:release": "npm run check && npm test && npm run test:as-linux && PION_REQUIRE_OS_SANDBOX=1 npm run adversarial",
     "postinstall": "node lib/sandbox-patch.mjs"
   },
   "dependencies": {

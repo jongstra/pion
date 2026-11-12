@@ -26,6 +26,15 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   drives the REAL pi loader/provider/editor from the pinned dependency).
 - `npx tsc --noEmit` — typecheck. Run it bare: piping through `tail`/`grep`
   masks the exit code (this has shipped a type error before).
+- `npm run test:as-linux` — the same suite on a Mac, with the platform
+  reported as Linux (`test/as-linux.mjs`, a preload) and `/tmp` as the temp
+  folder. Pion's platform-dependent decisions and the tests' own expectations
+  then take their Linux branch. Two pipelines failed on tests that silently
+  assumed macOS (a fake home inside `/tmp`, which commands may write; a rule
+  that Linux applies only to existing folders); this run reproduces both on
+  the Mac. It does not show how the real Linux sandbox behaves. On Linux it
+  does nothing. Give every new test that depends on the platform an explicit
+  `platform` option or a fixture that holds on both.
 - `npm run adversarial` — OS-sandbox acceptance drills. Only meaningful on a
   real host; it self-skips under nested sandboxes (agent harnesses,
   userns-less containers) where bwrap cannot start.

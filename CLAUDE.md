@@ -30,6 +30,9 @@ Each rule below is one line. **Its reason and details are in
 
 - `npm ci` (also applies the sandbox patch) · `npm test` ·
   `npx tsc --noEmit` (run it bare: piping hides the exit code)
+- `npm run test:as-linux`: the suite with the platform reported as Linux and
+  `/tmp` as temp folder. Run it on a Mac before pushing: it catches tests
+  that only hold on macOS. Part of `test:release`.
 - `npm run adversarial`: real OS sandbox drills; self-skips when nested.
 - `npm run test:release`: must pass on real macOS and Linux before a release.
   `PION_REQUIRE_OS_SANDBOX=1` turns skips into failures.
