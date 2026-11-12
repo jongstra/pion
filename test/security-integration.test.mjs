@@ -233,3 +233,21 @@ test('failed reinitialization invalidates execution', async () => {
   const { runSandboxed } = await load('lib/sandbox-exec.mjs');
   await assert.rejects(() => runSandboxed('true', cwd, { onData() {} }), /blocked/);
 });
+
+// pi's write/edit tools run in the host process, outside the OS sandbox: the
+// guard must refuse git hooks, git config and the .git entry itself, which
+// run code the next time the user uses git in this project.
+test('write and edit cannot plant git hooks or config', async () => {
+  for (const path of ['.git/hooks/pre-commit', '.GIT/Hooks/post-checkout', '.git/config', '.git/modules/sub/hooks/x',
+    '.git/worktrees/wt/config.worktree', '.git', join(cwd, '.git/hooks/pre-push')]) {
+    for (const tool of ['write', 'edit']) {
+      const blocked = await call(tool, { path, content: 'x', oldText: 'a', newText: 'b' });
+      assert.equal(blocked?.block, true, `${tool} ${path} must be blocked`);
+      assert.match(blocked.reason, /git/);
+    }
+  }
+  for (const path of ['src/hooks/useThing.ts', '.git/info/exclude', 'vendor/lib/.git/config', '.gitignore']) {
+    const outcome = await call('write', { path, content: 'x' });
+    assert.notEqual(outcome?.reason?.includes('git hooks'), true, `${path} is ordinary project content`);
+  }
+});

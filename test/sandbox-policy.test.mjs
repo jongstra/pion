@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
@@ -137,5 +137,39 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
     assert.deepEqual(expandWriteDenies([join(root, '**/*.pem')], { rg: join(root, 'no-such-rg'), onNotice: m => missing.push(m) }), []);
     assert.match(missing.join('\n'), /could not search/);
     assert.deepEqual(expandWriteDenies(['/*.pem']), [], 'a pattern rooted at / is too broad to expand');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// Hooks and config of the project's repository run outside the sandbox the
+// next time the user runs git. The real-sandbox suite proves enforcement; this
+// pins the per-platform policy, including layouts CI does not exercise.
+test('git protections cover hooks and config of the project repository on both platforms', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-')));
+  try {
+    const mac = gitProtections(root, 'darwin');
+    assert.deepEqual(mac.allowWrite, []);
+    assert.ok(mac.denyWrite.includes(join(root, '.gi*t')), 'the .git entry itself cannot be replaced');
+    assert.ok(mac.denyWrite.includes(join(root, '.git/**/hooks/**/*')), 'no trailing /** (the runtime strips it)');
+    assert.deepEqual(gitProtections(root, 'linux'), { allowWrite: [], denyWrite: [] }, 'no repository: nothing to mount');
+
+    for (const dir of ['.git/hooks', '.git/modules/sub/hooks', '.git/worktrees/wt']) mkdirSync(join(root, dir), { recursive: true });
+    for (const file of ['.git/config', '.git/modules/sub/config', '.git/worktrees/wt/config.worktree']) writeFileSync(join(root, file), '');
+    const linux = gitProtections(root, 'linux');
+    assert.deepEqual(linux.allowWrite, [join(root, '.git')], '.git becomes a mount point, so it cannot be renamed');
+    assert.deepEqual([...linux.denyWrite].sort(), ['.git/config', '.git/hooks', '.git/modules/sub/config', '.git/modules/sub/hooks',
+      '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort());
+
+    // A linked worktree: .git is a pointer file into the main repository.
+    const main = join(root, 'main.git'), wt = join(root, 'checkout'), gitdir = join(main, 'worktrees', 'checkout');
+    mkdirSync(join(main, 'hooks'), { recursive: true }); mkdirSync(gitdir, { recursive: true }); mkdirSync(wt);
+    writeFileSync(join(main, 'config'), ''); writeFileSync(join(gitdir, 'commondir'), '../..\n');
+    writeFileSync(join(wt, '.git'), `gitdir: ${gitdir}\n`);
+    const worktree = gitProtections(wt, 'linux');
+    assert.deepEqual(worktree.allowWrite, []);
+    assert.deepEqual([...worktree.denyWrite].sort(), [join(wt, '.git'), join(main, 'config'), join(main, 'hooks')].sort());
+
+    const runtime = buildRuntimeConfig(effectivePolicy(root), { domains: [], readPaths: [], writePaths: [] }, root, { platform: 'linux' });
+    assert.ok(runtime.filesystem.allowWrite.includes(join(root, '.git')));
+    assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.git/hooks')));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

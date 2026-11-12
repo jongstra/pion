@@ -148,6 +148,13 @@ modes fall back to closed (fail-safe).
   core tools, so `test/tool-coverage.test.mjs` does not see them.
   `--no-extensions` keeps them out and `--no-mcp` is passed as well; recheck
   `dist/extensions/index.js` and the acceptance MCP probe on every bump.
+- **Git hooks/config are Pion's to protect.** The carderne fork removed
+  upstream's `.git/hooks` + `.git/config` denies, and Pion's patch strips the
+  mandatory list anyway. `gitProtections` (sandbox-policy.mjs) adds them per
+  platform — macOS patterns incl. `.gi*t` for the `.git` entry; Linux concrete
+  existing paths plus `.git` in allowWrite so it becomes an unrenameable mount
+  point — and `isGitProtectedPath` gates the write/edit tools. Write-deny
+  patterns must not end in `/**`: the runtime strips that suffix.
 - Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
   in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 

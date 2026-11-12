@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { normalizeToolPath, resolveToolPath, agentDirectory } from "../lib/paths.mjs";
 import { GUARDED_TOOLS, canonicalKey, isSecretPath, resolveGuardMode, matchesDeniedPath } from "../lib/guard.mjs";
+import { isGitProtectedPath } from "../lib/sandbox-policy.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { getMode } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
@@ -42,6 +43,10 @@ export default function (pi: ExtensionAPI) {
           roots.some(root => [root, resolveToolPath(root, ctx.cwd)].some(r =>
             [lexical, normalized].some(p => p === r || p.startsWith(r + "/"))))) {
         return { block: true, reason: `Pion: write access to "${normalized}" is blocked because it is in a Pion configuration or policy directory. Permission exceptions cannot override this protection.` };
+      }
+      if ((event.toolName === "write" || event.toolName === "edit") &&
+          [lexical, normalized].some(p => isGitProtectedPath(p, ctx.cwd))) {
+        return { block: true, reason: `Pion: write access to "${normalized}" is blocked: git hooks, git config and the .git entry run code outside the sandbox when you next use git. Change them yourself if needed.` };
       }
       input.path = normalized;
       if (typeof input.file_path === "string") input.file_path = normalized;

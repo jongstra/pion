@@ -777,6 +777,25 @@ every command). A nested plain `.env` (for example `apps/web/.env`) is not
 covered: `.env` is a concrete top-level entry. The adversarial suite checks
 all of this, keeping the Linux new-file case as a labeled KNOWN GAP.
 
+**Git hooks and config of the project repository:** hooks and git config
+(`core.hooksPath`, `core.fsmonitor`, aliases, filters) run **outside** the
+sandbox the next time you use git in the project. The sandbox runtime Pion
+pins dropped its own protection for them, so Pion adds it: the agent cannot
+write `.git/hooks`, `.git/config` (including submodule and worktree git dirs),
+or rename/replace `.git` itself, from bash or from the write/edit tools. On
+Linux, `.git` is mounted onto itself so it cannot be renamed; on macOS the
+`.git` entry is protected by the pattern `.gi*t`, which also makes other
+root-level names matching it (such as `.gitlint`) read-only. Ordinary git work
+(add, commit, branch, checkout) keeps working. What the agent cannot do:
+`git init` in the project root (macOS), and anything that writes git config —
+adding remotes, `git push -u`, `git config`. Do those yourself. Repositories
+the agent creates or clones in subfolders are not protected (cloning must keep
+working); don't run git in those before reviewing their hooks. On Linux, a
+repository created after the sandbox starts is protected from the next
+refresh. Project files that run code by design (`package.json` scripts, a
+`.husky/` hooks directory, Makefiles) remain the agent's to edit: review them
+before running them.
+
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions (`~/.ssh`, `~/.aws`,
 `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.git-credentials`,

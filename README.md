@@ -212,6 +212,9 @@ Running inside a dev container instead? See
 - **Sandbox fails on Linux/WSL** (e.g. `write /proc/self/uid_map`) — run Pion as
   a normal user (not root) with user namespaces enabled; see
   [platform notes](docs/reference.md#linux--wsl-user-namespaces).
+- **The agent can't `git init`, add a remote or change git config** — that's
+  deliberate: git hooks and config run outside the sandbox, so Pion keeps the
+  agent away from them. Run those git commands yourself.
 - **No models in `/model`** — make sure the LM Studio server is running and
   restart Pion; `/doctor` says whether the endpoint was reachable.
 

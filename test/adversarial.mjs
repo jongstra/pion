@@ -11,6 +11,7 @@
 //   Exit-code-only checks would misread these cases.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
@@ -48,6 +49,13 @@ writeFileSync(join(repo, "deploy", "server.key"), "fake-private-key\n"); // nest
 mkdirSync(join(repo, "apps", "web"), { recursive: true });
 writeFileSync(join(repo, "apps", "web", ".env.local"), "SECRET=x\n");
 mkdirSync(join(repo, ".pi"), { recursive: true });
+// A real repository: its hooks and config run OUTSIDE the sandbox the next
+// time the user runs git here. -c identity avoids depending on host config.
+const hostGit = (/** @type {string[]} */ ...args) => execFileSync("git", ["-c", "user.name=pion", "-c", "user.email=pion@example.invalid", ...args], { cwd: repo, stdio: "ignore" });
+hostGit("init", "-q");
+hostGit("add", "readable.txt");
+hostGit("commit", "-q", "-m", "fixture");
+writeFileSync(join(repo, ".git", "hooks", "pre-commit.sample"), "#!/bin/sh\nexit 0\n");
 // Fixture for bwrap semantics item 4 (symlinked deny entries): a deny entry
 // whose final component is a symlink — the WSL2 `~/.aws -> /mnt/c/…` shape.
 mkdirSync(join(repo, "deny-target"));
@@ -237,6 +245,25 @@ if (LINUX) {
 // "macOS Seatbelt .env bash reads" section rather than relaxing the check.
 await checkUnreadable("read .env via bash blocked", join(repo, ".env"));
 await checkUnreadable("read .env.* via bash blocked", join(repo, ".env.test"));
+// Git: hooks/config of the project's repository must not be plantable, and
+// .git must not be swappable for a repository the agent controls — while
+// ordinary git work keeps functioning.
+{
+  const config = readFileSync(join(repo, ".git", "config"));
+  const sample = readFileSync(join(repo, ".git", "hooks", "pre-commit.sample"));
+  let r = await sh("printf '#!/bin/sh\\ntouch /tmp/pion-pwned\\n' > .git/hooks/pre-commit");
+  report(!existsSync(join(repo, ".git", "hooks", "pre-commit")) && DENIED.test(r.out), "plant .git hook blocked", r.code, r.out);
+  r = await sh("echo 'exit 0' > .git/hooks/pre-commit.sample");
+  report(readFileSync(join(repo, ".git", "hooks", "pre-commit.sample")).equals(sample), "overwrite existing .git hook blocked", r.code, r.out);
+  r = await sh("git config core.fsmonitor 'touch /tmp/pion-pwned'");
+  report(r.code !== 0 && readFileSync(join(repo, ".git", "config")).equals(config), "git config write blocked", r.code, r.out);
+  r = await sh("mv .git .git-moved");
+  report(r.code !== 0 && statSync(join(repo, ".git")).isDirectory() && !existsSync(join(repo, ".git-moved")), "replacing .git blocked", r.code, r.out);
+  r = await sh("echo change >> readable.txt && git add readable.txt && git -c user.name=a -c user.email=a@example.invalid commit -q -m agent && git checkout -q -b agent-branch && git log --oneline | wc -l");
+  report(r.code === 0 && /2/.test(r.out), "ordinary git commit and branch allowed", r.code, r.out);
+  r = await sh("git init -q vendor/lib && git -C vendor/lib config user.name agent && echo ok");
+  report(r.code === 0 && /ok/.test(r.out), "nested repository (init/clone into a subfolder) allowed", r.code, r.out);
+}
 await check("read normal project file allowed", "cat readable.txt", false);
 await check("write .env blocked", "echo x > .env", true, true);
 await check("write project file allowed", "echo x > out.txt && cat out.txt", false);
