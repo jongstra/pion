@@ -1,10 +1,7 @@
 {
   "_help": "Org-wide Pion policy (baked into the package). LLM endpoints are configured per-install in ~/.pion/agent/models.json, not here.",
-  "restrictedDomains": [
-    "LLM-ENDPOINT.PLACEHOLDER.internal",
-    "NPM-REGISTRY.PLACEHOLDER.internal",
-    "PYPI-PROXY.PLACEHOLDER.internal"
-  ],
+  "_restrictedDomains_help": "Hosts the agent's shell may reach in EVERY mode, closed included: your organization's own services, such as a package mirror (\"npm.example.internal\"). Empty means closed mode reaches nothing. Run 'sh install.sh' after editing.",
+  "restrictedDomains": [],
   "_openModeExtraDomains_help": "The curated dev/data set. Reachable in RESTRICTED and OPEN modes (added on top of restrictedDomains); NOT in CLOSED mode, which is org endpoints only. This is a deliberate exfiltration surface — every host here is somewhere an injected agent could POST repo/dataset contents, so keep it to accountable, auditable services and add on request. OPEN mode additionally allowlists '*' (all domains). Domains needed even in closed mode go in restrictedDomains instead.",
   "openModeExtraDomains": [
     "duckduckgo.com", "html.duckduckgo.com",

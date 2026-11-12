@@ -129,8 +129,20 @@ any downloaded model inside Pion with `/model`.
 > is never overwritten, so it still names the old default. Change
 > `"defaultModel"` there to `"sharp-spark-x2.6-4b"`.
 
-Using the org endpoint instead of LM Studio? See
-[endpoint configuration](docs/reference.md#endpoints-modelsjson).
+### Using Pion in an organization
+
+Pion ships with no organization settings. Two edits set it up:
+
+1. **Your model endpoint**, per machine, in `~/.pion/agent/`:
+   - `models.json`: add `"your_org": { "baseUrl": "https://llm.example.internal/v1" }`
+   - `auth.json`: add `"your_org": { "type": "api_key", "key": "…" }`
+   - `settings.json`: add `"your_org/**"` to `enabledModels`
+2. **Hosts the agent may always reach**, in `org-config.json` in the Pion
+   checkout: list your own services (a package mirror, for example) under
+   `restrictedDomains`, then run `sh install.sh` again. Leave it empty and
+   `closed` mode reaches no host at all.
+
+Details: [endpoint configuration](docs/reference.md#endpoints-modelsjson).
 
 ## 4. Use Pion
 

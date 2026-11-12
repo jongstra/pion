@@ -236,7 +236,7 @@ overwrites files you've edited:
 
 | File | Holds | Scaffolded default |
 |---|---|---|
-| `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234`, `your_org` → placeholder |
+| `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234` |
 | `auth.json` | one API key per provider id | both `"unused"` |
 | `settings.json` | default model + model allowlist | `lmstudio` / `sharp-spark-x2.6-4b`, sessions limited to your endpoints |
 | `AGENTS.md` | global agent instructions, injected into **every** session's context | what is blocked and how to hand blocked actions to the user, closed-mode hint, context-docs reminder (kept short on purpose — it costs context tokens every session) |
@@ -266,11 +266,11 @@ discovery.
 }
 ```
 
-The scaffold ships `lmstudio` (your local server, the default) and a `your_org`
-placeholder that stays invisible until it's reachable and keyed — so a fresh
-local install just works. Pointing at the org is a small edit: set its
-`baseUrl` here, add its key to `auth.json`, and add its `provider/**` pattern
-to `enabledModels` in `settings.json` (otherwise its models stay out of scope).
+The scaffold ships `lmstudio` only (your local server), so a fresh local
+install just works. Adding an organization endpoint takes three edits: a
+provider line with its `baseUrl` here (as `your_org` above), its key in
+`auth.json`, and its `provider/**` pattern in `enabledModels` in
+`settings.json` (otherwise its models stay out of scope).
 Add, rename, or delete providers freely; `pion --list-models` shows what each
 one served.
 

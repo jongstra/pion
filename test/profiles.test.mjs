@@ -307,3 +307,15 @@ test("plain pi's folder and ~/Library are no longer no-prompt read roots, also i
   assert.ok(!merged.includes("~/.pi") && !merged.includes("~/Library"), "retired roots are dropped from saved profiles");
   assert.ok(merged.includes("/my/own/grant"), "real grants survive");
 });
+
+// The shipped configuration must work as it is: no stand-in host names that
+// look like settings but point nowhere.
+test("the shipped configuration and templates contain no placeholder values", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const root = join(import.meta.dirname, "..");
+  for (const file of ["org-config.json", "templates/agent/models.json", "templates/agent/auth.json", "templates/agent/settings.json", "package.json"]) {
+    assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /PLACEHOLDER|yourorg|your_org"\s*:/i, file);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "org-config.json"), "utf8")).restrictedDomains, []);
+});

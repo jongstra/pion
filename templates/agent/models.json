@@ -5,7 +5,6 @@
 // providers freely.
 {
   "providers": {
-    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
-    "your_org": { "baseUrl": "https://ENDPOINT.PLACEHOLDER.internal/v1" }
+    "lmstudio": { "baseUrl": "http://localhost:1234/v1" }
   }
 }
