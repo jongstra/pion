@@ -66,7 +66,7 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **Profile input is untrusted, including the user's own edits.** Every list
   in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
   The README tells users to hand-edit `~/.pion/agent/sandbox.json`, and
-  reconcile is the FIRST thing `bin/pion` runs: before this, `"github.com"`
+  reconcile is the FIRST thing the launcher runs: before this, `"github.com"`
   where `["github.com"]` belonged aborted the launcher with a raw Node stack,
   and `"~/.ssh"` in a filesystem list spread into the entries `/ . s h` which
   the monotonic merge then persisted. Organization defaults survive malformed
@@ -218,6 +218,12 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Pion-owned authorization
 
+- **The launcher is `lib/launcher.mjs`**; `bin/pion` is a shell shim that
+  checks Node and hands over in the same process (`exec`, so the launcher
+  keeps the shell's pid). The shim's inline program must stay plain ES5 with
+  no single quotes: it has to parse on a Node too old to run Pion, to say so.
+  `test/launcher.test.mjs` and `test/launcher-marker.test.mjs` describe the
+  launcher's behaviour end to end with a stub pi; extend them, not the shim.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Since pi 0.84.3 `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
   own private ModelRuntime, which the preload cannot patch — under it, model

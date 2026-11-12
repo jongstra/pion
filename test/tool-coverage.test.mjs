@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS, FORWARD_LISTED, GUARDED_TOOLS, SANDBOXED_TOOLS } from "../lib/guard.mjs";
+import { fixture, runLauncher, setMode } from "./launcher-fixture.mjs";
 
 const PKG_ROOT = join(import.meta.dirname, "..");
 const { allToolNames } = await import(
@@ -81,15 +82,16 @@ test("FORWARD_LISTED retires itself once the pin catches up", () => {
 
 test("the launcher excludes exactly the tools Pion refuses to enable", () => {
   // The exclusion has to reach pi as a flag; a list nobody passes is a lie.
-  const launcher = readFileSync(join(PKG_ROOT, "bin", "pion"), "utf8");
-  const declared = launcher.match(/^EXCLUDE_TOOLS="([a-z,]*)"$/m);
-  assert.ok(declared, "bin/pion no longer declares EXCLUDE_TOOLS");
-  assert.deepEqual(declared[1].split(","), EXCLUDED_TOOLS, "launcher list and EXCLUDED_TOOLS drifted apart");
-  // Lines that RUN pi, not the preflight that merely tests the path exists.
-  const invocations = launcher.match(/^\s*(?:NODE_OPTIONS="[^"\n]*" )?node "\$PI_CLI" [^\n]*/gm) ?? [];
-  assert.ok(invocations.length > 0, "no pi invocation found in bin/pion");
-  for (const line of invocations) {
-    assert.match(line, /-xt "\$EXCLUDE_TOOLS"/, `pi invoked without the exclusion: ${line.trim()}`);
-    assert.match(line, / --no-mcp /, `pi invoked with MCP servers enabled: ${line.trim()}`);
+  // The launcher takes the list from EXCLUDED_TOOLS itself, so check what a
+  // launched pi actually receives, in a closed and in a search-enabled mode.
+  for (const mode of ["closed", "restricted"]) {
+    const f = fixture();
+    setMode(f, mode);
+    const { status, runs } = runLauncher(f);
+    assert.equal(status, 0);
+    assert.equal(runs.length, 1);
+    assert.ok(runs[0].includes(` -xt ${EXCLUDED_TOOLS.join(",")} `), `pi started without the exclusion: ${runs[0]}`);
+    assert.ok(runs[0].includes(" --no-mcp"), `pi started with MCP servers enabled: ${runs[0]}`);
+    assert.ok(runs[0].startsWith("--no-extensions "), `pi started with extension discovery: ${runs[0]}`);
   }
 });

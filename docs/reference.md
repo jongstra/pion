@@ -567,7 +567,7 @@ during execution as well as checking for leftovers afterward.
 ### Extension loading is closed-world
 
 The launcher starts pi with `--no-extensions`, so the **only** code that
-loads is what `bin/pion` itself passes: Pion's package, plus the bundled
+loads is what the launcher (`lib/launcher.mjs`) itself passes: Pion's package, plus the bundled
 Pion web extension (`extensions/web.ts`) when — and only when — the repo is in
 `restricted` or `open` mode (never `closed`; `open`'s unbounded reach also
 needs `.pi/policy.json` to allow it). Packages registered in any
@@ -1030,7 +1030,7 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 [`CLAUDE.md`](../CLAUDE.md) documents the invariants that are easy to break
 (extension ordering, the single editor-component owner, why dist installs
 with `--omit=peer`, the completion keystroke-path rule) and the pi pin-bump
-checklist — read it before touching `extensions/` or `bin/pion`.
+checklist — read it before touching `extensions/`, `bin/pion` or `lib/launcher.mjs`.
 
 ## Built on
 
