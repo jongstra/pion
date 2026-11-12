@@ -104,10 +104,10 @@ modes fall back to closed (fail-safe).
   and native permission dialogs. `lib/sandbox-policy.mjs` retains attribution
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
-- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs`. It removes
-  Linux/macOS automatic project-dotfile denies from runtime 0.0.72, makes `?`
-  and brackets literal in policy paths, and cleans Linux mount children before
-  parents. Explicit Pion policy remains. Version and whole-file hashes must match.
+- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on runtime
+  0.0.79. It makes `?` and brackets literal in policy paths and cleans Linux
+  mount children before parents. (0.0.79 removed the automatic project-dotfile
+  denies upstream; earlier pins patched them out.) Explicit Pion policy remains. Version and whole-file hashes must match.
   `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
   never loosen the hash check to make an unknown package pass. Home config is
   write-protected, generic project dotfiles are editable, and `.pi` is protected

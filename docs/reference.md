@@ -509,9 +509,10 @@ and the entire project `.pi/` directory is read-only to the agent (including
 future policy and extension files). Explicit user/org denials still apply.
 
 `npm install`/`npm ci` applies small, version- and SHA-256-checked edits via
-`lib/sandbox-patch.mjs`: remove automatic project-dotfile denials, preserve
-literal `?`/brackets in policy paths, and clean Linux mount points from children
-to parents. Pion supplies the explicit policy. Startup refuses an unpatched or
+`lib/sandbox-patch.mjs`: preserve literal `?`/brackets in policy paths, and
+clean Linux mount points from children to parents. (Runtime 0.0.79 dropped its
+automatic project-dotfile denials upstream, which this patch used to remove.)
+Pion supplies the explicit policy. Startup refuses an unpatched or
 unexpected runtime. Do not use `--ignore-scripts` unless you subsequently run
 `node lib/sandbox-patch.mjs`. Runtime upgrades must review this patch; no new
 patching dependency or runtime fork is required.
@@ -768,7 +769,7 @@ Pion's guards regardless, and exfiltration still has to cross the network
 allowlist. The adversarial suite pins this behavior as labeled KNOWN GAP
 checks so a platform change is noticed.
 
-Reverified on Linux CI with runtime 0.0.72. The adversarial suite keeps both
+Reverified on Linux CI with runtime 0.0.72; recheck with 0.0.79. The adversarial suite keeps both
 checks so a future runtime change is noticed.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
@@ -800,6 +801,13 @@ profiles (`resolveProfileSymlinks`); the realpath mount masks reads through
 both the symlink and the target (verified on WSL2, pinned by the adversarial
 suite). Side effect: the materialized `.pi/sandbox.json` shows the resolved
 `/mnt/c/…` path instead of the `~/…` form on such machines.
+
+**Shared sandbox temp directory:** since runtime 0.0.79, sandboxed commands
+use `/tmp/agents` as `TMPDIR`. The runtime creates it `0700` and refuses to run
+when it is owned by another user or writable by others. On a multi-user host,
+whoever creates `/tmp/agents` first owns it, so other users' sandboxed commands
+fail until it is removed (and another local user can cause this on purpose).
+The path is fixed upstream; a per-user location would need an upstream change.
 
 **File path protection:** Pion normalizes URL, `@`, tilde and Unicode-space
 forms, checks lexical names and symlink targets, and passes the resolved path
@@ -942,7 +950,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.5.2  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
-| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.72  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
+| [`@carderne/sandbox-runtime`](https://github.com/anthropic-experimental/sandbox-runtime)                         | 0.0.79  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux). Fork of Anthropic's sandbox-runtime. | Apache-2.0 |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.4.3   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion's own code lives in this repo: the `pion` launcher, org provider,
