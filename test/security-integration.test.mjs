@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inTempWriteFolder, tempOutsideWriteFolders } from './home-fixture.mjs';
 const root = join(import.meta.dirname, '..');
 const temp = mkdtempSync(join(tmpdir(), 'pion-security-'));
 const cwd = join(temp, 'repo'), agent = join(temp, 'custom-config');
@@ -420,7 +421,9 @@ test('local ports are one explicit grant: asked when a command names this machin
 // The shell cannot ask while a command runs. When its output shows that a
 // cache folder refused a write, Pion offers the usual write grant for it.
 test('a cache folder is a write grant, offered when a command could not write to it', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'pion-cache-home-'));
+  // Like a real home, this one must lie outside the folders commands may write.
+  const home = mkdtempSync(join(tempOutsideWriteFolders(), 'pion-cache-home-'));
+  assert.equal(inTempWriteFolder(home), false, 'this test needs a temp folder outside /tmp');
   const priorHome = process.env.HOME;
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let prompts = 0, choice = 'Abort', shown = '';

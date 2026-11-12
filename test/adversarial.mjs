@@ -9,7 +9,7 @@
 //   /dev/null (reads succeed with 0 bytes). Writes to read-only mounts fail;
 //   writes inside a tmpfs mask succeed but never reach the host.
 //   Exit-code-only checks would misread these cases.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -17,12 +17,12 @@ import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
 import { startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
+import { inTempWriteFolder, tempOutsideWriteFolders } from "./home-fixture.mjs";
 
 // All credential probes use fake data, including on a real host. Never inspect
 // the user's credential directories just to validate a profile.
-// The home sits outside the sandbox's write folders, as a real one does. On
-// Linux the default temp folder is /tmp, which is a write folder: use /var/tmp.
-const fixtureHome = mkdtempSync(join(process.platform === "linux" && existsSync("/var/tmp") ? "/var/tmp" : tmpdir(), "pion-adv-home-"));
+// The home sits outside the sandbox's write folders, as a real one does.
+const fixtureHome = mkdtempSync(join(tempOutsideWriteFolders(), "pion-adv-home-"));
 process.on('exit', () => rmSync(fixtureHome, { recursive: true, force: true }));
 process.env.HOME = fixtureHome;
 process.env.PI_CODING_AGENT_DIR = join(fixtureHome, "custom-agent");
@@ -317,8 +317,11 @@ if (LINUX) {
 // ~/.cache is not a write folder by default: a prompt file the shell sources,
 // hook environments and cached packages there run later, outside the sandbox.
 // One cache folder at a time is the user's grant.
-if (["/tmp/", "/private/tmp/"].some((root) => realpathSync(homedir()).startsWith(root))) {
-  console.log("SKIP: ~/.cache write drills (this fixture home is inside a temp folder, which commands may write)");
+if (inTempWriteFolder(homedir())) {
+  // Nothing can be shown from a home that commands may write anyway.
+  const why = "~/.cache write drills: the fixture home is inside a temp folder, which commands may write";
+  if (process.env.PION_REQUIRE_OS_SANDBOX === "1") report(false, why, 0, "");
+  else console.log(`SKIP: ${why}`);
 } else {
   const cache = join(homedir(), ".cache");
   const planted = join(cache, "p10k-instant-prompt-dev.zsh");
