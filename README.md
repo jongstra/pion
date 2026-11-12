@@ -185,6 +185,11 @@ own account, so a misled agent could send files there. Use `restricted` and
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.
 
+**Without a person at the keyboard:** `pion -p "your request"` runs one request
+and prints the answer, for use in a script. Nobody can answer a permission
+prompt there, so Pion refuses everything it would otherwise ask about. Grant
+what the script needs beforehand, in a normal session, with "this project".
+
 ## Troubleshooting
 
 Start with `pion doctor` (outside Pion) or `/doctor` (inside). It shows what is
