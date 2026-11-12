@@ -144,7 +144,7 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
     }
     if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
-      ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write|secret> <rule>', 'error'); return;
+      ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>, /sandbox-revoke session secret <path>, or /sandbox-revoke <session|project> local', 'error'); return;
     }
     const value = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
     if (scope === 'session') {

@@ -10,7 +10,6 @@
 // to sit in extensions/guard.ts: a comment cannot fail CI, this can.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS, FORWARD_LISTED, GUARDED_TOOLS, SANDBOXED_TOOLS } from "../lib/guard.mjs";

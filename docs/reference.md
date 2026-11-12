@@ -551,7 +551,8 @@ confirmation for direct file-tool access. Builds must read those settings
 files, so the shell can. Grants are per path
 and per tool, remain in memory, and reset when Pion exits. Without a UI, access
 is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
-in `.pi/policy.json`, makes these checks unconditional denials. A repository's
+in `.pi/policy.json` or the machine-wide policy file, makes these checks
+unconditional denials. `/sandbox` lists the allowances of the current session. A repository's
 `policy.json` can only tighten: `"prompt"` there does not relax an org `"block"`,
 just as it can forbid open mode but never grant it.
 
