@@ -329,8 +329,8 @@ if (LINUX) {
   await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
 }
 
-// A project without a .pi folder gets none from Pion: not on disk, and on
-// Linux not even as a placeholder while a command runs.
+// A project without a .pi or .agents folder gets none from Pion: not on disk,
+// and on Linux not even as a placeholder while a command runs.
 {
   const bare = mkdtempSync(join(tmpdir(), "pion-adv-bare-"));
   process.on('exit', () => rmSync(bare, { recursive: true, force: true }));
@@ -338,8 +338,9 @@ if (LINUX) {
     { domains: [], readPaths: [], writePaths: [] }, bare), bare);
   let out = '';
   const { exitCode } = await runSandboxed('ls -A', bare, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
-  report(exitCode === 0 && !out.split('\n').includes('.pi'), "no .pi placeholder inside a project that has none", exitCode ?? 1, out);
-  report(!existsSync(join(bare, '.pi')), "no .pi left behind in a project that has none", 0, readdirSync(bare).join(' '));
+  const listed = out.split('\n');
+  report(exitCode === 0 && !listed.includes('.pi') && !listed.includes('.agents'), "no .pi or .agents placeholder inside a project that has none", exitCode ?? 1, out);
+  report(!existsSync(join(bare, '.pi')) && !existsSync(join(bare, '.agents')), "no .pi or .agents left behind in a project that has none", 0, readdirSync(bare).join(' '));
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 

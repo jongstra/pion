@@ -91,8 +91,9 @@ Sandbox runtime
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
-- An existing `.pi` is write-protected. A missing one gets no Linux
-  placeholder (`withoutMissingPi`): the agent may create it there, to no gain.
+- An existing `.pi` or `.agents` in a project is write-protected. A missing
+  one gets no Linux placeholder (`withoutMissingHarnessFolders`): the agent
+  may create it there, to no gain.
 - Linux differs from macOS: denied reads are masks, wildcard write-denies
   cover existing files only, bwrap cannot mount on a symlink
   (`resolveProfileSymlinks`). Assert host bytes, not exit codes or phrasing.

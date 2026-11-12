@@ -632,11 +632,12 @@ not manufacture those names as sandbox mount points. A file's creation time
 never grants access: credential rules apply to files discovered after startup
 too. On Linux, mounts are rebuilt for each command; see the creation-time limit
 below. Home shell/Git configuration is protected from writes,
-and a project's `.pi/` directory is read-only to the agent, so it cannot edit
-a policy file. Where a project has no `.pi/`, macOS also stops the agent from
-creating one. Linux does not: blocking a path that does not exist would mean
-leaving a placeholder file in the project, and a `.pi/` the agent creates
-gains it nothing (see the next section). Explicit user/org denials still apply.
+and a project's `.pi/` and `.agents/` directories are read-only to the agent,
+so it cannot edit a policy file or skills that other tools load. Where a
+project has neither, macOS also stops the agent from creating them. Linux does
+not: blocking a path that does not exist would mean leaving a placeholder file
+in the project, and a folder the agent creates there gains it nothing (see the
+next section). Explicit user/org denials still apply.
 
 Linux can still create temporary mount points for explicit denied paths that
 do not exist. Redundant child rules under protected directories are omitted,

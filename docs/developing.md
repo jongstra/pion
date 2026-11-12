@@ -298,15 +298,18 @@ that cannot start is a failure, not a skip.
   pi. The only repository file Pion itself reads is `.pi/policy.json`
   (tighten-only), and Pion never writes inside a repository's `.pi/`: its
   state lives in the config home.
-  Because nothing else in `.pi/` counts, a missing `.pi` needs no protection
-  from being created. Linux could only give that with a placeholder file in
-  the project during every command, so `withoutMissingPi`
-  (`lib/sandbox-policy.mjs`) drops the deny there; an agent-made `.pi/` can at
-  most hold a policy that tightens or stops the next start with a clear
-  error. An existing `.pi` stays write-protected on both platforms, so a
-  policy file cannot be edited, and macOS still blocks creation (Seatbelt
-  leaves nothing behind). On Linux a `.pi` created mid-session is protected
-  from the next refresh. If `--approve` ever comes back, this must too.
+  Because nothing else in `.pi/` counts, and nothing at all in a project's
+  `.agents/`, a missing one needs no protection from being created. Linux
+  could only give that with a placeholder file in the project during every
+  command, so `withoutMissingHarnessFolders` (`lib/sandbox-policy.mjs`) drops
+  those denies there; an agent-made `.pi/` can at most hold a policy that
+  tightens or stops the next start with a clear error. An existing `.pi` or
+  `.agents` stays write-protected on both platforms (a policy file, or skills
+  that other tools load, must not be edited), and macOS still blocks creation
+  (Seatbelt leaves nothing behind). On Linux a folder created mid-session is
+  protected from the next refresh. If `--approve` ever comes back, this must
+  too. `.env` keeps its Linux placeholder on purpose: a new `.env` must not be
+  creatable.
 - **The launcher pins the session folder against the repository**
   (`lib/session-folder.mjs`). pi builds its first settings manager without
   the "not trusted" flag and takes `sessionDir` from it, so a project's
