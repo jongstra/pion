@@ -1004,6 +1004,9 @@ it leaves other installations alone and removes `~/.pion` only when empty.
 
 ## Developing Pion
 
+The invariants to keep, each with its reason, are in
+[developing.md](developing.md); `CLAUDE.md` is their one-line summary.
+
 Work happens in the checkout; the installed runtime never changes until you
 re-run `install.sh`:
 
