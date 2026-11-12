@@ -2,7 +2,7 @@
 // tools (host process) and the sandbox proxy that carries shell traffic.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressClass, hostClass, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
+import { addressClass, hostClass, isLoopbackHost, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
 
 /** @param {Record<string, string[]>} table */
 const resolver = (table) => async (/** @type {string} */ host) => table[host] ?? [];
@@ -68,5 +68,14 @@ test("a shell command prompts for private names, not for addresses a grant canno
     ["169.254.169.254", false, "blocked"], ["169.254.169.254", true, "blocked"], ["meta.example", false, "blocked"],
   ])) {
     assert.equal(await shellHostVerdict(host, named, lookup), expected, `${host} named=${named}`);
+  }
+});
+
+test("loopback hosts are this machine in every spelling; private networks are not", () => {
+  for (const host of ["localhost", "LOCALHOST", "app.localhost", "127.0.0.1", "127.8.9.1", "2130706433", "::1", "[::1]", "::ffff:127.0.0.1"]) {
+    assert.equal(isLoopbackHost(host), true, host);
+  }
+  for (const host of ["10.0.0.5", "192.168.1.1", "example.com", "localhost.example.com", "169.254.169.254", "0.0.0.0"]) {
+    assert.equal(isLoopbackHost(host), false, host);
   }
 });

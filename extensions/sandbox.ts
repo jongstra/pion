@@ -1,13 +1,13 @@
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
-import { effectivePolicy, saveGrant, revokeGrant } from '../lib/policy.mjs';
+import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/policy.mjs';
 import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
-import { promptPermission, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
-import { addressClass, ipLiteral, shellHostVerdict } from '../lib/address.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed } from '../lib/sandbox-policy.mjs';
+import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
+import { addressClass, ipLiteral, isLoopbackHost, shellHostVerdict } from '../lib/address.mjs';
 import { audit } from '../lib/audit.mjs';
 
 export default function (pi: ExtensionAPI) {
@@ -66,6 +66,24 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.notify(`Allowed ${kind}: ${value}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
   }
 
+  // Local ports are one yes-or-no for the whole machine, not a rule per host.
+  // macOS only: on Linux the sandbox has its own loopback and the runtime
+  // ignores the switch, so a grant there would promise nothing.
+  async function grantLocalPorts(ctx: ExtensionContext, why: string) {
+    const config = effectivePolicy(ctx.cwd);
+    if (process.platform !== 'darwin') return 'Local ports cannot be granted on this platform: the sandbox has its own loopback. A server started inside a command is reachable within that command; services on the host are not.';
+    if (config.mode === 'closed') return 'Local ports are not available in closed mode. Use /mode restricted before requesting them.';
+    if (localPortsAllowed(config, allowances)) return undefined;
+    if (!ctx.hasUI) return 'Permission required for local ports, but no interactive UI is available. Run Pion interactively and use /sandbox-allow local, then retry.';
+    const choice = await promptLocalPorts(pi, ctx, why);
+    audit(ctx.cwd, choice === 'abort' ? 'declined' : 'grant', { kind: 'local', scope: choice === 'abort' ? undefined : choice });
+    if (choice === 'abort') return 'Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.';
+    if (choice === 'project') setLocalPorts(ctx.cwd, true); else allowances.localPorts = true;
+    await refresh(ctx);
+    ctx.ui.notify(`Allowed local ports for ${choice === 'project' ? permissionScopes.project : permissionScopes.session}.\nRemove with /sandbox-revoke ${choice} local`, 'info');
+    return undefined;
+  }
+
   // File tools (guard.ts) and web tools (web.ts) ask for a grant through here.
   sandboxState.grant = grant;
 
@@ -77,6 +95,13 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName === 'bash') {
         for (const domain of extractDomainsFromCommand(String(event.input.command))) {
           if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error(policyDenial('domain', domain));
+          // A command that talks to this machine connects directly, not through
+          // the proxy, so a domain rule cannot open it: that takes local ports.
+          if (process.platform === 'darwin' && config.mode !== 'closed' && isLoopbackHost(domain)) {
+            const failure = await grantLocalPorts(ctx, `A command wants to reach ${domain}, a port on this machine.`);
+            if (failure) throw new Error(failure);
+            continue;
+          }
           const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
           if (!allowed.some(p => domainMatches(domain, p))) {
             const failure = await grant('domain', domain, ctx);
@@ -104,6 +129,13 @@ export default function (pi: ExtensionAPI) {
   } });
   pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
     const [scope, kind, ...parts] = args.trim().split(/\s+/);
+    if (kind === 'local' && !parts.length) {
+      if (scope !== 'session' && scope !== 'project') { ctx.ui.notify('Usage: /sandbox-revoke <session|project> local', 'error'); return; }
+      if (scope === 'session') allowances.localPorts = false; else setLocalPorts(ctx.cwd, false);
+      audit(ctx.cwd, 'revoke', { kind: 'local', scope });
+      await refresh(ctx);
+      ctx.ui.notify('Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.', 'info'); return;
+    }
     if (kind === 'secret' && parts.length) {
       if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
       const file = canonicalKey(parts.join(' '), ctx.cwd);
@@ -128,8 +160,14 @@ export default function (pi: ExtensionAPI) {
   } });
   pi.registerCommand('sandbox-allow', { description: 'Grant domain, read or write access', handler: async (args, ctx) => {
     const [kind, ...parts] = args.trim().split(/\s+/);
+    if (kind === 'local' && !parts.length) {
+      const failure = await grantLocalPorts(ctx, 'You asked for local ports with /sandbox-allow local.');
+      if (failure) ctx.ui.notify(failure, 'warning');
+      else if (localPortsAllowed(effectivePolicy(ctx.cwd), allowances)) ctx.ui.notify('Local ports are allowed. See /sandbox.', 'info');
+      return;
+    }
     if (!['domain', 'read', 'write'].includes(kind) || !parts.length) {
-      ctx.ui.notify('Usage: /sandbox-allow <domain|read|write> <target>', 'error'); return;
+      ctx.ui.notify('Usage: /sandbox-allow <domain|read|write> <target>, or /sandbox-allow local', 'error'); return;
     }
     const target = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
     const failure = await grant(kind as 'domain' | 'read' | 'write', target, ctx, 'Review an additional permission rule. Existing grants remain.');

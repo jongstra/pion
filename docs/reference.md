@@ -157,7 +157,25 @@ cannot be allowed at all. The rule is the same for both routes:
 |-------|---------------------|-----------------|
 | `web_search`, `web_fetch` (host process) | Pion asks, with the usual session / project / all-projects choice | reachable |
 | Shell, a private-network *name* (`wiki.corp.example`) | Pion asks before the command runs | reachable through the proxy |
-| Shell, `localhost` or a literal local address | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`); direct connections are refused by the OS sandbox in every mode |
+| Shell, `localhost` or a loopback address | macOS: Pion asks for local ports (below). Linux: refused | a host rule does not help: these connections go direct, not through the proxy |
+| Shell, a literal private address (`10.0.0.5`) | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`) |
+
+**Local ports (macOS).** The last row can be opened with one grant: when a
+command names `localhost` or a loopback address, Pion asks "Allow local
+ports?", for this session or this project. You can also ask yourself:
+
+    /sandbox-allow local
+    /sandbox-revoke session local
+    /sandbox-revoke project local
+
+It is all or nothing. Commands may then listen on and connect to every port
+on the machine: a dev server the agent starts, but also any model server,
+database or dev tool already running. If one of those is a proxy or tunnel,
+traffic can leave the machine through it, in `restricted` mode too. The grant
+is off by default, suspended in `closed` mode, saved outside the repository
+and shown by `/sandbox`. On Linux it does not exist: the sandbox has its own
+loopback, so a server started inside a command is reachable within that
+command, and services on the host are not.
 
 The sandbox proxy is never handed `*`. It puts every host that no named rule
 covers to Pion, which admits public hosts and refuses the rest with the

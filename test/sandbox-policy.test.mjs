@@ -179,3 +179,18 @@ test('git protections cover hooks and config of the project repository on both p
     assert.deepEqual(gitSafeDirectories(join(root, 'sub/dir')), [join(root, 'sub/dir'), root], 'a subfolder launch also marks the repository root');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('local ports reach the runtime only when granted, and never in closed mode', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-local-ports-')));
+  try {
+    const none = { domains: [], readPaths: [], writePaths: [] };
+    const base = effectivePolicy(root);
+    const runtime = (/** @type {string} */ mode, /** @type {boolean} */ saved, /** @type {boolean} */ session) => buildRuntimeConfig(
+      { ...base, mode: /** @type {any} */ (mode), network: { ...base.network, ...(saved ? { allowLocalBinding: true } : {}) } },
+      { ...none, localPorts: session }, root).network.allowLocalBinding;
+    assert.equal(runtime('restricted', false, false), false, 'off unless granted');
+    assert.equal(runtime('restricted', true, false), true, 'a project grant');
+    assert.equal(runtime('open', false, true), true, 'a session grant');
+    assert.equal(runtime('closed', true, true), false, 'suspended in closed mode, like domain exceptions');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

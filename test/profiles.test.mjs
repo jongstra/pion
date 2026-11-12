@@ -319,3 +319,13 @@ test("the shipped configuration and templates contain no placeholder values", as
   }
   assert.deepEqual(JSON.parse(readFileSync(join(root, "org-config.json"), "utf8")).restrictedDomains, []);
 });
+
+// The local-ports grant is a project-level yes or no, saved outside the repository.
+test("the local-ports flag survives reconciling only as a literal true", () => {
+  const saved = (/** @type {unknown} */ value) => reconcileSandbox({ network: { allowLocalBinding: value } }, "restricted", org).network;
+  assert.equal(/** @type {any} */ (saved(true)).allowLocalBinding, true);
+  for (const value of [false, "true", 1, null, undefined, ["x"]]) {
+    assert.equal("allowLocalBinding" in saved(value), false, JSON.stringify(value) ?? "undefined");
+  }
+  assert.equal("allowLocalBinding" in baseProfile("open", org).network, false, "never on by default");
+});

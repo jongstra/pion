@@ -294,5 +294,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   exemption, so organization endpoints on private addresses would break.
   The runtime's fixed `NO_PROXY` sends local literals direct, where the OS
   sandbox refuses them: do not prompt for something a grant cannot open.
+- **Local ports are one explicit grant** (`allowLocalBinding`, macOS only):
+  session (`allowances.localPorts`) or project (the profile outside the
+  repository), never global, never in closed mode, never a default. It opens
+  every local port, including any local proxy, and the prompt must say so.
+  On Linux the runtime ignores the switch; refuse the grant there.
 - `npm run test:release` must pass on real macOS and Linux. Nested-sandbox
   skips fail with PION_REQUIRE_OS_SANDBOX=1.

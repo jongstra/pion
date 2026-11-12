@@ -338,6 +338,26 @@ if (LINUX) {
   await startSandbox(openProfile(["localhost"]), repo);
   const named = await sh(forced("localhost", "named"));
   report(named.out.includes("LOCAL_SERVICE_CANARY"), "open mode: a host allowed by name is reachable", named.code, named.out);
+
+  // Direct connections to this machine are refused in every mode, until the
+  // user grants local ports. macOS only: the Linux sandbox has its own
+  // loopback, so the runtime ignores the switch there.
+  const restricted = (/** @type {boolean} */ localPorts) => {
+    const profile = resolveProfileSymlinks(reconcileSandbox(null, "restricted", org));
+    return buildRuntimeConfig({ mode: "restricted", ...profile }, { domains: [], readPaths: [], writePaths: [], localPorts }, repo);
+  };
+  const direct = `curl -sS --max-time 10 http://127.0.0.1:${port}/direct`;
+  await startSandbox(restricted(false), repo);
+  const refused = await sh(direct);
+  report(!refused.out.includes("LOCAL_SERVICE_CANARY"), "local ports: a direct connection is refused without the grant", refused.code, refused.out);
+  if (LINUX) {
+    console.log("SKIP: local ports grant (macOS only; the Linux sandbox has its own loopback)");
+  } else {
+    await startSandbox(restricted(true), repo);
+    const granted = await sh(direct);
+    report(granted.out.includes("LOCAL_SERVICE_CANARY"), "local ports: the grant opens direct local connections", granted.code, granted.out);
+    await check("local ports: the grant does not open the internet", WAIT_PROXY + "curl -sS --max-time 10 https://example.com", true);
+  }
   server.close();
 }
 

@@ -1,7 +1,7 @@
 // @ts-nocheck -- real pinned extension/tool integration with fake OS initialization.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -355,9 +355,71 @@ test('grants, refusals and revocations are written to the audit log, without com
   } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; }
 });
 
+// Shell commands reach this machine directly, not through the proxy, so no
+// domain rule opens it. On macOS one explicit grant opens every local port; on
+// Linux the sandbox has its own loopback and nothing is asked.
+test('local ports are one explicit grant: asked when a command names this machine, listed, revocable, off in closed mode', async () => {
+  const commands = ext('sandbox.ts').commands;
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  let prompts = 0, choice = 'Abort', shown = '';
+  ctx.hasUI = true;
+  ctx.ui.select = async text => { prompts++; shown = text; return choice; };
+  const local = { command: 'curl http://localhost:3000/health http://127.0.0.1:3000/' };
+  try {
+    applyMode(cwd, 'restricted');
+    if (process.platform !== 'darwin') {
+      await commands.get('sandbox-allow').handler('local', ctx);
+      assert.match(notices.at(-1), /cannot be granted on this platform/);
+      assert.equal(prompts, 0);
+      return;
+    }
+    const declined = await call('bash', local);
+    assert.match(declined.reason, /local ports was not approved/);
+    assert.equal(prompts, 1);
+    assert.match(shown, /EVERY port on this machine/);
+    assert.match(shown, /localhost/);
+    assert.notEqual(runtimeConfig.network.allowLocalBinding, true);
+
+    choice = 'Allow for this session';
+    assert.equal(await call('bash', local), undefined);
+    assert.equal(prompts, 2, 'one question covers both hosts in the command');
+    assert.equal(runtimeConfig.network.allowLocalBinding, true);
+    assert.ok(!runtimeConfig.network.allowedDomains.includes('localhost'), 'no domain rule is added');
+    assert.equal(await call('bash', local), undefined);
+    assert.equal(prompts, 2, 'not asked again this session');
+    await commands.get('sandbox').handler('', ctx);
+    assert.match(notices.at(-1), /Local ports: allowed for this session/);
+
+    applyMode(cwd, 'closed');
+    await ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
+    assert.equal(runtimeConfig.network.allowLocalBinding, false, 'suspended in closed mode');
+    await commands.get('sandbox').handler('', ctx);
+    assert.match(notices.at(-1), /Local ports: not allowed \(closed mode\)/);
+    await commands.get('sandbox-allow').handler('local', ctx);
+    assert.match(notices.at(-1), /not available in closed mode/);
+
+    applyMode(cwd, 'restricted');
+    await commands.get('sandbox-revoke').handler('session local', ctx);
+    assert.equal(runtimeConfig.network.allowLocalBinding, false);
+
+    choice = 'Allow for this project';
+    await commands.get('sandbox-allow').handler('local', ctx);
+    assert.equal(runtimeConfig.network.allowLocalBinding, true);
+    assert.equal(JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8')).network.allowLocalBinding, true);
+    assert.equal(existsSync(join(cwd, '.pi', 'sandbox.json')), false, 'saved outside the repository');
+    await commands.get('sandbox-revoke').handler('project local', ctx);
+    assert.equal(runtimeConfig.network.allowLocalBinding, false);
+    assert.equal('allowLocalBinding' in JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8')).network, false);
+  } finally {
+    ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
+    sandboxState.allowances.localPorts = false;
+    applyMode(cwd, 'restricted');
+  }
+});
+
 // Open mode's wildcard stops at this machine and private networks. The user
 // decides: web_fetch asks through the same dialog as any other domain.
-test('open-mode web_fetch asks before reaching a local address; shell commands never prompt for one', async () => {
+test('open-mode web_fetch asks before reaching a local address; the shell is not asked about private addresses', async () => {
   const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
   const input = { url: 'http://localhost:1234/v1/models' };
   const original = globalThis.fetch, hadUI = ctx.hasUI;
@@ -375,8 +437,10 @@ test('open-mode web_fetch asks before reaching a local address; shell commands n
     assert.match(shown, /this machine or a private network/);
     assert.equal(requests, 0, 'a declined prompt sends nothing');
 
-    assert.equal(await call('bash', { command: 'curl http://127.0.0.1:1234/ http://localhost:1234/' }), undefined);
-    assert.equal(prompts, 1, 'the OS sandbox refuses direct local connections whatever is granted');
+    // A private-network address is not this machine: no domain rule can open a
+    // direct connection to it, so the shell is not asked about one.
+    assert.equal(await call('bash', { command: 'curl http://10.0.0.5:8080/' }), undefined);
+    assert.equal(prompts, 1);
     const metadata = await call('bash', { command: 'curl http://169.254.169.254/latest/meta-data/' });
     assert.match(metadata.reason, /cannot be allowed/);
     await assert.rejects(() => fetchTool.execute('test', { url: 'http://169.254.169.254/' }, undefined, undefined, ctx), /cannot be allowed/);
