@@ -299,7 +299,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   and Pion's own reasons only, never a command line or file content.
 - **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
   decision about a file tool call (fixed order: unresolvable, Pion config,
-  git, deny list, ask-first secret, grant). `extensions/guard.ts` is the only
+  git, deny list, ask-first secret, grant). A read deny counts for writes too
+  (`writeDenies`): an edit reads the file, and `buildRuntimeConfig` already
+  drops write grants inside read-denied paths. `extensions/guard.ts` is the only
   caller and asks the user; `extensions/sandbox.ts` checks shell commands and
   owns the grant dialog (`sandboxState.grant`). Add a new check as a step in
   that function, never as a second tool_call handler. All session exceptions,
@@ -339,6 +341,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   session (`allowances.localPorts`) or project (the profile outside the
   repository), never global, never in closed mode, never a default. It opens
   every local port, including any local proxy, and the prompt must say so.
-  On Linux the runtime ignores the switch; refuse the grant there.
+  On Linux the runtime ignores the switch; refuse the grant there. A command
+  that names this machine is neither asked about nor refused on Linux
+  (`loopbackNeeds` in `lib/address.mjs`): its sandbox has its own loopback.
 - `npm run test:release` must pass on real macOS and Linux. Nested-sandbox
   skips fail with PION_REQUIRE_OS_SANDBOX=1.

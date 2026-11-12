@@ -2,7 +2,7 @@
 // tools (host process) and the sandbox proxy that carries shell traffic.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressClass, hostClass, isLoopbackHost, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
+import { addressClass, hostClass, isLoopbackHost, loopbackNeeds, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
 
 /** @param {Record<string, string[]>} table */
 const resolver = (table) => async (/** @type {string} */ host) => table[host] ?? [];
@@ -78,4 +78,13 @@ test("loopback hosts are this machine in every spelling; private networks are no
   for (const host of ["10.0.0.5", "192.168.1.1", "example.com", "localhost.example.com", "169.254.169.254", "0.0.0.0"]) {
     assert.equal(isLoopbackHost(host), false, host);
   }
+});
+
+// What a shell command that names this machine needs before it may run.
+test("a command that names this machine: macOS needs local ports, Linux needs nothing", () => {
+  assert.equal(loopbackNeeds("darwin"), "local-ports");
+  // The Linux sandbox has its own loopback: only servers the command started itself.
+  assert.equal(loopbackNeeds("linux"), "nothing");
+  // Anywhere else, the ordinary domain rule decides.
+  assert.equal(loopbackNeeds("freebsd"), "domain-rule");
 });

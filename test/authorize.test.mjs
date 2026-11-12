@@ -89,3 +89,17 @@ test("a symlink is judged by its target as well as its name", () => {
   symlinkSync(join(cwd, ".env"), join(cwd, "linked/settings.txt"));
   assert.equal(decide("read", "linked/settings.txt").verdict, "deny");
 });
+
+// A rule the user wrote to keep a folder unread must hold for every file
+// tool: an edit reads the file it changes.
+test("a read deny also refuses edit and write", () => {
+  const policy = effectivePolicy(cwd);
+  policy.filesystem.denyRead.push("private");
+  for (const tool of ["read", "ls", "edit", "write"]) {
+    const result = /** @type {{verdict: string, reason?: string}} */ (
+      authorizeFile(tool, "private/notes.txt", cwd, policy, session(), "prompt"));
+    assert.equal(result.verdict, "deny", tool);
+    assert.match(result.reason ?? "", /explicitly denied by policy/);
+  }
+  assert.equal(decide("write", "private/notes.txt").verdict, "allow", "without the rule it is an ordinary project file");
+});

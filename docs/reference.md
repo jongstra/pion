@@ -157,10 +157,10 @@ cannot be allowed at all. The rule is the same for both routes:
 |-------|---------------------|-----------------|
 | `web_search`, `web_fetch` (host process) | Pion asks, with the usual session / project / all-projects choice | reachable |
 | Shell, a private-network *name* (`wiki.corp.example`) | Pion asks before the command runs | reachable through the proxy |
-| Shell, `localhost` or a loopback address | macOS: Pion asks for local ports (below). Linux: refused | a host rule does not help: these connections go direct, not through the proxy |
+| Shell, `localhost` or a loopback address | macOS: Pion asks for local ports (below); refused in `closed` mode. Linux: the command runs, and reaches only servers it started itself | a host rule does not help: these connections go direct, not through the proxy |
 | Shell, a literal private address (`10.0.0.5`) | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`) |
 
-**Local ports (macOS).** The last row can be opened with one grant: when a
+**Local ports (macOS).** The `localhost` row can be opened with one grant: when a
 command names `localhost` or a loopback address, Pion asks "Allow local
 ports?", for this session or this project. You can also ask yourself:
 
@@ -175,7 +175,8 @@ traffic can leave the machine through it, in `restricted` mode too. The grant
 is off by default, suspended in `closed` mode, saved outside the repository
 and shown by `/sandbox`. On Linux it does not exist: the sandbox has its own
 loopback, so a server started inside a command is reachable within that
-command, and services on the host are not.
+command, and services on the host are not. Pion therefore neither asks about
+nor refuses a command that names `localhost` there.
 
 The sandbox proxy is never handed `*`. It puts every host that no named rule
 covers to Pion, which admits public hosts and refuses the rest with the
@@ -573,6 +574,8 @@ cannot be written does not stop a session.
 Explicit `denyRead` and `denyWrite` rules are hard denials across the file
 tools and shell policy. A permission prompt cannot override them. This includes
 `.env`, protected credential directories, Pion configuration and custom denials.
+A `denyRead` rule also stops the `edit` and `write` tools and any write grant
+for that path: what may not be read may not be changed either.
 
 Other secret-looking paths require confirmation for direct file-tool access:
 package and build settings that can hold a password (`~/.npmrc`,

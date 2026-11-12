@@ -188,12 +188,19 @@ test('permission failures identify target, reason and whether a human exception 
   try {
     const config = JSON.parse(original);
     config.network.deniedDomains.push('denied.example');
+    config.filesystem.denyRead.push(join(cwd, 'private'));
     writeFileSync(path, JSON.stringify(config));
     const blocked = await call('bash', { command: 'curl https://denied.example' });
     assert.match(blocked.reason, /denied.example.*explicitly denied.*cannot override/i);
     await ext('sandbox.ts').commands.get('sandbox-allow').handler('domain denied.example', ctx);
     assert.match(notices.at(-1), /denied.example.*explicitly denied.*cannot override/i);
     assert.match((await call('read', { path: join(agent, 'auth.json') })).reason, /auth.json.*explicitly denied.*cannot override/i);
+    // The user's own read deny holds for every file tool, and no write grant is offered for it.
+    for (const tool of ['read', 'edit', 'write']) {
+      assert.match((await call(tool, { path: 'private/notes.txt', content: 'x' })).reason, /explicitly denied.*cannot override/i, tool);
+    }
+    await ext('sandbox.ts').commands.get('sandbox-allow').handler(`write ${join(cwd, 'private')}`, ctx);
+    assert.match(notices.at(-1), /private.*explicitly denied.*cannot override/i);
     const headless = await call('bash', { command: 'curl https://interactive.example' });
     assert.match(headless.reason, /interactive.example.*no interactive UI.*\/sandbox-allow/);
   } finally { writeFileSync(path, original); }
@@ -406,6 +413,7 @@ test('local ports are one explicit grant: asked when a command names this machin
     assert.match(notices.at(-1), /Local ports: not allowed \(closed mode\)/);
     await commands.get('sandbox-allow').handler('local', ctx);
     assert.match(notices.at(-1), /not available in closed mode/);
+    assert.match((await call('bash', local)).reason, /Local ports are not available in closed mode/, 'the refusal names what is missing');
 
     applyMode(cwd, 'restricted');
     await commands.get('sandbox-revoke').handler('session local', ctx);
@@ -422,6 +430,30 @@ test('local ports are one explicit grant: asked when a command names this machin
   } finally {
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.localPorts = false;
+    applyMode(cwd, 'restricted');
+  }
+});
+
+// The Linux sandbox has its own loopback: a command that names this machine
+// reaches only servers it started itself, so there is nothing to ask or refuse.
+test('on Linux a command that names this machine just runs, in every mode', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  let prompts = 0;
+  ctx.hasUI = true;
+  ctx.ui.select = async () => { prompts++; return 'Abort'; };
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    for (const mode of ['closed', 'restricted']) {
+      applyMode(cwd, mode);
+      assert.equal(await call('bash', { command: 'curl http://localhost:3000/health http://127.0.0.1:3000/ http://[::1]:3000/' }), undefined, mode);
+    }
+    assert.equal(prompts, 0);
+    // Any other host is still checked.
+    assert.equal((await call('bash', { command: 'curl https://not-allowed.example/' }))?.block, true);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     applyMode(cwd, 'restricted');
   }
 });

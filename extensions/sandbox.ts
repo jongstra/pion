@@ -7,7 +7,8 @@ import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mj
 import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
 import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON } from '../lib/permissions.mjs';
-import { addressClass, ipLiteral, isLoopbackHost, shellHostVerdict } from '../lib/address.mjs';
+import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
+import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
 import { homedir } from 'node:os';
@@ -46,7 +47,7 @@ export default function (pi: ExtensionAPI) {
     const config = effectivePolicy(ctx.cwd);
     const denied = kind === 'domain'
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
-      : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : config.filesystem.denyWrite);
+      : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : writeDenies(config.filesystem));
     if (denied) return policyDenial(kind, target);
     const literal = kind === 'domain' ? ipLiteral(target) : undefined;
     if (literal && addressClass(literal) === 'blocked') return `${target} ${BLOCKED_ADDRESS}`;
@@ -101,8 +102,11 @@ export default function (pi: ExtensionAPI) {
         for (const domain of extractDomainsFromCommand(String(event.input.command))) {
           if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error(policyDenial('domain', domain));
           // A command that talks to this machine connects directly, not through
-          // the proxy, so a domain rule cannot open it: that takes local ports.
-          if (process.platform === 'darwin' && config.mode !== 'closed' && isLoopbackHost(domain)) {
+          // the proxy, so a domain rule cannot open it. macOS: that takes local
+          // ports (refused in closed mode). Linux: nothing, it has its own loopback.
+          const needs = isLoopbackHost(domain) ? loopbackNeeds(process.platform) : 'domain-rule';
+          if (needs === 'nothing') continue;
+          if (needs === 'local-ports') {
             const failure = await grantLocalPorts(ctx, `A command wants to reach ${domain}, a port on this machine.`);
             if (failure) throw new Error(failure);
             continue;
@@ -141,7 +145,7 @@ export default function (pi: ExtensionAPI) {
       const note = (text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
       const { filesystem } = effectivePolicy(ctx.cwd);
       // A deny rule explains the refusal: there is nothing to offer.
-      if (matchesDeniedPath(blocked.path, ctx.cwd, [...filesystem.denyRead, ...filesystem.denyWrite])) return;
+      if (matchesDeniedPath(blocked.path, ctx.cwd, writeDenies(filesystem))) return;
       if (matchesPattern(blocked.folder, [...filesystem.allowWrite, ...allowances.writePaths], ctx.cwd)) {
         return prepareCacheFolder(blocked.folder) ? note(`${blocked.folder} is allowed and now exists. Run the command again.`) : undefined;
       }

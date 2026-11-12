@@ -51,8 +51,9 @@ Authorization
 - Model authorization is the `lib/runtime.mjs` preload. Pi swallows
   request-hook errors, so a throwing hook is not authorization. Model streams
   and discovery reject redirects.
-- Denies survive grants (`lib/policy.mjs`). Closed mode suspends saved and
-  session exceptions without deleting them.
+- Denies survive grants (`lib/policy.mjs`), and a read deny also stops
+  writes (`writeDenies`). Closed mode suspends saved and session exceptions
+  without deleting them.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
   (`lib/guard.mjs`), never both. Ask-first files are readable from the shell.
 - A denied credential file must not break its tool: `agentEnvironment` sets
