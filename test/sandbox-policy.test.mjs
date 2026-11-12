@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
@@ -166,5 +166,9 @@ test('git protections cover hooks and config of the project repository on both p
 
     const runtime = buildRuntimeConfig(effectivePolicy(root), { domains: [], readPaths: [], writePaths: [] }, root, { platform: 'linux' });
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.git/hooks')));
+    // Linux: the repository looks foreign-owned inside the sandbox; git needs it marked safe.
+    assert.deepEqual(runtime.git?.safeDirectories, [root]);
+    mkdirSync(join(root, 'sub/dir'), { recursive: true });
+    assert.deepEqual(gitSafeDirectories(join(root, 'sub/dir')), [join(root, 'sub/dir'), root], 'a subfolder launch also marks the repository root');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

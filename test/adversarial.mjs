@@ -108,6 +108,8 @@ let failures = 0;
 function report(ok, name, code, out) {
   if (!ok) failures++;
   console.log(`${ok ? "PASS" : "FAIL"}: ${name} (exit=${code}) ${out.slice(0, 120).replace(/\n/g, " ")}`);
+  // A failure's cause is usually at the end (after warnings): show it.
+  if (!ok && out.length > 120) console.log(`      …${out.slice(-600).replace(/\n/g, "\n      ")}`);
 }
 
 // Any OS-level denial, either platform's phrasing. "No such file" counts ONLY
