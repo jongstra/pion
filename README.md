@@ -237,6 +237,11 @@ Running inside a dev container instead? See
 - **The agent can't `git init`, add a remote or change git config** — that's
   deliberate: git hooks and config run outside the sandbox, so Pion keeps the
   agent away from them. Run those git commands yourself.
+- **A tool fails on its cache folder** (uv, Hugging Face, pre-commit:
+  `Operation not permitted` or `Read-only file system` under `~/.cache`) —
+  commands may write in the project and `/tmp` only. Pion asks whether to
+  allow that one cache folder; answer "Allow for all projects" and the agent
+  runs the command again. Or allow it yourself: `/sandbox-allow write ~/.cache/uv`.
 - **No models in `/model`** — make sure the LM Studio server is running and
   restart Pion; `/doctor` says whether the endpoint was reachable.
 

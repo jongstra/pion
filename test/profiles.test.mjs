@@ -308,6 +308,18 @@ test("plain pi's folder and ~/Library are no longer no-prompt read roots, also i
   assert.ok(merged.includes("/my/own/grant"), "real grants survive");
 });
 
+// A command that can write to ~/.cache can plant files the user's own shell,
+// git or editor runs later, outside the sandbox. A cache folder is a grant.
+test("the cache folder is not writable by default, also in saved profiles", () => {
+  const fs = baseProfile("closed", org).filesystem;
+  assert.deepEqual(fs.allowWrite, [".", "/tmp", "/private/tmp"]);
+  assert.ok(fs.allowRead.includes("~/.cache"), "still readable without a prompt");
+  const saved = { filesystem: { allowWrite: [".", "/tmp", "/private/tmp", "~/.cache", "/home/me/.cache/uv", "/home/me/.cache"] } };
+  const merged = reconcileSandbox(saved, "open", org).filesystem.allowWrite;
+  assert.ok(!merged.includes("~/.cache"), "the old default is dropped from saved profiles");
+  assert.ok(merged.includes("/home/me/.cache/uv") && merged.includes("/home/me/.cache"), "the user's own grants survive");
+});
+
 // The shipped configuration must work as it is: no stand-in host names that
 // look like settings but point nowhere.
 test("the shipped configuration and templates contain no placeholder values", async () => {

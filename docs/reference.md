@@ -511,6 +511,35 @@ Revocation removes that exact rule in that scope. Organization rules and other
 matching grants still apply. Restart other running sessions after revoking a
 saved grant; their existing sandbox policy is not updated automatically.
 
+### Where commands may write
+
+By default a command can write in the project folder and the temp folders
+(`/tmp`), and nowhere else. Anything more is a grant: Pion asks when a file
+tool needs one, and `/sandbox-allow write <folder>` adds one by hand.
+
+**Cache folders** (`~/.cache`, and `~/Library/Caches` on macOS) are readable
+but not writable. Files there run later, outside the sandbox: a prompt file
+your shell loads when it starts, the hook environments `pre-commit` runs on
+a commit, cached packages that end up in your other projects. So a tool that
+keeps its cache there (uv, Hugging Face, pre-commit, Go) fails the first time
+it runs. A command cannot ask while it runs; Pion reads the refusal from its
+output and asks once it has finished:
+
+    Allow write: /home/you/.cache/uv
+    A command could not write to this cache folder.
+
+Choose "Allow for all projects" for a cache that your projects share; the
+agent then runs the command again. A folder you decline is not offered again
+in that session. Pion offers one folder below the cache root at a time: never
+the whole cache, and never a single file directly in it. To allow a folder
+yourself: `/sandbox-allow write ~/.cache/uv`. On Linux Pion creates a granted
+cache folder that does not exist yet, because the sandbox there can only open
+folders that exist.
+
+Upgrading: earlier versions made all of `~/.cache` writable. That entry is
+removed from saved profiles on the next start, so expect the question once
+per tool.
+
 ### Machine-wide policy
 
 An administrator can tighten every project on a machine with

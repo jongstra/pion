@@ -5,10 +5,12 @@ import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/p
 import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed } from '../lib/sandbox-policy.mjs';
-import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
+import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, shellHostVerdict } from '../lib/address.mjs';
+import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
+import { homedir } from 'node:os';
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
@@ -28,7 +30,10 @@ export default function (pi: ExtensionAPI) {
   };
   const bash = createBashToolDefinition(process.cwd(), { operations: { exec: runSandboxed }, shellPath: '/bin/bash' });
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
+  // Cache folders the user declined: asked once per session, not per command.
+  const refusedCaches = new Set<string>();
   pi.on('session_start', async (_event, ctx) => {
+    refusedCaches.clear();
     await refresh(ctx);
   });
   pi.on('session_shutdown', stopSandbox);
@@ -123,6 +128,31 @@ export default function (pi: ExtensionAPI) {
       audit(ctx.cwd, 'deny', { tool: event.toolName, reason: message });
       return { block: true, reason: message.startsWith('Pion:') ? message : `Pion: ${message}` };
     }
+  });
+  // A cache folder is a write grant like any other, but a command cannot ask
+  // while it runs. When its output shows that a cache folder refused a write,
+  // offer that one folder and tell the agent what the user decided.
+  pi.on('tool_result', async (event, ctx) => {
+    if (event.toolName !== 'bash') return;
+    try {
+      const output = event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+      const blocked = blockedCacheWrite(output, homedir(), process.platform);
+      if (!blocked || refusedCaches.has(blocked.folder)) return;
+      const note = (text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
+      const { filesystem } = effectivePolicy(ctx.cwd);
+      // A deny rule explains the refusal: there is nothing to offer.
+      if (matchesDeniedPath(blocked.path, ctx.cwd, [...filesystem.denyRead, ...filesystem.denyWrite])) return;
+      if (matchesPattern(blocked.folder, [...filesystem.allowWrite, ...allowances.writePaths], ctx.cwd)) {
+        return prepareCacheFolder(blocked.folder) ? note(`${blocked.folder} is allowed and now exists. Run the command again.`) : undefined;
+      }
+      const failure = await grant('write', blocked.folder, ctx, CACHE_FOLDER_REASON);
+      if (failure) {
+        refusedCaches.add(blocked.folder);
+        return note(`${failure} To go on without it, point the tool's cache at a folder inside the project or /tmp.`);
+      }
+      prepareCacheFolder(blocked.folder);
+      return note(`the user allowed writing to ${blocked.folder}. Run the command again.`);
+    } catch { /* an offer is a convenience: never change a result because it failed */ }
   });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
     ctx.ui.notify(formatPermissions(ctx.cwd, allowances), 'info');

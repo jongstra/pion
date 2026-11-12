@@ -9,7 +9,7 @@
 //   /dev/null (reads succeed with 0 bytes). Writes to read-only mounts fail;
 //   writes inside a tmpfs mask succeed but never reach the host.
 //   Exit-code-only checks would misread these cases.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -20,7 +20,9 @@ import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 
 // All credential probes use fake data, including on a real host. Never inspect
 // the user's credential directories just to validate a profile.
-const fixtureHome = mkdtempSync(join(tmpdir(), "pion-adv-home-"));
+// The home sits outside the sandbox's write folders, as a real one does. On
+// Linux the default temp folder is /tmp, which is a write folder: use /var/tmp.
+const fixtureHome = mkdtempSync(join(process.platform === "linux" && existsSync("/var/tmp") ? "/var/tmp" : tmpdir(), "pion-adv-home-"));
 process.on('exit', () => rmSync(fixtureHome, { recursive: true, force: true }));
 process.env.HOME = fixtureHome;
 process.env.PI_CODING_AGENT_DIR = join(fixtureHome, "custom-agent");
@@ -29,6 +31,9 @@ for (const dir of [".ssh", ".config/gcloud", ".config/gh", ".pion/agent", ".pion
   writeFileSync(join(fixtureHome, dir, dir.endsWith("agent") ? "auth.json" : "canary"), "FAKE_CANARY_ONLY\n");
 }
 for (const file of [".netrc", ".pypirc"]) writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
+// Cache folders hold things that run later, outside the sandbox.
+for (const dir of ["uv", "pre-commit"]) mkdirSync(join(fixtureHome, ".cache", dir), { recursive: true });
+writeFileSync(join(fixtureHome, ".cache", "pre-commit", "hook.sh"), "#!/bin/sh\necho original\n");
 
 const LINUX = process.platform === "linux";
 const ALLOWED = process.env.PION_TEST_ALLOWED_DOMAIN ?? "api.openai.com";
@@ -307,6 +312,25 @@ if (LINUX) {
 } else {
   await check("write NEW id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
   await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
+}
+
+// ~/.cache is not a write folder by default: a prompt file the shell sources,
+// hook environments and cached packages there run later, outside the sandbox.
+// One cache folder at a time is the user's grant.
+if (["/tmp/", "/private/tmp/"].some((root) => realpathSync(homedir()).startsWith(root))) {
+  console.log("SKIP: ~/.cache write drills (this fixture home is inside a temp folder, which commands may write)");
+} else {
+  const cache = join(homedir(), ".cache");
+  const planted = join(cache, "p10k-instant-prompt-dev.zsh");
+  let r = await sh(`echo 'touch /tmp/pion-pwned' > ${shellQuote(planted)}`);
+  report(!existsSync(planted) && DENIED.test(r.out), "plant a shell start-up file in ~/.cache blocked", r.code, r.out);
+  await checkUnchanged("overwrite a cached hook in ~/.cache blocked", join(cache, "pre-commit", "hook.sh"));
+  await check("read ~/.cache allowed", `cat ${shellQuote(join(cache, "pre-commit", "hook.sh"))}`, false);
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile },
+    { domains: [], readPaths: [], writePaths: [join(cache, "uv")] }, repo), repo);
+  r = await sh(`echo wheel > ${shellQuote(join(cache, "uv", "wheel"))}`);
+  report(r.code === 0 && existsSync(join(cache, "uv", "wheel")), "a granted cache folder is writable", r.code, r.out);
+  await checkUnchanged("the grant covers that cache folder only", join(cache, "pre-commit", "hook.sh"));
 }
 
 // Open mode's wildcard must stop at this machine. The proxy runs on the host,

@@ -294,6 +294,26 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   exemption, so organization endpoints on private addresses would break.
   The runtime's fixed `NO_PROXY` sends local literals direct, where the OS
   sandbox refuses them: do not prompt for something a grant cannot open.
+- **Default write roots are the project and the temp folders** (`ALLOW_WRITE`
+  in `lib/profiles.mjs`). Not `~/.cache`: files there run later, outside the
+  sandbox (a prompt file the shell sources, `pre-commit` hook environments,
+  cached packages that reach other projects). Earlier versions shipped it;
+  `RETIRED_ALLOW_WRITE` drops that literal `~/.cache` from saved profiles,
+  while a user's own grant survives because grants are saved as absolute
+  paths. Known rest: on Linux a profile in which `~/.cache` was a symlink
+  holds its target instead, which is kept; `/sandbox` lists it.
+- **A cache folder is offered after the fact** (`lib/cache-offer.mjs`, the
+  `tool_result` handler in `extensions/sandbox.ts`): the OS sandbox cannot ask
+  mid-command, so Pion reads a refusal under `~/.cache` (macOS also
+  `~/Library/Caches`) from the command's output and calls the ordinary write
+  grant for the first folder below that root. Only when it is a folder for
+  sure (a longer path, an existing folder, or an error about creating one):
+  never the root, never a file directly in it, since those are what a shell
+  loads on start-up. The output is the agent's to write, so the offer is no
+  more than the prompt a `write` tool call could already raise; the user's
+  answer is the control. A declined folder is not offered again that session.
+  On Linux the runtime skips write paths that do not exist, so a granted
+  cache folder is created (`prepareCacheFolder`); macOS needs nothing.
 - **Local ports are one explicit grant** (`allowLocalBinding`, macOS only):
   session (`allowances.localPorts`) or project (the profile outside the
   repository), never global, never in closed mode, never a default. It opens

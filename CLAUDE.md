@@ -64,6 +64,9 @@ Profiles
 - `reconcileSandbox` is monotonic: deny lists never shrink. Two exceptions:
   `retractedDomains` and superseded Pion runtime roots.
 - `~/.context` is agent-readable, never writable. `~/.pion/agent` is neither.
+- Default write roots are the project and the temp folders, nothing in the
+  home folder. A cache folder is a grant, offered after a command fails on
+  one (`lib/cache-offer.mjs`): one folder below the cache root, never a file.
 
 Network
 - Open mode's `*` means public hosts only (`lib/address.mjs`). Never pass `*`

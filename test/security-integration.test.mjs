@@ -274,7 +274,7 @@ test('file tools reach one verdict per tool and path', async () => {
     ['~/.zshrc', 'grant', 'deny'],
     ['~/.gitconfig', 'grant', 'deny'],
     ['~/.local/bin/tool', 'allow', 'deny'],
-    ['~/.cache/thing', 'allow', 'allow'],
+    ['~/.cache/thing', 'allow', 'grant'],
     ['~/Documents/report.txt', 'grant', 'grant'],
     ['~/Library/Preferences/x.plist', 'grant', 'grant'],
     ['~/Library/Caches/x', 'allow', 'grant'],
@@ -414,6 +414,62 @@ test('local ports are one explicit grant: asked when a command names this machin
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.localPorts = false;
     applyMode(cwd, 'restricted');
+  }
+});
+
+// The shell cannot ask while a command runs. When its output shows that a
+// cache folder refused a write, Pion offers the usual write grant for it.
+test('a cache folder is a write grant, offered when a command could not write to it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'pion-cache-home-'));
+  const priorHome = process.env.HOME;
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  let prompts = 0, choice = 'Abort', shown = '';
+  ctx.ui.select = async text => { prompts++; shown = text; return choice; };
+  const refresh = () => ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
+  const failed = (name, tool = 'bash') => result(tool, { command: 'uv sync' },
+    [{ type: 'text', text: `error: failed to create directory \`${join(home, '.cache', name)}\`: Operation not permitted (os error 1)` }]);
+  const text = event => event.content.map(c => c.text).join('\n');
+  try {
+    process.env.HOME = home;
+    mkdirSync(join(home, '.cache'));
+    await refresh();
+    assert.ok(!runtimeConfig.filesystem.allowWrite.some(path => path.endsWith('/.cache')), 'not writable by default');
+
+    ctx.hasUI = false;
+    assert.match(text(await failed('uv')), /\/sandbox-allow write .*\.cache\/uv/);
+    assert.equal(prompts, 0);
+
+    ctx.hasUI = true;
+    const declined = await failed('pre-commit');
+    assert.equal(prompts, 1);
+    assert.match(shown, /Allow write: .*\.cache\/pre-commit/);
+    assert.match(shown, /could not write to this cache folder/);
+    assert.match(text(declined), /was not approved/);
+    await failed('pre-commit');
+    assert.equal(prompts, 1, 'a refused folder is not offered again this session');
+
+    choice = 'Allow for this session';
+    const granted = await failed('huggingface');
+    assert.equal(prompts, 2);
+    assert.match(text(granted), /Run the command again/);
+    const folder = join(realpathSync(home), '.cache', 'huggingface');
+    assert.ok(runtimeConfig.filesystem.allowWrite.includes(folder));
+    assert.ok(!runtimeConfig.filesystem.allowWrite.includes(join(realpathSync(home), '.cache')), 'that folder only');
+    assert.equal(existsSync(folder), process.platform === 'linux', 'created where the sandbox needs it to exist');
+    await failed('huggingface');
+    assert.equal(prompts, 2, 'already allowed: nothing to ask');
+
+    // Other tools, and output without a refusal, are left alone.
+    assert.equal((await failed('zig', 'read')).content.length, 1);
+    const fine = await result('bash', { command: 'uv sync' }, [{ type: 'text', text: `Using cache at ${join(home, '.cache', 'zig')}` }]);
+    assert.equal(fine.content.length, 1);
+    assert.equal(prompts, 2);
+  } finally {
+    ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
+    sandboxState.allowances.writePaths.length = 0;
+    process.env.HOME = priorHome;
+    rmSync(home, { recursive: true, force: true });
+    await refresh();
   }
 });
 
