@@ -30,7 +30,9 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     // The only read exceptions are the environment templates, which `.env.*` would otherwise hide.
     assert.deepEqual(runtime.filesystem.allowRead, TEMPLATES(root));
     assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
-    assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.env')));
+    // A .env file is a secret at any depth, for reading and for writing.
+    assert.ok(runtime.filesystem.denyWrite.includes(`${root}/**/.env`));
+    assert.ok(runtime.filesystem.denyRead.includes(`${root}/**/.env`));
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.pi')));
     assert.equal(runtime.filesystem.denyWrite.some(p => p.startsWith(join(root, '.pi') + '/')), false);
     assert.ok(runtime.network.allowedDomains.includes('added.example'));
@@ -108,7 +110,7 @@ test('native permission dialogs validate edits and confirm persistent grants', a
 test('wildcard secret-file denies cover the whole project, and Linux protects existing matches by path', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-deny-depth-')));
   try {
-    const files = ['a.pem', 'deep/x/b.key', 'apps/web/.env.local', 'node_modules/p/c.pem', '.git/d.key', 'plain.txt', 'weird[1]?.key'];
+    const files = ['a.pem', 'deep/x/b.key', 'apps/web/.env.local', 'apps/web/.env', 'node_modules/p/c.pem', '.git/d.key', 'plain.txt', 'weird[1]?.key'];
     for (const file of files) { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), 'x'); }
     symlinkSync(join(root, 'deep/x/b.key'), join(root, 'link.key'));
     const allowances = { domains: [], readPaths: [], writePaths: [] };
@@ -118,12 +120,13 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/*.key')), 'macOS gets an any-depth pattern');
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
+    assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/.env')), 'and .env is also denied at any depth');
     assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*')), ['.agents', '.env', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
     const concrete = relative(linux.filesystem.denyWrite).filter(p => !p.includes('*') || p === 'weird[1]?.key');
-    assert.deepEqual(concrete, ['.agents', '.env', '.pi', 'a.pem', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
+    assert.deepEqual(concrete, ['.agents', '.env', '.pi', 'a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
       'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target');
     assert.deepEqual(notices, []);
   } finally { rmSync(root, { recursive: true, force: true }); }

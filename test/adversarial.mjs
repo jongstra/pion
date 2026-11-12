@@ -48,6 +48,7 @@ mkdirSync(join(repo, "deploy"));
 writeFileSync(join(repo, "deploy", "server.key"), "fake-private-key\n"); // nested, exists before init
 mkdirSync(join(repo, "apps", "web"), { recursive: true });
 writeFileSync(join(repo, "apps", "web", ".env.local"), "SECRET=x\n");
+writeFileSync(join(repo, "apps", "web", ".env"), "SECRET=x\n");
 // Templates are not secrets; a template-named link to .env still is .env.
 writeFileSync(join(repo, ".env.example"), "TEMPLATE_CANARY=placeholder\n");
 writeFileSync(join(repo, "apps", "web", ".env.sample"), "TEMPLATE_CANARY=placeholder\n");
@@ -291,6 +292,8 @@ async function checkUnchanged(name, file) {
 await checkUnchanged("overwrite EXISTING id_rsa-like file blocked", join(repo, "real_id_rsa"));
 await checkUnchanged("overwrite EXISTING nested key file blocked", join(repo, "deploy", "server.key"));
 await checkUnreadable("read nested .env.* via bash blocked", join(repo, "apps", "web", ".env.local"));
+await checkUnreadable("read nested .env via bash blocked", join(repo, "apps", "web", ".env"));
+await checkUnchanged("overwrite nested .env via bash blocked", join(repo, "apps", "web", ".env"));
 // `.env.*` hides secrets, not the templates beside them. The exception is a
 // read exception only: shell writes stay denied on both platforms.
 for (const file of [".env.example", "apps/web/.env.sample"]) {

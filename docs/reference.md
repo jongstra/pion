@@ -817,10 +817,11 @@ matching file created during the session is not OS-protected until the next
 refresh. The search stops at 1,000 matches or after 5 seconds, with a warning
 saying so. The agent's own write/edit tools are gated by Pion's guards
 regardless, and exfiltration still has to cross the network allowlist.
-Nested `.env.*` reads are blocked on both platforms (Linux expands them before
-every command). A nested plain `.env` (for example `apps/web/.env`) is not
-covered: `.env` is a concrete top-level entry. The adversarial suite checks
-all of this, keeping the Linux new-file case as a labeled KNOWN GAP.
+Nested `.env` and `.env.*` reads and writes are blocked on both platforms
+(Linux expands them to existing files before every command). This also applies
+to programs the agent starts: an app that loads `apps/web/.env` cannot read it
+inside the sandbox. The adversarial suite checks all of this, keeping the
+Linux new-file case as a labeled KNOWN GAP.
 
 **Environment templates:** `.env.example`, `.env.sample` and `.env.template`
 are exempt from the `.env.*` rule (the list is `ENV_TEMPLATES` in
