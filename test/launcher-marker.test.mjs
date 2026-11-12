@@ -5,84 +5,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { projectStatePath } from "../lib/paths.mjs";
-
-const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-// A pion package dir the launcher accepts, with pi replaced by a stub that
-// logs its argv and (once, when PI_STUB_FLAG exists) writes a restart marker
-// the way extensions/mode.ts would — inheriting $PION_LAUNCHER_PID.
-function fixture() {
-  const pkg = mkdtempSync(join(tmpdir(), "pion-launch-pkg-"));
-  cpSync(join(CHECKOUT, "lib"), join(pkg, "lib"), { recursive: true });
-  cpSync(join(CHECKOUT, "templates", "agent"), join(pkg, "templates", "agent"), { recursive: true });
-  cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
-  mkdirSync(join(pkg, "extensions"), { recursive: true });
-  writeFileSync(join(pkg, "extensions", "web.ts"), "");
-  mkdirSync(join(pkg, "node_modules", "@anthropic-ai", "sandbox-runtime"), { recursive: true });
-  // The launcher runs `node <pkg>/node_modules/@earendil-works/pi-coding-agent/dist/cli.js`
-  // with lib/runtime.mjs preloaded; the fixture's preload is a no-op.
-  writeFileSync(join(pkg, "lib", "runtime.mjs"), "");
-  const piDist = join(pkg, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
-  mkdirSync(piDist, { recursive: true });
-  const stub = join(piDist, "cli.js");
-  writeFileSync(
-    stub,
-    `const fs = require("node:fs");
-fs.appendFileSync(process.env.PI_LOG, process.argv.slice(2).join(" ") + "\\n");
-const flag = process.env.PI_STUB_FLAG;
-const marker = process.env.PI_STUB_MARKER;
-if (flag && fs.existsSync(flag) && !fs.existsSync(marker)) {
-  fs.rmSync(flag);
-  fs.mkdirSync(require("node:path").dirname(marker), { recursive: true });
-  fs.writeFileSync(marker, process.env.PI_STUB_SESSION + "\\n" + (process.env.PI_STUB_OWNER || process.env.PION_LAUNCHER_PID) + "\\n");
-}
-`,
-  );
-  const repo = mkdtempSync(join(tmpdir(), "pion-launch-repo-"));
-  const log = join(repo, "pi-args.log");
-  return { pkg, repo, log };
-}
-
-// The restart marker, like the mode, lives in Pion's config folder.
-/** @param {ReturnType<typeof fixture>} f */
-function markerPath(f) {
-  const file = projectStatePath(f.repo, "pion-restart", join(f.pkg, "agent-home"));
-  mkdirSync(dirname(file), { recursive: true });
-  return file;
-}
-
-// The mode lives in Pion's config folder, keyed on the project path.
-/** @param {ReturnType<typeof fixture>} f  @param {string} mode */
-function setMode(f, mode) {
-  const file = projectStatePath(f.repo, "pion.json", join(f.pkg, "agent-home"));
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ mode }));
-}
-
-/** @param {ReturnType<typeof fixture>} f  @param {Record<string, string>} extraEnv  @param {string[]} args */
-function runLauncher(f, extraEnv = {}, args = []) {
-  const res = spawnSync("sh", [join(CHECKOUT, "bin", "pion"), ...args], {
-    cwd: f.repo,
-    env: {
-      ...process.env,
-      PION_DIR: f.pkg,
-      PION_AGENT_DIR: join(f.pkg, "agent-home"),
-      PION_AUTOSTART_LMS: "0",
-      PI_LOG: f.log,
-      PI_STUB_MARKER: markerPath(f),
-      ...extraEnv,
-    },
-    encoding: "utf8",
-    timeout: 30000,
-  });
-  const runs = existsSync(f.log) ? readFileSync(f.log, "utf8").trim().split("\n") : [];
-  return { status: res.status, stderr: res.stderr, runs };
-}
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixture, markerPath, runLauncher, setMode } from "./launcher-fixture.mjs";
 
 test("launcher resumes its own restart marker via --session-id", () => {
   const f = fixture();
@@ -95,7 +20,7 @@ test("launcher resumes its own restart marker via --session-id", () => {
   assert.ok(!existsSync(markerPath(f)), "marker must be consumed");
   // Seeded credential store must be owner-only regardless of umask, and so
   // must the config home itself (session transcripts live there).
-  const mode = statSync(join(f.pkg, "agent-home", "auth.json")).mode & 0o777;
+  const mode = statSync(join(f.agentHome, "auth.json")).mode & 0o777;
   assert.equal(mode, 0o600, "auth.json must be chmod 600 after seeding");
   const dirMode = statSync(join(f.pkg, "agent-home")).mode & 0o777;
   assert.equal(dirMode, 0o700, "agent dir must be chmod 700");

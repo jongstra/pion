@@ -1,0 +1,178 @@
+// What the launcher sets up before and around pi, checked end to end with a
+// stub pi: configuration, refusals, the environment and arguments pi gets,
+// exit codes and Ctrl+C. The restart protocol has its own file
+// (launcher-marker.test.mjs). These tests describe behaviour, not the
+// language the launcher is written in.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { EXCLUDED_TOOLS } from "../lib/guard.mjs";
+import { LAUNCHER, fixture, launcherEnv, piRuns, runLauncher } from "./launcher-fixture.mjs";
+
+/** @param {string} file */
+const json = (file) => JSON.parse(readFileSync(file, "utf8"));
+/** @param {string} file */
+const mode = (file) => statSync(file).mode & 0o777;
+
+test("first launch seeds the config home; later launches never overwrite it", () => {
+  const f = fixture();
+  assert.equal(runLauncher(f).status, 0);
+  for (const file of ["models.json", "auth.json", "settings.json", "AGENTS.md", "sandbox.json"]) {
+    assert.ok(existsSync(join(f.agentHome, file)), `${file} must exist after the first launch`);
+  }
+  writeFileSync(join(f.agentHome, "models.json"), '{"mine":true}');
+  writeFileSync(join(f.agentHome, "AGENTS.md"), "my own instructions\n");
+  assert.equal(runLauncher(f).status, 0);
+  assert.deepEqual(json(join(f.agentHome, "models.json")), { mine: true });
+  assert.equal(readFileSync(join(f.agentHome, "AGENTS.md"), "utf8"), "my own instructions\n");
+});
+
+test("credentials and transcripts are owner-only on every launch, even when they were not", () => {
+  const f = fixture();
+  runLauncher(f);
+  chmodSync(f.agentHome, 0o755);
+  chmodSync(join(f.agentHome, "auth.json"), 0o644);
+  assert.equal(runLauncher(f).status, 0);
+  assert.equal(mode(f.agentHome), 0o700);
+  assert.equal(mode(join(f.agentHome, "auth.json")), 0o600);
+});
+
+test("the global sandbox profile is the closed baseline, keeps the user's grants and regains removed denials", () => {
+  const f = fixture();
+  mkdirSync(f.agentHome, { recursive: true });
+  writeFileSync(join(f.agentHome, "sandbox.json"), JSON.stringify({
+    network: { allowedDomains: ["mine.example"] }, filesystem: { denyRead: [], denyWrite: [] },
+  }));
+  assert.equal(runLauncher(f).status, 0);
+  const profile = json(join(f.agentHome, "sandbox.json"));
+  assert.ok(profile.network.allowedDomains.includes("mine.example"), "a user grant survives");
+  assert.ok(!profile.network.allowedDomains.includes("*"), "the global profile is never open");
+  assert.ok(profile.filesystem.denyRead.includes("~/.ssh"), "a removed denial comes back");
+  assert.ok(profile.filesystem.denyWrite.includes(".env"));
+});
+
+test("a global sandbox profile that does not parse is rebuilt, and the loss is announced", () => {
+  const f = fixture();
+  mkdirSync(f.agentHome, { recursive: true });
+  writeFileSync(join(f.agentHome, "sandbox.json"), '{"network": {"allowedDomains": [,]}');
+  const { status, stderr } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.match(stderr, /sandbox\.json did not parse and was rebuilt/);
+  assert.ok(json(join(f.agentHome, "sandbox.json")).filesystem.denyRead.includes("~/.ssh"));
+});
+
+test("single-star model globs in settings are widened, with a note", () => {
+  const f = fixture();
+  mkdirSync(f.agentHome, { recursive: true });
+  writeFileSync(join(f.agentHome, "settings.json"), JSON.stringify({ enabledModels: ["lmstudio/*"], theme: "dark" }));
+  const { status, stdout, stderr } = runLauncher(f);
+  assert.equal(status, 0);
+  assert.deepEqual(json(join(f.agentHome, "settings.json")), { enabledModels: ["lmstudio/**"], theme: "dark" });
+  assert.match(stdout + stderr, /widened enabledModels globs/);
+});
+
+test("pi is started locked down: no discovered extensions, no MCP, refused tools excluded, Pion's preload first", () => {
+  const f = fixture();
+  const envFile = join(f.repo, "stub-env.json");
+  const { status, runs } = runLauncher(f, { PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }, ["--model", "my model"]);
+  assert.equal(status, 0);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0], `--no-extensions -e ${f.pkg} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --model my model`);
+  const env = json(envFile);
+  assert.equal(env.PI_CODING_AGENT_DIR, f.agentHome, "pi uses Pion's config home, not ~/.pi");
+  assert.ok(env.PATH.startsWith(join(f.pkg, "node_modules", ".bin") + ":"), "vendored tools win over PATH");
+  assert.ok(env.NODE_OPTIONS.includes(`--import=${pathToFileURL(join(f.pkg, "lib", "runtime.mjs")).href}`));
+  assert.ok(env.NODE_OPTIONS.includes("--max-old-space-size=512"), "the user's own Node options are kept");
+  assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
+  assert.match(env.PION_LAUNCHER_PID, /^\d+$/);
+});
+
+test("pi's update check can be switched back on with an empty value", () => {
+  const f = fixture();
+  const envFile = join(f.repo, "stub-env.json");
+  runLauncher(f, { PI_STUB_ENV: envFile, PI_SKIP_VERSION_CHECK: "" });
+  assert.equal(json(envFile).PI_SKIP_VERSION_CHECK, "");
+});
+
+test("--no-sandbox is refused before pi starts", () => {
+  for (const flag of ["--no-sandbox", "--no-sandbox=true"]) {
+    const f = fixture();
+    const { status, stderr, runs } = runLauncher(f, {}, ["--model", "x", flag]);
+    assert.equal(status, 1, flag);
+    assert.match(stderr, /Pion requires sandboxing/);
+    assert.deepEqual(runs, [], "pi must not run");
+  }
+});
+
+test("pi's exit code is the launcher's exit code", () => {
+  for (const code of [0, 3, 42]) {
+    const f = fixture();
+    assert.equal(runLauncher(f, { PI_STUB_EXIT: String(code) }).status, code);
+  }
+});
+
+test("Ctrl+C belongs to pi: the launcher survives it and reports pi's exit code", async () => {
+  const f = fixture();
+  const child = spawn("sh", [LAUNCHER], { cwd: f.repo, env: launcherEnv(f, { PI_STUB_WAIT: "1" }), detached: true, stdio: "ignore" });
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+  for (let i = 0; i < 200 && piRuns(f).length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(piRuns(f).length, 1, "pi must be running before the interrupt");
+  // The terminal sends Ctrl+C to the whole foreground process group.
+  process.kill(-(/** @type {number} */ (child.pid)), "SIGINT");
+  const result = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 15000))]);
+  if (result === "timeout") { try { process.kill(-(/** @type {number} */ (child.pid)), "SIGKILL"); } catch { /* gone */ } }
+  assert.deepEqual(result, { code: 7, signal: null }, "the launcher must not die of the signal");
+  assert.ok(piRuns(f).includes("stub got SIGINT"));
+});
+
+test("missing sandbox tools stop the launcher with the list and how to install them", () => {
+  const f = fixture();
+  // A PATH that has node and uname and nothing else: no ripgrep.
+  const bin = mkdtempSync(join(tmpdir(), "pion-launch-bin-"));
+  symlinkSync(process.execPath, join(bin, "node"));
+  symlinkSync(spawnSync("sh", ["-c", "command -v uname"], { encoding: "utf8" }).stdout.trim(), join(bin, "uname"));
+  const res = spawnSync("/bin/sh", [LAUNCHER], { cwd: f.repo, env: launcherEnv(f, { PATH: bin }), encoding: "utf8", timeout: 30000 });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /missing sandbox dependencies:.*ripgrep/);
+  assert.match(res.stderr, /refuses to run unprotected/);
+  assert.deepEqual(piRuns(f), []);
+  assert.ok(!existsSync(join(f.agentHome, "auth.json")), "nothing is seeded when the launcher refuses");
+});
+
+test("a missing package or missing vendored dependencies are named, with the repair", () => {
+  const f = fixture();
+  const empty = mkdtempSync(join(tmpdir(), "pion-launch-empty-"));
+  const noPackage = runLauncher(f, { PION_DIR: empty });
+  assert.equal(noPackage.status, 1);
+  assert.match(noPackage.stderr, /Pion package not found at .*install\.sh/s);
+  writeFileSync(join(empty, "org-config.json"), "{}");
+  const noDeps = runLauncher(f, { PION_DIR: empty });
+  assert.equal(noDeps.status, 1);
+  assert.match(noDeps.stderr, /missing its vendored dependencies.*npm install/s);
+  assert.deepEqual(piRuns(f), []);
+});
+
+test("--version names Pion, the pinned pi and the build; doctor runs the doctor with Pion's config home", () => {
+  const f = fixture();
+  writeFileSync(join(f.pkg, "package.json"), JSON.stringify({ version: "9.8.7" }));
+  writeFileSync(join(f.pkg, "node_modules", "@earendil-works", "pi-coding-agent", "package.json"), JSON.stringify({ version: "1.2.3" }));
+  writeFileSync(join(f.pkg, "BUILD_INFO"), "commit abc1234\n");
+  for (const flag of ["--version", "-v"]) {
+    const { status, stdout, runs } = runLauncher(f, {}, [flag]);
+    assert.equal(status, 0);
+    assert.equal(stdout, "Pion 9.8.7 (Pi 1.2.3)\ncommit abc1234\n");
+    assert.deepEqual(runs, [], "pi is not started");
+  }
+  mkdirSync(join(f.pkg, "bin"));
+  writeFileSync(join(f.pkg, "bin", "doctor.mjs"), 'console.log(JSON.stringify({ args: process.argv.slice(2), home: process.env.PI_CODING_AGENT_DIR }));\n');
+  for (const word of ["doctor", "--doctor"]) {
+    const { status, stdout, runs } = runLauncher(f, {}, [word, "--json", "two words"]);
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), { args: ["--json", "two words"], home: f.agentHome });
+    assert.deepEqual(runs, []);
+  }
+});
