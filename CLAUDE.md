@@ -65,12 +65,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   trusted documentation.
 - **Profile input is untrusted, including the user's own edits.** Every list
   in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
-  The README tells users to hand-edit `~/.pion/agent/sandbox.json`, and
-  reconcile is the FIRST thing the launcher runs: before this, `"github.com"`
-  where `["github.com"]` belonged aborted the launcher with a raw Node stack,
-  and `"~/.ssh"` in a filesystem list spread into the entries `/ . s h` which
-  the monotonic merge then persisted. Organization defaults survive malformed
-  lists, but custom denials may be lost. A file that does not PARSE is unrecoverable,
+  Users hand-edit `~/.pion/agent/sandbox.json`, and reconcile is the FIRST
+  thing the launcher runs, so a string where a list belongs must degrade, not
+  crash or be spread into single characters. Organization defaults survive
+  malformed lists, but custom denials may be lost. A file that does not PARSE is unrecoverable,
   so it is rebuilt from base and the loss is announced (`isCorruptJson`) —
   never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
@@ -111,8 +109,7 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
 - **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
-  `@anthropic-ai/sandbox-runtime` 0.0.82 (Anthropic's original; Pion used the
-  carderne fork until it fell ~290 commits behind). It makes `?` and brackets
+  `@anthropic-ai/sandbox-runtime` 0.0.82. It makes `?` and brackets
   literal in policy paths (glob-pattern.js parser, containsGlobChars, static
   prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
   any-depth git denies. Explicit Pion policy remains. Version and whole-file hashes must match.
@@ -127,14 +124,11 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   protection. Existing masked directories cover newly created contents.
   Run Linux CI as the image's ordinary `node` user: the seccomp helper fails to
   map UID 0 after Bubblewrap drops capabilities. Keep the real OS gate mandatory.
-- **`AuthStorage` is gone as of pi 0.80.8.** `extensions/provider.ts` uses the
-  documented replacement, `readStoredCredential()`, which defaults to
-  `getAgentDir()/auth.json` and therefore honors `PI_CODING_AGENT_DIR`. The
-  old call sat at factory top level, so its removal made the whole provider
-  extension fail to load and sessions started with NO models — visible only as
-  an empty `/model` picker. test/extension-ux.test.mjs now registers a stub
-  endpoint and asserts a model actually arrives, not merely that the
-  extension loaded.
+- **Provider credentials:** `extensions/provider.ts` reads the key with pi's
+  `readStoredCredential()`, which honors `PI_CODING_AGENT_DIR`. A provider
+  extension that fails to load shows only as an empty `/model` picker, so
+  test/extension-ux.test.mjs registers a stub endpoint and asserts a model
+  actually arrives, not merely that the extension loaded.
 - **`npm install` into an existing tree can crash** (`ERR_INVALID_ARG_TYPE` in
   arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
   && npm install` works, and `install.sh` is unaffected because `npm ci`
@@ -204,10 +198,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
      launcher reconcile, adversarial suite) — mounting on the realpath works
      and masks both routes (same inode). Tool-layer SECRET_PATTERNS matching
      stays lexical on the as-typed `~/…` form, so it is unaffected.
-  4. Older runtimes backgrounded the in-sandbox socat proxy listeners and ran
-     the command immediately, so a first packet could get ECONNREFUSED.
-     Upstream fixed it (anthropics/sandbox-runtime#616, in 0.0.82); the
-     suite's wait-for-proxy-port loop stays as a harmless guard.
+  4. The suite waits for the in-sandbox proxy port before network checks. The
+     race it guarded against is fixed upstream; the loop stays as a guard.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine —
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`

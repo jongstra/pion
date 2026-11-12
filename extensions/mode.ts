@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { applyMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
-// Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: bin/pion
+// Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: lib/launcher.mjs
 // starts pi with --no-extensions and passes -e flags for Pion plus — in
 // restricted and open modes (not closed) — the bundled websearch package. A
 // running pi cannot change its -e set, so switching mode writes

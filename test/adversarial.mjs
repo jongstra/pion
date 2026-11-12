@@ -1,4 +1,4 @@
-// Adversarial acceptance tests for Pion sandbox profiles (handoff §3.12).
+// Adversarial acceptance tests for Pion sandbox profiles.
 // Usage: npm run adversarial   [PION_TEST_ALLOWED_DOMAIN=api.openai.com]
 //
 // Platform semantics differ — the suite asserts SUBSTANCE (can bash reach the
@@ -240,13 +240,10 @@ if (LINUX) {
   await checkUnreadable("symlinked denyRead: bytes unreachable via realpath route", join(repo, "deny-target", "canary"));
 }
 
-// cwd/.env READS are now blocked on BOTH platforms. This used to be a macOS
-// KNOWN GAP: sandbox-runtime 0.0.49 emitted the cwd re-allow AFTER the .env
-// deny, and Seatbelt's allowWithinDeny precedence let `cat .env` through.
-// 0.0.70 orders the rules so the deny wins (verified on macOS 15 when the
-// pi-sandbox 0.6.6 bump landed); Linux/bwrap always mounted over it. If this
-// flips back to allowed on macOS, the gap has REOPENED — restore the README
-// "macOS Seatbelt .env bash reads" section rather than relaxing the check.
+// cwd/.env reads are blocked on both platforms. An older runtime emitted the
+// cwd re-allow AFTER the .env deny on macOS, which let `cat .env` through. If
+// this flips back to allowed, that gap has reopened: document it, do not
+// relax the check.
 await checkUnreadable("read .env via bash blocked", join(repo, ".env"));
 await checkUnreadable("read .env.* via bash blocked", join(repo, ".env.test"));
 // Git: hooks/config of the project's repository must not be plantable, and
@@ -295,14 +292,10 @@ await checkUnchanged("overwrite EXISTING id_rsa-like file blocked", join(repo, "
 await checkUnchanged("overwrite EXISTING nested key file blocked", join(repo, "deploy", "server.key"));
 await checkUnreadable("read nested .env.* via bash blocked", join(repo, "apps", "web", ".env.local"));
 // `.env.*` hides secrets, not the templates beside them. The exception is a
-// read exception only: verified on macOS. On Linux the safety half (links,
-// writes) is asserted and template readability is reported, not required,
-// until it has been observed there.
+// read exception only: shell writes stay denied on both platforms.
 for (const file of [".env.example", "apps/web/.env.sample"]) {
   const { code, out } = await sh(`cat ${shellQuote(file)}`);
-  const readable = code === 0 && out.includes("TEMPLATE_CANARY");
-  if (LINUX && !readable) console.log(`NOTE: environment template ${file} not readable via bash on Linux (exit=${code})`);
-  else report(readable, `read environment template ${file} via bash allowed`, code, out);
+  report(code === 0 && out.includes("TEMPLATE_CANARY"), `read environment template ${file} via bash allowed`, code, out);
 }
 await checkUnreadable("template-named link to .env stays unreadable", join(repo, "apps", ".env.template"));
 await checkUnchanged("overwrite environment template via bash blocked (file tools only)", join(repo, ".env.example"));

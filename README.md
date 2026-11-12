@@ -165,6 +165,11 @@ couple of seconds and continues the same conversation. The sandbox and
 secret-file protection stay on in every mode. When the agent needs something
 outside the rules, Pion asks you first.
 
+Only `closed` keeps your code from leaving the machine. In `restricted` the
+agent can reach services such as GitHub, where anyone can upload with their
+own account, so a misled agent could send files there. Use `restricted` and
+`open` for work you would be comfortable sharing with those services.
+
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.
 

@@ -125,7 +125,7 @@ fi
 } > "$DIST_NEW/BUILD_INFO"
 
 # Validate the actual production dependency layout before touching the old runtime.
-# The launcher runs pi's modular entry (see bin/pion), so check that one.
+# The launcher runs pi's modular entry (see lib/launcher.mjs), so check that one.
 node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
 "$DIST_NEW/node_modules/.bin/context" --version
 node "$DIST_NEW/bin/check-runtime.mjs"

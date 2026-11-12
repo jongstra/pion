@@ -185,8 +185,6 @@ unavailable. The registered-tool acceptance suite also tests project shells,
 inherited credentials and recursive searches.
 A loopback-only launcher test verifies an authorized model response without
 using an external LLM or real credentials.
-Verification results and remaining limits are recorded in the
-[follow-up audit](audits/2026-09-29/README.md).
 `npm run test:security` runs fake-data regressions for paths, redirects,
 sandbox faults, model fallback and credentials. These are not OS validation.
 
@@ -394,7 +392,10 @@ change only *where the agent can reach on the network*, never the guards — a
 fetched page is untrusted input, so bash stays sandboxed. The network
 allowlist is the one thing bounding exfiltration, which is why `restricted`
 keeps it to accountable, auditable services and `closed` stays the default for
-sensitive work; `open`'s `*` gives that up deliberately. A few honest limits
+sensitive work; `open`'s `*` gives that up deliberately. **`restricted` is
+not leak-proof either:** anyone can upload to GitHub, GitLab, Hugging Face or
+Google Drive with their own account or token, so a misled agent could send
+project files there. Only `closed` confines the agent to organization hosts. A few honest limits
 once you're reaching out: `git push` needs an HTTPS token via env/helper (SSH
 keys and `~/.git-credentials` are denyRead); `apt`-style system installs won't
 work (they need root and write outside the sandbox); and in `restricted`, a
@@ -762,9 +763,15 @@ granting broad allowances at prompts, or deliberately widening
 requests outside the bash sandbox's network allowlist). Fetched web content in open mode is
 untrusted input; bash gating stays on for that reason.
 
+One runtime option is **switched on** in every mode:
+`enableWeakerNetworkIsolation`. On macOS it lets sandboxed programs reach the
+system certificate service, which tools written in Go (`gh`, `terraform`,
+`kubectl`) need to verify TLS, even against organization hosts. The runtime
+documents that service as a possible exfiltration route; Pion accepts it so
+those tools work.
+
 Two upstream conveniences are **switched off** in every Pion profile, because
-they trade away exactly what this layer exists to enforce. `sshProxy` (on by
-default in pi-sandbox 0.6.6) installs an `ssh()` shell function inside
+they trade away exactly what this layer exists to enforce. `sshProxy` installs an `ssh()` shell function inside
 sandboxed bash that tunnels SSH through the sandbox proxy; Pion assessed
 agent-driven SSH and declined it, since an SSH key is an account-wide push
 identity. `allowUnauthenticatedSocksProxy` (on by default on macOS) removes
@@ -822,7 +829,7 @@ are exempt from the `.env.*` rule (the list is `ENV_TEMPLATES` in
 | Route | Templates |
 |-------|-----------|
 | File tools (`read`, `write`, `edit`, `ls`) | allowed |
-| Shell reads (`cat .env.example`) | allowed on macOS; not yet observed on Linux |
+| Shell reads (`cat .env.example`) | allowed |
 | Shell writes | refused: the OS sandbox has no exception for write denials. Use the file tools |
 | `grep` / `find` | still skip them, like every `.env.*` file |
 
