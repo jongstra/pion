@@ -473,7 +473,9 @@ Other secret-looking paths (such as `~/.npmrc` and key files outside denied
 regions) require confirmation for direct file-tool access. Grants are per path
 and per tool, remain in memory, and reset when Pion exits. Without a UI, access
 is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
-in `.pi/policy.json`, makes these checks unconditional denials.
+in `.pi/policy.json`, makes these checks unconditional denials. A repository's
+`policy.json` can only tighten: `"prompt"` there does not relax an org `"block"`,
+just as it can forbid open mode but never grant it.
 
 `grep` and `find` run through Pion's sandbox runner with mandatory secret and
 custom-deny exclusions, including hidden and nested files. User-supplied search

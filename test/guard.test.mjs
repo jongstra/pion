@@ -79,10 +79,11 @@ test("canonicalKey normalizes case, relative segments, and ~", () => {
   assert.equal(canonicalKey("~/.aws/credentials", cwd), join(homedir(), ".aws/credentials").toLowerCase());
 });
 
-test("resolveGuardMode: default prompt; org sets block; policy overrides org; unknown falls back", () => {
+test("resolveGuardMode: default prompt; either side can set block; a repo cannot relax the org; unknown falls back", () => {
   assert.equal(resolveGuardMode({}, {}), "prompt");
   assert.equal(resolveGuardMode({}, { secretGuardMode: "block" }), "block");
   assert.equal(resolveGuardMode({ secretGuard: "block" }, {}), "block");
-  assert.equal(resolveGuardMode({ secretGuard: "prompt" }, { secretGuardMode: "block" }), "prompt");
+  assert.equal(resolveGuardMode({ secretGuard: "prompt" }, { secretGuardMode: "block" }), "block");
+  assert.equal(resolveGuardMode({ secretGuard: "block" }, { secretGuardMode: "prompt" }), "block");
   assert.equal(resolveGuardMode({ secretGuard: "bogus" }, {}), "prompt");
 });
