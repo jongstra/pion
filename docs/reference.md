@@ -146,6 +146,12 @@ in the request runtime, rather than using hooks whose errors Pi can swallow.
 
 Restricted mode exposes DuckDuckGo search with checked destinations and
 redirects. `web_fetch` requires open mode; explicit domain denies still apply.
+Both tools run outside the OS sandbox, so they refuse `localhost`, private
+network and cloud-metadata addresses, on the first request and on every
+redirect. A host you allow by name (`/sandbox-allow domain wiki.corp.example`
+or the organization list) is exempt; the `*` of open mode is not. The name is
+checked before the request, not pinned for it: a host that answers with a
+public address first and a private one a moment later is not caught.
 Web requests time out and responses are bounded. Model requests and discovery
 reject redirects entirely, so an approved endpoint cannot forward a prompt to
 another destination.
