@@ -111,3 +111,18 @@ test("a template name does not excuse a secret: explicit denies and symlinks sti
   symlinkSync(join(cwd, ".env"), join(cwd, ".env.example"));
   assert.equal(isSecretPath(".env.example", cwd), true, "a template-named link to .env is still .env");
 });
+
+test("every secret pattern has exactly one label: denied or ask first", async () => {
+  const { DENIED_PATTERNS, ASK_FIRST_PATTERNS, SECRET_PATTERNS, KEY_FILE_NAMES } = await import("../lib/guard.mjs");
+  const { baseProfile } = await import("../lib/profiles.mjs");
+  const { agentDirectory } = await import("../lib/paths.mjs");
+  assert.deepEqual(DENIED_PATTERNS.filter((p) => ASK_FIRST_PATTERNS.includes(p)), [], "no pattern carries both labels");
+  assert.deepEqual([...SECRET_PATTERNS].sort(), [...DENIED_PATTERNS, ...ASK_FIRST_PATTERNS].sort());
+  assert.equal(new Set(SECRET_PATTERNS).size, SECRET_PATTERNS.length, "no duplicates");
+  const fs = baseProfile("closed", { restrictedDomains: [], openModeExtraDomains: [] }).filesystem;
+  // Denied means denied on both routes: the shell's read denials are this very list.
+  assert.deepEqual(fs.denyRead.filter((p) => p !== agentDirectory()), DENIED_PATTERNS);
+  // Ask first never reaches the shell's read denials; key files are write-denied.
+  for (const pattern of ASK_FIRST_PATTERNS) assert.ok(!fs.denyRead.includes(pattern), pattern);
+  for (const pattern of KEY_FILE_NAMES) assert.ok(fs.denyWrite.includes(pattern), pattern);
+});

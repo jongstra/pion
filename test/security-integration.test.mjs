@@ -228,6 +228,73 @@ test('literal policy filenames reach the runtime unchanged during refresh', asyn
   } finally { writeFileSync(path, original); await start(); }
 });
 
+// One table for the whole file-tool decision: which paths pass, which are
+// refused outright, which ask about a secret and which ask for a grant.
+// Without a UI every "ask" fails closed, and its reason says which kind it was.
+test('file tools reach one verdict per tool and path', async () => {
+  const verdict = blocked => !blocked ? 'allow'
+    : /Pion configuration or policy directory/.test(blocked.reason) ? 'config'
+    : /git hooks/.test(blocked.reason) ? 'git'
+    : /explicitly denied by policy/.test(blocked.reason) ? 'deny'
+    : /secret pattern/.test(blocked.reason) ? 'secret'
+    : /Permission required/.test(blocked.reason) ? 'grant' : `other: ${blocked.reason}`;
+  mkdirSync(join(cwd, 'linked'), { recursive: true });
+  writeFileSync(join(cwd, 'linked/.env'), 'SECRET=fake');
+  symlinkSync(join(cwd, 'linked/.env'), join(cwd, 'linked/settings.txt'));
+  const hadUI = ctx.hasUI;
+  ctx.hasUI = false;
+  const table = [
+    // path, read, write
+    ['src/app.ts', 'allow', 'allow'],
+    ['docs/deep/nested/notes.md', 'allow', 'allow'],
+    ['.gitignore', 'allow', 'allow'],
+    ['.env', 'deny', 'deny'],
+    ['.env.local', 'deny', 'deny'],
+    ['apps/web/.env.production', 'deny', 'deny'],
+    ['.env.example', 'allow', 'allow'],
+    ['linked/settings.txt', 'deny', 'deny'],
+    ['certs/server.pem', 'secret', 'deny'],
+    ['deploy/id_rsa', 'secret', 'deny'],
+    ['keys/app.key', 'secret', 'deny'],
+    ['store.p12', 'secret', 'deny'],
+    ['.pi/policy.json', 'allow', 'config'],
+    ['.pi/extensions/evil.ts', 'allow', 'config'],
+    ['.git/hooks/pre-commit', 'allow', 'git'],
+    ['.git/config', 'allow', 'git'],
+    ['~/.ssh/id_ed25519', 'deny', 'deny'],
+    ['~/.aws/credentials', 'deny', 'deny'],
+    ['~/.claude/settings.json', 'deny', 'deny'],
+    ['~/.pi/agent/auth.json', 'deny', 'deny'],
+    ['~/.zsh_history', 'deny', 'deny'],
+    ['~/.pion/agent/auth.json', 'deny', 'deny'],
+    [join(agent, 'auth.json'), 'deny', 'config'],
+    ['~/.npmrc', 'secret', 'deny'],
+    ['~/.m2/settings.xml', 'secret', 'secret'],
+    ['~/.gradle/gradle.properties', 'secret', 'secret'],
+    ['~/.zshrc', 'grant', 'deny'],
+    ['~/.gitconfig', 'grant', 'deny'],
+    ['~/.local/bin/tool', 'allow', 'deny'],
+    ['~/.cache/thing', 'allow', 'allow'],
+    ['~/Documents/report.txt', 'grant', 'grant'],
+    ['~/Library/Preferences/x.plist', 'grant', 'grant'],
+    ['~/Library/Caches/x', 'allow', 'grant'],
+    ['/etc/pion-absent.conf', 'grant', 'grant'],
+    ['/tmp/pion-scratch.txt', 'allow', 'allow'],
+    ['/elsewhere/project/.env', 'deny', 'deny'],
+    ['/elsewhere/project/server.pem', 'secret', 'deny'],
+  ];
+  try {
+    const actual = [];
+    for (const [path] of table) {
+      actual.push([path,
+        verdict(await call('read', { path })),
+        verdict(await call('write', { path, content: 'x' }))]);
+    }
+    if (process.env.PION_PRINT_VERDICTS) console.log(JSON.stringify(actual));
+    assert.deepEqual(actual, table);
+  } finally { ctx.hasUI = hadUI; }
+});
+
 test('file tools may read and write environment templates, never the .env files beside them', async () => {
   for (const file of ['.env.example', 'config/.env.sample', '.env.template']) {
     for (const tool of ['read', 'write', 'edit']) {
