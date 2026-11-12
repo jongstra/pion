@@ -3,7 +3,7 @@
 // the local network or a cloud metadata service.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchText, isPublicAddress } from "../lib/web.mjs";
+import { fetchText, LocalDestinationError } from "../lib/web.mjs";
 
 const open = { allowed: ["*"], denied: [] };
 /** @param {Record<string, string[]>} table */
@@ -16,23 +16,9 @@ function recorder(respond = () => new Response("ok")) {
   return { request, urls };
 }
 
-test("isPublicAddress separates public addresses from local, private and reserved ones", () => {
-  for (const ip of ["93.184.216.34", "8.8.8.8", "172.32.0.1", "2606:4700:4700::1111"]) {
-    assert.equal(isPublicAddress(ip), true, ip);
-  }
-  for (const ip of [
-    "127.0.0.1", "127.8.9.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.10",
-    "169.254.169.254", "100.64.0.1", "198.18.0.1", "224.0.0.1", "255.255.255.255",
-    "::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1",
-    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "not-an-address",
-  ]) {
-    assert.equal(isPublicAddress(ip), false, ip);
-  }
-});
-
 test("a wildcard allowance does not reach literal local or private addresses", async () => {
   for (const url of [
-    "http://127.0.0.1:1234/v1/models", "http://localhost:1234/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/",
+    "http://127.0.0.1:1234/v1/models", "http://localhost:1234/", "http://[::1]/",
     "http://10.0.0.5/", "http://192.168.1.1/", "http://2130706433/", "http://0x7f.1/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/",
   ]) {
     const { request, urls } = recorder();
@@ -51,7 +37,7 @@ test("a name that resolves to a private address is refused, even among public on
 });
 
 test("a redirect to a private address is refused before the second request", async () => {
-  const { request, urls } = recorder(() => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/" } }));
+  const { request, urls } = recorder(() => new Response(null, { status: 302, headers: { location: "http://192.168.1.1/admin" } }));
   const lookup = resolver({ "public.example": ["93.184.216.34"] });
   await assert.rejects(() => fetchText("https://public.example/", open, undefined, request, lookup), /local or private/);
   assert.deepEqual(urls, ["https://public.example/"]);
@@ -73,4 +59,27 @@ test("public hosts still work, and a name that does not resolve fails clearly", 
   assert.equal(await fetchText("https://public.example/", open, undefined, request, lookup), "ok");
   await assert.rejects(() => fetchText("https://nowhere.example/", open, undefined, request, lookup), /could not be resolved/);
   assert.equal(urls.length, 1);
+});
+
+test("a refused local destination names its host, so the caller can ask the user", async () => {
+  const { request } = recorder();
+  await assert.rejects(() => fetchText("http://localhost:1234/v1/models", open, undefined, request, resolver({})), (error) => {
+    assert.ok(error instanceof LocalDestinationError);
+    assert.equal(error.host, "localhost");
+    return true;
+  });
+});
+
+test("link-local and metadata addresses are refused even when allowed by name", async () => {
+  const policy = { allowed: ["169.254.169.254", "meta.example", "*"], denied: [] };
+  const lookup = resolver({ "meta.example": ["169.254.169.254"], "sneaky.example": ["169.254.169.254"] });
+  for (const url of ["http://169.254.169.254/latest/meta-data/", "http://meta.example/", "http://sneaky.example/", "http://[fe80::1]/"]) {
+    const { request, urls } = recorder();
+    await assert.rejects(() => fetchText(url, policy, undefined, request, lookup), (error) => {
+      assert.match(String(error), /cannot be allowed/);
+      assert.ok(!(error instanceof LocalDestinationError), "no grant is offered");
+      return true;
+    }, url);
+    assert.deepEqual(urls, []);
+  }
 });

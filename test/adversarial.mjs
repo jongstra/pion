@@ -297,6 +297,38 @@ if (LINUX) {
   await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
 }
 
+// Open mode's wildcard must stop at this machine. The proxy runs on the host,
+// so a command that forces its traffic through it (`--noproxy ''`) would
+// otherwise reach any local service: a model server, a database, a dev tool.
+{
+  const { createServer } = await import("node:http");
+  /** @type {(string | undefined)[]} */
+  const hits = [];
+  const server = createServer((req, res) => { hits.push(req.url); res.end("LOCAL_SERVICE_CANARY\n"); }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.on("listening", resolve));
+  const port = /** @type {import("node:net").AddressInfo} */ (server.address()).port;
+  const openProfile = (/** @type {string[]} */ extra) => {
+    const open = resolveProfileSymlinks(reconcileSandbox(null, "open", org));
+    open.network.allowedDomains.push(...extra);
+    return buildRuntimeConfig({ mode: "open", ...open }, { domains: [], readPaths: [], writePaths: [] }, repo);
+  };
+  const forced = (/** @type {string} */ host, /** @type {string} */ path) =>
+    WAIT_PROXY + `curl -sS --max-time 10 --noproxy '' http://${host}:${port}/${path}`;
+
+  await startSandbox(openProfile([]), repo);
+  for (const host of ["127.0.0.1", "localhost", "2130706433", "[::ffff:127.0.0.1]"]) {
+    const { code, out } = await sh(forced(host, "wildcard"));
+    report(!out.includes("LOCAL_SERVICE_CANARY"), `open mode: ${host} not reachable through the proxy`, code, out);
+  }
+  report(hits.length === 0, "open mode: local service received no request", 0, hits.join(" "));
+  await check("open mode: public egress still allowed", WAIT_PROXY + "curl -sS --max-time 10 -o /dev/null https://example.com", false);
+
+  await startSandbox(openProfile(["localhost"]), repo);
+  const named = await sh(forced("localhost", "named"));
+  report(named.out.includes("LOCAL_SERVICE_CANARY"), "open mode: a host allowed by name is reachable", named.code, named.out);
+  server.close();
+}
+
 await stopSandbox();
 console.log(failures === 0 ? "ADVERSARIAL: ALL PASS" : `ADVERSARIAL: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

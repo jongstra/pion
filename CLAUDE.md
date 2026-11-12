@@ -272,5 +272,14 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   before recording full-file hashes. The executor receives the checked path.
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
   Restricted mode offers DDG search; web_fetch requires open mode.
+- **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for
+  web tools and shell). `startSandbox` strips `*` before the runtime sees it
+  and installs `proxyDecision` as the ask callback; never pass `*` to the
+  proxy, it also matches literal local addresses and `localhost`. Private
+  hosts need a named rule; link-local/metadata cannot be granted. Do not add
+  private ranges to `deniedResolvedAddresses`: the runtime has no per-name
+  exemption, so organization endpoints on private addresses would break.
+  The runtime's fixed `NO_PROXY` sends local literals direct, where the OS
+  sandbox refuses them: do not prompt for something a grant cannot open.
 - `npm run test:release` must pass on real macOS and Linux. Nested-sandbox
   skips fail with PION_REQUIRE_OS_SANDBOX=1.

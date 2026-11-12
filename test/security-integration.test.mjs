@@ -228,6 +228,50 @@ test('literal policy filenames reach the runtime unchanged during refresh', asyn
   } finally { writeFileSync(path, original); await start(); }
 });
 
+// Open mode's wildcard stops at this machine and private networks. The user
+// decides: web_fetch asks through the same dialog as any other domain.
+test('open-mode web_fetch asks before reaching a local address; shell commands never prompt for one', async () => {
+  const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
+  const input = { url: 'http://localhost:1234/v1/models' };
+  const original = globalThis.fetch, hadUI = ctx.hasUI;
+  let requests = 0, prompts = 0, choice = 'Abort', shown = '';
+  globalThis.fetch = async () => { requests++; return new Response('local page'); };
+  ctx.hasUI = true;
+  ctx.ui.select = async text => { prompts++; shown = text; return choice; };
+  const policyFile = join(cwd, '.pi/policy.json'), policyBefore = readFileSync(policyFile, 'utf8');
+  try {
+    writeFileSync(policyFile, '{}');
+    applyMode(cwd, 'open');
+    await assert.rejects(() => fetchTool.execute('test', input, undefined, undefined, ctx), /Pion:.*localhost.*not approved/s);
+    assert.equal(prompts, 1);
+    assert.match(shown, /localhost/);
+    assert.match(shown, /this machine or a private network/);
+    assert.equal(requests, 0, 'a declined prompt sends nothing');
+
+    assert.equal(await call('bash', { command: 'curl http://127.0.0.1:1234/ http://localhost:1234/' }), undefined);
+    assert.equal(prompts, 1, 'the OS sandbox refuses direct local connections whatever is granted');
+    const metadata = await call('bash', { command: 'curl http://169.254.169.254/latest/meta-data/' });
+    assert.match(metadata.reason, /cannot be allowed/);
+    await assert.rejects(() => fetchTool.execute('test', { url: 'http://169.254.169.254/' }, undefined, undefined, ctx), /cannot be allowed/);
+    assert.equal(prompts, 1, 'metadata addresses offer no prompt');
+
+    choice = 'Allow for this session';
+    const output = await fetchTool.execute('test', input, undefined, undefined, ctx);
+    assert.equal(output.content[0].text, 'local page');
+    assert.equal(prompts, 2);
+    assert.equal(requests, 1);
+    assert.ok(runtimeConfig.network.allowedDomains.includes('localhost'));
+    assert.ok(!runtimeConfig.network.allowedDomains.includes('*'), "the proxy is never handed open mode's wildcard");
+    await fetchTool.execute('test', input, undefined, undefined, ctx);
+    assert.equal(prompts, 2, 'a session grant is not asked for twice');
+  } finally {
+    globalThis.fetch = original; ctx.hasUI = hadUI;
+    await ext('sandbox.ts').commands.get('sandbox-revoke').handler('session domain localhost', ctx);
+    writeFileSync(policyFile, policyBefore);
+    applyMode(cwd, 'restricted');
+  }
+});
+
 test('failed reinitialization invalidates execution', async () => {
   await stopSandbox(); failInit = true;
   await assert.rejects(() => startSandbox({}), /injected/);

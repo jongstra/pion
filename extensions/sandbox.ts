@@ -6,7 +6,8 @@ import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, matchesPattern, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
-import { promptPermission, formatPermissions, policyDenial, permissionScopes } from '../lib/permissions.mjs';
+import { promptPermission, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS } from '../lib/permissions.mjs';
+import { addressClass, ipLiteral, shellHostVerdict } from '../lib/address.mjs';
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
@@ -41,6 +42,8 @@ export default function (pi: ExtensionAPI) {
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
       : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : config.filesystem.denyWrite);
     if (denied) return policyDenial(kind, target);
+    const literal = kind === 'domain' ? ipLiteral(target) : undefined;
+    if (literal && addressClass(literal) === 'blocked') return `${target} ${BLOCKED_ADDRESS}`;
     if (kind === 'domain' && config.mode === 'closed') {
       return `Network access to "${target}" is blocked by closed mode, which allows only organization domains. Domain exceptions are suspended. Use /mode restricted before requesting an exception.`;
     }
@@ -60,6 +63,9 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.notify(`Allowed ${kind}: ${value}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
   }
 
+  // Web tools run in their own extension; they ask for a local host through here.
+  sandboxState.grantDomain = (host, ctx, reason) => grant('domain', host, ctx, reason);
+
   pi.on('tool_call', async (event, ctx) => {
     try {
       requireSandbox();
@@ -72,6 +78,14 @@ export default function (pi: ExtensionAPI) {
           if (!allowed.some(p => domainMatches(domain, p))) {
             const failure = await grant('domain', domain, ctx);
             if (failure) throw new Error(failure);
+          } else if (allowed.includes('*')) {
+            // Open mode's wildcard covers public hosts only.
+            const verdict = await shellHostVerdict(domain, allowed.some(p => p !== '*' && domainMatches(domain, p)));
+            if (verdict === 'blocked') throw new Error(`${domain} ${BLOCKED_ADDRESS}`);
+            if (verdict === 'ask') {
+              const failure = await grant('domain', domain, ctx, LOCAL_ADDRESS_REASON);
+              if (failure) throw new Error(failure);
+            }
           }
         }
       }

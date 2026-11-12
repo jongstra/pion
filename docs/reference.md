@@ -146,12 +146,30 @@ in the request runtime, rather than using hooks whose errors Pi can swallow.
 
 Restricted mode exposes DuckDuckGo search with checked destinations and
 redirects. `web_fetch` requires open mode; explicit domain denies still apply.
-Both tools run outside the OS sandbox, so they refuse `localhost`, private
-network and cloud-metadata addresses, on the first request and on every
-redirect. A host you allow by name (`/sandbox-allow domain wiki.corp.example`
-or the organization list) is exempt; the `*` of open mode is not. The name is
-checked before the request, not pinned for it: a host that answers with a
-public address first and a private one a moment later is not caught.
+
+**Local and private addresses.** The `*` of open mode covers the public
+internet only. This machine (`localhost`, `127.0.0.1`), private networks
+(`10.x`, `172.16–31.x`, `192.168.x`) and their IPv6 equivalents need a rule
+that names the host; link-local and cloud-metadata addresses (`169.254.x`)
+cannot be allowed at all. The rule is the same for both routes:
+
+| Route | Not allowed by name | Allowed by name |
+|-------|---------------------|-----------------|
+| `web_search`, `web_fetch` (host process) | Pion asks, with the usual session / project / all-projects choice | reachable |
+| Shell, a private-network *name* (`wiki.corp.example`) | Pion asks before the command runs | reachable through the proxy |
+| Shell, `localhost` or a literal local address | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`); direct connections are refused by the OS sandbox in every mode |
+
+The sandbox proxy is never handed `*`. It puts every host that no named rule
+covers to Pion, which admits public hosts and refuses the rest with the
+`/sandbox-allow domain <host>` command in the reason. A grant is by host name
+and applies to every port and to both routes.
+
+Limits: for a name, Pion checks the addresses it resolves to before the
+request and does not pin them, so a host that answers with a public address
+first and a private one a moment later is not caught on private ranges.
+Loopback, link-local and metadata answers are pinned and refused by the
+sandbox runtime for shell traffic; web tools have no such second check.
+
 Web requests time out and responses are bounded. Model requests and discovery
 reject redirects entirely, so an approved endpoint cannot forward a prompt to
 another destination.

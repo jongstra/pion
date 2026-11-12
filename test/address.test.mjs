@@ -1,0 +1,72 @@
+// One rule for "is this destination on the public internet", shared by the web
+// tools (host process) and the sandbox proxy that carries shell traffic.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { addressClass, hostClass, proxyDecision, shellHostVerdict } from "../lib/address.mjs";
+
+/** @param {Record<string, string[]>} table */
+const resolver = (table) => async (/** @type {string} */ host) => table[host] ?? [];
+
+test("addressClass separates public, private and never-allowed addresses", () => {
+  for (const ip of ["93.184.216.34", "8.8.8.8", "172.32.0.1", "2606:4700:4700::1111"]) {
+    assert.equal(addressClass(ip), "public", ip);
+  }
+  for (const ip of [
+    "127.0.0.1", "127.8.9.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.10", "100.64.0.1", "198.18.0.1",
+    "::1", "::", "fc00::1", "fd12:3456::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "not-an-address",
+  ]) {
+    assert.equal(addressClass(ip), "private", ip);
+  }
+  // Link-local carries cloud metadata services; nothing should ask for these.
+  for (const ip of ["169.254.169.254", "169.254.0.1", "fe80::1", "fd00:ec2::254", "::ffff:169.254.169.254", "224.0.0.1", "255.255.255.255", "ff02::1"]) {
+    assert.equal(addressClass(ip), "blocked", ip);
+  }
+});
+
+test("hostClass reads literals in every spelling and resolves names to their worst address", async () => {
+  const lookup = resolver({ "public.example": ["93.184.216.34"], "intranet.example": ["10.0.0.5"],
+    "mixed.example": ["93.184.216.34", "127.0.0.1"], "meta.example": ["10.0.0.5", "169.254.169.254"] });
+  for (const [host, expected] of [
+    ["93.184.216.34", "public"], ["public.example", "public"],
+    ["127.0.0.1", "private"], ["2130706433", "private"], ["0x7f.1", "private"], ["127.1", "private"], ["[::1]", "private"], ["::1", "private"],
+    ["localhost", "private"], ["LOCALHOST", "private"], ["app.localhost", "private"], ["intranet.example", "private"], ["mixed.example", "private"],
+    ["169.254.169.254", "blocked"], ["2852039166", "blocked"], ["meta.example", "blocked"],
+    ["nowhere.example", "unresolved"],
+  ]) {
+    assert.equal(await hostClass(host, lookup), expected, host);
+  }
+});
+
+test("the proxy lets a wildcard reach public hosts only", async () => {
+  const lookup = resolver({ "public.example": ["93.184.216.34"], "intranet.example": ["10.0.0.5"] });
+  assert.equal(await proxyDecision("public.example", true, lookup), true);
+  assert.equal(await proxyDecision("93.184.216.34", true, lookup), true);
+  for (const host of ["127.0.0.1", "localhost", "2130706433", "::1", "10.0.0.5", "intranet.example", "169.254.169.254", "nowhere.example"]) {
+    const answer = await proxyDecision(host, true, lookup);
+    assert.notEqual(answer, true, host);
+    assert.equal(/** @type {{allow: boolean}} */ (answer).allow, false, host);
+  }
+  const local = /** @type {{reason: string}} */ (await proxyDecision("localhost", true, lookup));
+  assert.match(local.reason, /sandbox-allow domain localhost/);
+  const meta = /** @type {{reason: string}} */ (await proxyDecision("169.254.169.254", true, lookup));
+  assert.doesNotMatch(meta.reason, /sandbox-allow/, "never-allowed addresses offer no grant");
+});
+
+test("without a wildcard the proxy refuses every host that reaches it", async () => {
+  const lookup = resolver({ "public.example": ["93.184.216.34"] });
+  const answer = /** @type {{allow: boolean, reason: string}} */ (await proxyDecision("public.example", false, lookup));
+  assert.equal(answer.allow, false);
+  assert.match(answer.reason, /not on the allow list/);
+});
+
+test("a shell command prompts for private names, not for addresses a grant cannot open", async () => {
+  const lookup = resolver({ "public.example": ["93.184.216.34"], "wiki.corp.example": ["10.0.0.5"], "meta.example": ["169.254.169.254"] });
+  for (const [host, named, expected] of /** @type {[string, boolean, string][]} */ ([
+    ["public.example", false, "ok"], ["nowhere.example", false, "ok"],
+    ["wiki.corp.example", false, "ask"], ["wiki.corp.example", true, "ok"],
+    ["127.0.0.1", false, "direct"], ["localhost", false, "direct"], ["10.0.0.5", false, "direct"], ["localhost", true, "ok"],
+    ["169.254.169.254", false, "blocked"], ["169.254.169.254", true, "blocked"], ["meta.example", false, "blocked"],
+  ])) {
+    assert.equal(await shellHostVerdict(host, named, lookup), expected, `${host} named=${named}`);
+  }
+});

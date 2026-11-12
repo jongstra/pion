@@ -97,3 +97,27 @@ test('a failed startup command leaves tools blocked, records the reason and clea
   await startSandbox(config);
   assert.equal(sandboxState.ready, true);
 });
+
+test("the proxy never receives open mode's wildcard; it asks Pion about unlisted hosts instead", async () => {
+  await stopSandbox();
+  /** @type {any[]} */
+  const seen = [];
+  /** @type {(request: {host: string, port: number}) => Promise<unknown>} */
+  let ask = async () => undefined;
+  sandboxManager.initialize = async (config, callback) => { seen.push(config); ask = /** @type {any} */ (callback); };
+  sandboxManager.updateConfig = config => { seen.push(config); };
+  sandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'exit 0'], env: {} });
+  const config = (/** @type {string[]} */ allowedDomains) =>
+    ({ network: { allowedDomains, deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] } });
+
+  await startSandbox(config(['llm.internal', '*']));
+  assert.deepEqual(seen.at(-1).network.allowedDomains, ['llm.internal']);
+  assert.equal(await ask({ host: '93.184.216.34', port: 443 }), true, 'open mode reaches public hosts');
+  assert.notEqual(await ask({ host: '127.0.0.1', port: 1234 }), true, 'but not this machine');
+  assert.notEqual(await ask({ host: 'localhost', port: 1234 }), true);
+
+  await startSandbox(config(['llm.internal']));
+  assert.deepEqual(seen.at(-1).network.allowedDomains, ['llm.internal']);
+  assert.notEqual(await ask({ host: '93.184.216.34', port: 443 }), true, 'leaving open mode closes the wildcard at once');
+  await stopSandbox();
+});
