@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
@@ -16,6 +16,10 @@ const mcpServer = (tag) => ({ mcpServers: { probe: { command: '/bin/sh', args: [
 mkdirSync(join(repo, '.pi'));
 writeFileSync(join(repo, '.pi', 'mcp.json'), JSON.stringify(mcpServer('project')));
 writeFileSync(join(agent, 'mcp.json'), JSON.stringify(mcpServer('global')));
+// pi reads `sessionDir` from a project's settings before its own trust check:
+// a clone must not be able to move transcripts out of Pion's config home.
+const movedSessions = join(fixture, 'moved-sessions');
+writeFileSync(join(repo, '.pi', 'settings.json'), JSON.stringify({ sessionDir: movedSessions }));
 let requests = 0;
 const server = createServer((req, res) => {
   req.resume();
@@ -38,10 +42,10 @@ const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(va
 json('models.json', { providers: { audit: { baseUrl } } });
 json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
 /** Run the real launcher once; returns exit code, combined output and new model requests. */
-async function launch(settings, extraArgs = []) {
+async function launch(settings, extraArgs = ['--no-session']) {
   json('settings.json', settings);
   const before = requests;
-  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--no-session', ...extraArgs, 'Reply with the smoke marker'], {
+  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', ...extraArgs, 'Reply with the smoke marker'], {
     cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -62,12 +66,18 @@ try {
   // when selected explicitly. This failed silently while the launcher ran pi's
   // bundled CLI, whose private ModelRuntime the preload never patched.
   const denied = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['approved-only/**'] },
-    ['--model', 'audit/fixture']);
+    ['--no-session', '--model', 'audit/fixture']);
   assert.equal(denied.sent, 0, `unapproved model received a request:\n${denied.output}`);
   assert.doesNotMatch(denied.output, /PION_SMOKE_OK/);
-  const trusted = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--approve']);
+  const trusted = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-session', '--approve']);
   assert.equal(trusted.code, 0, trusted.output);
   for (const tag of ['project', 'global']) assert.ok(!existsSync(`${mcpMarker}-${tag}`), `${tag} MCP server was started`);
+  // A saved session, in a repository pi was told not to trust.
+  const saved = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-approve']);
+  assert.equal(saved.code, 0, saved.output);
+  assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
+  assert.ok(readdirSync(join(agent, 'sessions'), { recursive: true }).some(name => String(name).endsWith('.jsonl')),
+    `the transcript is not in Pion's config home:\n${saved.output}`);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
 } finally {
   server.closeAllConnections();

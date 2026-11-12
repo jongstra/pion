@@ -223,6 +223,18 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
   asserts an unapproved model gets zero requests. Patching a class from the
   modular tree only works when pi runs from that same tree.
+- **The launcher pins the session folder against the repository**
+  (`lib/session-folder.mjs`). pi builds its first settings manager without
+  the "not trusted" flag and takes `sessionDir` from it, so a project's
+  `.pi/settings.json` decided where transcripts go even after "do not trust".
+  When that file has a `sessionDir` key (read as pi reads it: BOM stripped, a
+  file that does not parse counts as empty), the launcher sets pi's own
+  `PI_CODING_AGENT_SESSION_DIR` to the user's global `sessionDir`, else to
+  pi's default folder for the project. Only then: an explicit session folder
+  makes pi list that folder alone under "all projects". The default-folder
+  formula is pi's; `test/session-folder.test.mjs` compares the two, and
+  `test/launcher-acceptance.mjs` shows with the real pi that a transcript
+  stays in the config home. Recheck both on a pi bump.
 - The mandatory `lib/runtime.mjs` preload filters the pinned ModelRuntime and
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;

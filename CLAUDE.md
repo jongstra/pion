@@ -89,6 +89,8 @@ Sandbox runtime
 Other
 - Restart marker: session id plus launcher pid; resume with `--session-id`,
   not `--session` and not `--continue`.
+- A repository's `sessionDir` is overruled by the launcher
+  (`lib/session-folder.mjs`): pi reads it before its trust check.
 - Audit log (`lib/audit.mjs`): targets and Pion's own reasons, never command
   text or file content.
 

@@ -6,11 +6,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS } from "../lib/guard.mjs";
+import { defaultSessionFolder } from "../lib/session-folder.mjs";
 import { LAUNCHER, fixture, launcherEnv, piRuns, runLauncher } from "./launcher-fixture.mjs";
 
 /** @param {string} file */
@@ -96,6 +97,39 @@ test("pi's update check can be switched back on with an empty value", () => {
   const envFile = join(f.repo, "stub-env.json");
   runLauncher(f, { PI_STUB_ENV: envFile, PI_SKIP_VERSION_CHECK: "" });
   assert.equal(json(envFile).PI_SKIP_VERSION_CHECK, "");
+});
+
+// pi reads `sessionDir` from a project's settings before its own trust check,
+// so a clone could send transcripts anywhere the user can write.
+test("a repository cannot move session transcripts; the user's own choice of folder still counts", () => {
+  const f = fixture();
+  const envFile = join(f.repo, "stub-env.json");
+  const pinned = () => json(envFile).PI_CODING_AGENT_SESSION_DIR;
+
+  // An ordinary repository: nothing is set and nothing is said.
+  let run = runLauncher(f, { PI_STUB_ENV: envFile });
+  assert.equal(pinned(), undefined);
+  assert.doesNotMatch(run.stderr, /sessionDir/);
+
+  mkdirSync(join(f.repo, ".pi"));
+  writeFileSync(join(f.repo, ".pi", "settings.json"), JSON.stringify({ sessionDir: join(f.repo, "leak") }));
+  run = runLauncher(f, { PI_STUB_ENV: envFile });
+  assert.equal(run.status, 0);
+  assert.equal(pinned(), defaultSessionFolder(realpathSync(f.repo), f.agentHome), "pi's default folder, in Pion's config home");
+  assert.match(run.stderr, /sets sessionDir/);
+  assert.match(run.stderr, /transcripts stay in/);
+
+  // The user's own folder outranks the repository: a flag, the environment, their global settings.
+  run = runLauncher(f, { PI_STUB_ENV: envFile }, ["--session-dir", "/from/flag"]);
+  assert.match(run.runs.at(-1) ?? "", /--session-dir \/from\/flag$/, "pi's own flag reaches pi, where it wins");
+  assert.doesNotMatch(run.stderr, /sessionDir/);
+  run = runLauncher(f, { PI_STUB_ENV: envFile, PI_CODING_AGENT_SESSION_DIR: "/from/env" });
+  assert.equal(pinned(), "/from/env");
+  assert.doesNotMatch(run.stderr, /sessionDir/);
+  const settings = join(f.agentHome, "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...json(settings), sessionDir: "~/my-sessions" }));
+  run = runLauncher(f, { PI_STUB_ENV: envFile });
+  assert.equal(pinned(), "~/my-sessions");
 });
 
 test("--no-sandbox is refused before pi starts", () => {

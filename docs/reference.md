@@ -654,6 +654,15 @@ never auto-discovered — a cloned repo cannot smuggle unsandboxed extension
 code into the harness, and nothing you install into plain `pi` can leak
 websearch into closed mode.
 
+A repository cannot move your session transcripts either. pi reads the
+`sessionDir` setting from a project's `.pi/settings.json` before its own
+trust check, so the launcher overrules it. Transcripts stay in the folder you
+chose yourself (`sessionDir` in `~/.pion/agent/settings.json`, the
+`PI_CODING_AGENT_SESSION_DIR` variable, or `--session-dir`), and otherwise in
+`~/.pion/agent/sessions`. Pion prints a note at start when it does this. In
+such a repository pi's "resume from any project" list shows that project's
+sessions only.
+
 ### Guardrails against agent mistakes
 
 Two tool-level guards, adapted from
