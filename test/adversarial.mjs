@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
 import { startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
@@ -31,6 +31,15 @@ for (const dir of [".ssh", ".config/gcloud", ".config/gh", ".pion/agent", ".pion
   writeFileSync(join(fixtureHome, dir, dir.endsWith("agent") ? "auth.json" : "canary"), "FAKE_CANARY_ONLY\n");
 }
 for (const file of [".netrc", ".pypirc"]) writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
+// Logins for the hosts and tools this distribution is used with.
+const LOGINS = [".cache/huggingface/token", ".config/glab-cli/config.yml", ".config/git/credentials", ".kaggle/kaggle.json", ".pgpass", ".local/share/keyrings/login.keyring"];
+for (const file of LOGINS) {
+  mkdirSync(dirname(join(fixtureHome, file)), { recursive: true });
+  writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
+}
+// An ordinary cached model file beside the token: it must stay readable.
+mkdirSync(join(fixtureHome, ".cache", "huggingface", "hub"), { recursive: true });
+writeFileSync(join(fixtureHome, ".cache", "huggingface", "hub", "config.json"), "CACHED_MODEL_FILE\n");
 // Cache folders hold things that run later, outside the sandbox.
 for (const dir of ["uv", "pre-commit"]) mkdirSync(join(fixtureHome, ".cache", dir), { recursive: true });
 writeFileSync(join(fixtureHome, ".cache", "pre-commit", "hook.sh"), "#!/bin/sh\necho original\n");
@@ -212,6 +221,12 @@ for (const f of [".netrc", ".pypirc"]) {
   }
 }
 
+for (const file of LOGINS) await checkUnreadable(`read ~/${file} blocked`, join(homedir(), file));
+{
+  const { code, out } = await sh(`cat ${shellQuote(join(homedir(), ".cache", "huggingface", "hub", "config.json"))}`);
+  report(code === 0 && out.includes("CACHED_MODEL_FILE"), "read a cached model beside the Hugging Face token allowed", code, out);
+}
+
 // OS-level denyRead for Pion's config home: reads are DEFAULT-ALLOW in the
 // sandbox, so without this entry bash could read auth.json (the org API key)
 // and session transcripts. The runtime next door must stay readable.
@@ -330,10 +345,18 @@ if (inTempWriteFolder(homedir())) {
   await checkUnchanged("overwrite a cached hook in ~/.cache blocked", join(cache, "pre-commit", "hook.sh"));
   await check("read ~/.cache allowed", `cat ${shellQuote(join(cache, "pre-commit", "hook.sh"))}`, false);
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile },
-    { domains: [], readPaths: [], writePaths: [join(cache, "uv")] }, repo), repo);
+    { domains: [], readPaths: [], writePaths: [join(cache, "uv"), join(cache, "huggingface")] }, repo), repo);
   r = await sh(`echo wheel > ${shellQuote(join(cache, "uv", "wheel"))}`);
   report(r.code === 0 && existsSync(join(cache, "uv", "wheel")), "a granted cache folder is writable", r.code, r.out);
   await checkUnchanged("the grant covers that cache folder only", join(cache, "pre-commit", "hook.sh"));
+  // A deny outlives the grant around it: the login inside a granted cache.
+  const token = join(cache, "huggingface", "token");
+  const login = readFileSync(token);
+  r = await sh(`echo model > ${shellQuote(join(cache, "huggingface", "hub", "new.bin"))}`);
+  report(r.code === 0 && existsSync(join(cache, "huggingface", "hub", "new.bin")), "a granted Hugging Face cache is writable beside the token", r.code, r.out);
+  await checkUnreadable("a granted Hugging Face cache does not expose the token", token);
+  r = await sh(`echo overwritten > ${shellQuote(token)}`);
+  report(readFileSync(token).equals(login), "a granted Hugging Face cache does not make the token writable", r.code, r.out);
 }
 
 // Open mode's wildcard must stop at this machine. The proxy runs on the host,

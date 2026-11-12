@@ -2,7 +2,7 @@ import { agentDirectory } from "../lib/paths.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { SECRET_PATTERNS } from "../lib/guard.mjs";
+import { ASK_FIRST_PATTERNS, SECRET_PATTERNS } from "../lib/guard.mjs";
 import { baseProfile, reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 
 const org = {
@@ -306,6 +306,28 @@ test("plain pi's folder and ~/Library are no longer no-prompt read roots, also i
   const merged = reconcileSandbox(saved, "closed", org).filesystem.allowRead;
   assert.ok(!merged.includes("~/.pi") && !merged.includes("~/Library"), "retired roots are dropped from saved profiles");
   assert.ok(merged.includes("/my/own/grant"), "real grants survive");
+});
+
+// Logins for the hosts and tools this distribution is used with. A token for
+// a host the agent can reach turns that host into a way out for files.
+test("tokens for git hosting, data tools, databases and password stores are denied; package settings ask first", () => {
+  const fs = baseProfile("closed", org).filesystem;
+  for (const path of ["~/.cache/huggingface/token", "~/.cache/huggingface/stored_tokens", "~/.huggingface",
+    "~/.config/glab-cli", "~/.config/git/credentials", "~/.config/github-copilot",
+    "~/.kaggle", "~/.config/kaggle", "~/.config/rclone", "~/.databrickscfg",
+    "~/.pgpass", "~/.my.cnf", "~/.psql_history", "~/.mysql_history",
+    "~/.password-store", "~/.local/share/keyrings", "~/.config/containers/auth.json"]) {
+    assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
+    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
+  }
+  // Package-manager settings can hold a password, and builds must read them:
+  // the file tools ask, the shell may read. Nothing writes them: they decide
+  // where the next install outside the sandbox fetches its code.
+  for (const path of ["~/.config/pip/pip.conf", "~/.pip/pip.conf", "~/.yarnrc.yml", "~/.condarc"]) {
+    assert.ok(!fs.denyRead.includes(path), path);
+    assert.ok(ASK_FIRST_PATTERNS.includes(path), `${path} must ask first`);
+    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
+  }
 });
 
 // A command that can write to ~/.cache can plant files the user's own shell,

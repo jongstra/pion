@@ -162,6 +162,15 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   home becomes an unreadable placeholder and git aborts on it, so
   `agentEnvironment` sets `GIT_CONFIG_GLOBAL` to the global config that exists
   (or `/dev/null`); the project/repo root also goes in `git.safeDirectories`.
+- **A denied file must not break the tool that owns it.** Same shape as the
+  git case above: the Hugging Face library catches only "file not found" when
+  it reads its token, so a denied `~/.cache/huggingface/token` raised
+  `PermissionError` on every hub call (seen with huggingface_hub 2.4.0 on
+  macOS; on Linux a missing token inside a granted cache folder becomes an
+  unreadable placeholder). `agentEnvironment` therefore sets
+  `HF_TOKEN_PATH=/dev/null`: the library reads "not logged in". When adding a
+  credential file to `CREDENTIAL_PATHS`, check what its tool does on an
+  unreadable file.
 - Review sandbox-runtime defaults on every bump. `NETWORK_OFF_BY_POLICY`
   in `lib/profiles.mjs` forces unwanted network conveniences off in every mode.
 

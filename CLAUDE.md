@@ -55,6 +55,8 @@ Authorization
   session exceptions without deleting them.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
   (`lib/guard.mjs`), never both. Ask-first files are readable from the shell.
+- A denied credential file must not break its tool: `agentEnvironment` sets
+  `HF_TOKEN_PATH=/dev/null` for that reason. Check this for every new path.
 - `buildRuntimeConfig` passes no grant as a read exception (only `ENV_TEMPLATES`).
 
 Profiles

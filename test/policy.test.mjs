@@ -25,8 +25,18 @@ test('agent environment excludes credentials and interpreter startup hooks', () 
   assert.deepEqual(Object.keys(agentEnvironment({ HOME: '/fixture', PATH: '/usr/bin',
     AWS_SECRET_ACCESS_KEY: 'fake', CUSTOM_API_KEY: 'fake', BASH_ENV: '/evil',
     NODE_OPTIONS: '--import=evil', PYTHONPATH: '/evil', DYLD_INSERT_LIBRARIES: '/evil' }))
-    .filter(k => k !== 'NODE_USE_ENV_PROXY' && k !== 'GIT_CONFIG_GLOBAL').sort(), ['HOME', 'PATH']);
+    .filter(k => !['NODE_USE_ENV_PROXY', 'GIT_CONFIG_GLOBAL', 'HF_TOKEN_PATH'].includes(k)).sort(), ['HOME', 'PATH']);
   assert.equal(shellQuote("literal'$(echo bad)"), "'literal'\\''$(echo bad)'");
+});
+
+// The Hugging Face library stops with an error when its token file exists but
+// cannot be read, and Pion denies that file. Commands get an empty one instead.
+test('commands run without a Hugging Face login, whatever the host has set', () => {
+  const env = agentEnvironment({ HOME: '/fixture', HF_TOKEN: 'hf_fake', HUGGING_FACE_HUB_TOKEN: 'hf_fake',
+    HF_TOKEN_PATH: '/fixture/.cache/huggingface/token' });
+  assert.equal(env.HF_TOKEN_PATH, '/dev/null');
+  assert.equal('HF_TOKEN' in env, false);
+  assert.equal('HUGGING_FACE_HUB_TOKEN' in env, false);
 });
 
 // Linux CI: an absent, write-protected ~/.gitconfig under a writable home is an

@@ -574,10 +574,11 @@ Explicit `denyRead` and `denyWrite` rules are hard denials across the file
 tools and shell policy. A permission prompt cannot override them. This includes
 `.env`, protected credential directories, Pion configuration and custom denials.
 
-Other secret-looking paths (`~/.npmrc`, `~/.m2/settings.xml`,
-`~/.gradle/gradle.properties` and key files outside denied regions) require
-confirmation for direct file-tool access. Builds must read those settings
-files, so the shell can. Grants are per path
+Other secret-looking paths require confirmation for direct file-tool access:
+package and build settings that can hold a password (`~/.npmrc`,
+`~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.config/pip/pip.conf`,
+`~/.pip/pip.conf`, `~/.yarnrc.yml`, `~/.condarc`) and key files outside denied
+regions. Builds must read those settings files, so the shell can. Grants are per path
 and per tool, remain in memory, and reset when Pion exits. Without a UI, access
 is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
 in `.pi/policy.json` or the machine-wide policy file, makes these checks
@@ -950,7 +951,10 @@ home credential stores in `CREDENTIAL_PATHS` (`lib/guard.mjs`):
 | Kind | Paths |
 |---|---|
 | Keys and cloud | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.config/op`, `~/.vault-token`, `~/.terraform.d/credentials.tfrc.json` |
-| Git and registries | `~/.git-credentials`, `~/.config/gh`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.gem/credentials` |
+| Git and registries | `~/.git-credentials`, `~/.config/git/credentials`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/github-copilot`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.gem/credentials`, `~/.config/containers/auth.json` |
+| Data tools | `~/.cache/huggingface/token`, `~/.cache/huggingface/stored_tokens`, `~/.huggingface`, `~/.kaggle`, `~/.config/kaggle`, `~/.config/rclone`, `~/.databrickscfg` |
+| Databases | `~/.pgpass`, `~/.my.cnf`, `~/.psql_history`, `~/.mysql_history` |
+| Password stores | `~/.password-store`, `~/.local/share/keyrings` |
 | Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
 | Coding agents | `~/.pion/agent`, `~/.pi/agent`, `~/.claude`, `~/.codex`, `~/.gemini` |
 | Keychains and browsers | `~/Library/Keychains`, `~/Library/Cookies`, Chrome and Firefox profile folders |
@@ -959,7 +963,17 @@ The same paths are write-denied: a read denial alone does not stop writes on
 macOS, so a home write grant could otherwise append to
 `~/.ssh/authorized_keys`. A home write grant also cannot reach files that run
 code later: shell start-up files, `~/Library/LaunchAgents`, systemd user units,
-`~/.local/bin` and `~/.npmrc`. `/sandbox` prints the full lists.
+`~/.local/bin`, and the package settings that decide where an install fetches
+its code (`~/.npmrc`, pip's `pip.conf`, `~/.yarnrc.yml`, `~/.condarc`).
+`/sandbox` prints the full lists.
+
+**No Hugging Face login inside Pion.** The token file is denied, and commands
+are pointed at an empty one (`HF_TOKEN_PATH=/dev/null`), because the library
+stops with an error on a token file it cannot read. Public models download as
+usual once the cache folder is allowed (see "Where commands may write");
+gated or private ones fail in Pion, so fetch those yourself. The reason:
+`huggingface.co` is reachable in restricted mode, and a token would let a
+misled agent upload files as you.
 
 Anything not listed (a company-specific credentials folder, for example) is
 readable from bash; add it to `denyRead` in `~/.pion/agent/sandbox.json`. The `*.pem`/`*.key`-style name patterns are deliberately

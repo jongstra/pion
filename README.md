@@ -242,6 +242,9 @@ Running inside a dev container instead? See
   commands may write in the project and `/tmp` only. Pion asks whether to
   allow that one cache folder; answer "Allow for all projects" and the agent
   runs the command again. Or allow it yourself: `/sandbox-allow write ~/.cache/uv`.
+- **A gated or private Hugging Face model fails to download** — the agent has
+  no Hugging Face login on purpose. Download it yourself in a normal
+  terminal; public models work inside Pion.
 - **No models in `/model`** — make sure the LM Studio server is running and
   restart Pion; `/doctor` says whether the endpoint was reachable.
 
