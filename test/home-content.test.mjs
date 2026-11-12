@@ -52,6 +52,16 @@ test('links are not denied themselves', () => {
   assert.deepEqual(denies(tree, []), [`${home}/Documents`]);
 });
 
+// A deny rule with `*` in it is a wildcard: `~/*` would close everything,
+// the project included. Such an entry is left out, and Pion says so.
+test('an entry with * in its name is not turned into a rule', () => {
+  const tree = { [home]: ['Documents', '*', 'draft*.txt'] };
+  /** @type {string[]} */ const notices = [];
+  assert.deepEqual(denies(tree, [], { onNotice: (/** @type {string} */ m) => notices.push(m) }), [`${home}/Documents`]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /stays readable/);
+});
+
 test('folders outside the home folder never matter', () => {
   const tree = { [home]: ['Documents'] };
   assert.deepEqual(denies(tree, ['/srv/project', '/tmp']), [`${home}/Documents`]);
