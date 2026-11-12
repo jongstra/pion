@@ -968,7 +968,7 @@ and `.env.*` files, and these credential stores:
 | Password stores | `~/.password-store`, `~/.local/share/keyrings` |
 | Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
 | Coding agents | `~/.pion/agent`, `~/.pi/agent`, `~/.claude`, `~/.codex`, `~/.gemini` |
-| Keychains and browsers | `~/Library/Keychains`, `~/Library/Cookies`, Chrome and Firefox profile folders |
+| Keychains, browsers and mail | `~/Library/Keychains`, `~/Library/Cookies`, the profile folders of Chrome, Chromium, Firefox, Safari, Brave, Edge and Arc, and of Thunderbird |
 
 The same paths are write-denied, so a write grant for the home folder cannot
 append to `~/.ssh/authorized_keys`. Such a grant cannot reach files that run
@@ -1060,9 +1060,9 @@ running session keeps part of what it loaded at start.
 **Leftovers from older versions.** Mode and grants used to live in the
 repository, as `.pi/pion.json` and `.pi/sandbox.json`. Pion ignores those
 files now and says so once per project; delete them when convenient. Older
-versions also wrote `packages` entries into `.pi/settings.json`. Pion no
-longer reads or cleans that file; plain pi still loads what it lists, so
-remove the entries by hand if you use plain pi in that project. Moving or
+versions also wrote `packages` entries into `.pi/settings.json`. Pion takes
+nothing from that file and no longer cleans it; plain pi still loads what it
+lists, so remove the entries by hand if you use plain pi in that project. Moving or
 renaming a project folder starts it fresh: its mode and grants are stored by
 path.
 

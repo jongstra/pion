@@ -20,8 +20,9 @@ Each rule below is one line. **Its reason and details are in
   `~/.pion/agent/policy.json` and `/etc/pion/policy.json` (`readPolicy`); the
   stricter value wins.
 - **A repository cannot configure Pion or pi.** `.pi/policy.json` is the only
-  repository file Pion reads; pi runs with `--no-approve`, and `--approve` is
-  refused. Pion never writes inside a repository's `.pi/` or creates one.
+  repository file Pion takes settings from; pi runs with `--no-approve`, and
+  `--approve` is refused. Pion never writes inside a repository's `.pi/` or
+  creates one.
 - **Launcher:** `lib/launcher.mjs`; `bin/pion` is a shim whose inline program
   must stay ES5 without single quotes. It runs pi's modular `dist/cli.js`
   (never `.bin/pi`) with the `lib/runtime.mjs` preload, `--no-extensions`,

@@ -316,7 +316,12 @@ test("tokens for git hosting, data tools, databases and password stores are deni
     "~/.config/glab-cli", "~/.config/git/credentials", "~/.config/github-copilot",
     "~/.kaggle", "~/.config/kaggle", "~/.config/rclone", "~/.databrickscfg",
     "~/.pgpass", "~/.my.cnf", "~/.psql_history", "~/.mysql_history",
-    "~/.password-store", "~/.local/share/keyrings", "~/.config/containers/auth.json"]) {
+    "~/.password-store", "~/.local/share/keyrings", "~/.config/containers/auth.json",
+    // Browser and mail profiles: saved logins, session cookies, mail.
+    "~/Library/Safari", "~/Library/Application Support/BraveSoftware", "~/Library/Application Support/Microsoft Edge",
+    "~/Library/Application Support/Arc", "~/Library/Application Support/Chromium", "~/Library/Thunderbird",
+    "~/.config/BraveSoftware", "~/.config/microsoft-edge", "~/.thunderbird",
+    "~/snap/firefox", "~/snap/chromium", "~/snap/thunderbird"]) {
     assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
     assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
   }

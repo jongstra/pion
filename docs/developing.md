@@ -299,9 +299,10 @@ that cannot start is a failure, not a skip.
   the external editor runs on the host. `AGENTS.md` is still read (project
   content), the user's `~/.agents/skills` and Pion's own package resources
   still load; `test/launcher-acceptance.mjs` shows all of this with the real
-  pi. The only repository file Pion itself reads is `.pi/policy.json`
-  (tighten-only), and Pion never writes inside a repository's `.pi/`: its
-  state lives in the config home.
+  pi. The only repository file Pion takes settings from is `.pi/policy.json`
+  (tighten-only). The launcher also looks for a `sessionDir` key in
+  `.pi/settings.json`, only to overrule it. Pion never writes inside a
+  repository's `.pi/`: its state lives in the config home.
   Because nothing else in `.pi/` counts, and nothing at all in a project's
   `.agents/`, a missing one needs no protection from being created. Linux
   could only give that with a placeholder file in the project during every

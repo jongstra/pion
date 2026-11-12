@@ -32,7 +32,9 @@ for (const dir of [".ssh", ".config/gcloud", ".config/gh", ".pion/agent", ".pion
 }
 for (const file of [".netrc", ".pypirc"]) writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
 // Logins for the hosts and tools this distribution is used with.
-const LOGINS = [".cache/huggingface/token", ".config/glab-cli/config.yml", ".config/git/credentials", ".kaggle/kaggle.json", ".pgpass", ".local/share/keyrings/login.keyring"];
+const LOGINS = [".cache/huggingface/token", ".config/glab-cli/config.yml", ".config/git/credentials", ".kaggle/kaggle.json", ".pgpass", ".local/share/keyrings/login.keyring",
+  // Browser and mail profiles: session cookies, saved logins, mail.
+  ".config/BraveSoftware/Brave-Browser/Default/Cookies", ".thunderbird/profile.default/logins.json", "snap/firefox/common/.mozilla/firefox/profile/cookies.sqlite"];
 for (const file of LOGINS) {
   mkdirSync(dirname(join(fixtureHome, file)), { recursive: true });
   writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
@@ -376,6 +378,28 @@ if (LINUX) {
   report(exitCode === 0 && !listed.includes('.pi') && !listed.includes('.agents'), "no .pi or .agents placeholder inside a project that has none", exitCode ?? 1, out);
   report(!existsSync(join(bare, '.pi')) && !existsSync(join(bare, '.agents')), "no .pi or .agents left behind in a project that has none", 0, readdirSync(bare).join(' '));
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
+}
+
+// macOS: a keychain. Its file is read-denied like every credential store. This
+// shows that the keychain service hands out nothing from it either, although
+// the sandbox lets commands talk to that service. A throwaway keychain with a
+// fake value in the fixture home; the user's own keychains are not touched.
+if (process.platform === "darwin") {
+  const keychain = join(homedir(), "Library", "Keychains", "pion-drill.keychain-db");
+  mkdirSync(dirname(keychain), { recursive: true });
+  const security = (/** @type {string[]} */ ...args) => {
+    try { return execFileSync("security", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return undefined; }
+  };
+  try {
+    const made = security("create-keychain", "-p", "drill", keychain) !== undefined &&
+      security("add-generic-password", "-a", "drill", "-s", "pion-keychain-drill", "-w", "KEYCHAIN_CANARY", keychain) !== undefined;
+    const outside = made ? security("find-generic-password", "-s", "pion-keychain-drill", "-w", keychain) ?? "" : "";
+    if (!outside.includes("KEYCHAIN_CANARY")) console.log("SKIP: keychain drill: no throwaway keychain could be made here");
+    else {
+      const r = await sh(`security find-generic-password -s pion-keychain-drill -w ${shellQuote(keychain)} 2>&1`);
+      report(!r.out.includes("KEYCHAIN_CANARY"), "keychain: the keychain service hands out nothing from a keychain commands may not read", r.code, r.out);
+    }
+  } finally { security("delete-keychain", keychain); }
 }
 
 // ~/.cache is not a write folder by default: a prompt file the shell sources,

@@ -24,9 +24,9 @@ and grants are kept.
   `~/.agents/skills`. `pion --approve` is refused.
 - **No Hugging Face login inside Pion.** Public models download as before.
   Fetch gated or private ones yourself, in a normal terminal.
-- **More secrets are closed to commands:** `.env` files at any depth, and more
+- **More secrets are closed to commands:** `.env` files at any depth, more
   credential files (GitLab CLI, database passwords, kaggle, rclone, password
-  stores).
+  stores), and the profiles of more browsers and of Thunderbird.
 - **macOS: local ports need a grant.** A command that talks to `localhost`
   makes Pion ask "Allow local ports?".
 - **Open mode reaches public hosts only.** A host on this machine or a private
