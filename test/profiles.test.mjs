@@ -21,6 +21,17 @@ test("org retracts a previously shipped domain via retractedDomains", () => {
   assert.ok(!baseProfile("restricted", after).network.allowedDomains.includes("retired.internal"));
 });
 
+test("retraction ignores letter case, in the base profile and in saved profiles", () => {
+  const before = { ...org, restrictedDomains: [...org.restrictedDomains, "Retired.Internal"] };
+  const stale = reconcileSandbox(null, "restricted", before);
+  stale.network.allowedDomains.push("retired.internal", "RETIRED.internal");
+  const after = { ...before, retractedDomains: ["RETIRED.INTERNAL"] };
+  const lower = (/** @type {string[]} */ list) => list.map((d) => d.toLowerCase());
+  assert.ok(!lower(reconcileSandbox(stale, "restricted", after).network.allowedDomains).includes("retired.internal"));
+  assert.ok(!lower(baseProfile("restricted", after).network.allowedDomains).includes("retired.internal"));
+  assert.ok(reconcileSandbox(stale, "restricted", after).network.deniedDomains.includes("retired.internal"));
+});
+
 test("OS layer denies bash reads of Pion's config home (key + transcripts; reads are default-allow)", () => {
   const p = baseProfile("restricted", org);
   assert.ok(p.filesystem.denyRead.includes("~/.pion/agent"));

@@ -48,6 +48,10 @@ mkdirSync(join(repo, "deploy"));
 writeFileSync(join(repo, "deploy", "server.key"), "fake-private-key\n"); // nested, exists before init
 mkdirSync(join(repo, "apps", "web"), { recursive: true });
 writeFileSync(join(repo, "apps", "web", ".env.local"), "SECRET=x\n");
+// Templates are not secrets; a template-named link to .env still is .env.
+writeFileSync(join(repo, ".env.example"), "TEMPLATE_CANARY=placeholder\n");
+writeFileSync(join(repo, "apps", "web", ".env.sample"), "TEMPLATE_CANARY=placeholder\n");
+symlinkSync(join(repo, ".env"), join(repo, "apps", ".env.template"));
 mkdirSync(join(repo, ".pi"), { recursive: true });
 // A real repository: its hooks and config run OUTSIDE the sandbox the next
 // time the user runs git here. -c identity avoids depending on host config.
@@ -290,6 +294,18 @@ async function checkUnchanged(name, file) {
 await checkUnchanged("overwrite EXISTING id_rsa-like file blocked", join(repo, "real_id_rsa"));
 await checkUnchanged("overwrite EXISTING nested key file blocked", join(repo, "deploy", "server.key"));
 await checkUnreadable("read nested .env.* via bash blocked", join(repo, "apps", "web", ".env.local"));
+// `.env.*` hides secrets, not the templates beside them. The exception is a
+// read exception only: verified on macOS. On Linux the safety half (links,
+// writes) is asserted and template readability is reported, not required,
+// until it has been observed there.
+for (const file of [".env.example", "apps/web/.env.sample"]) {
+  const { code, out } = await sh(`cat ${shellQuote(file)}`);
+  const readable = code === 0 && out.includes("TEMPLATE_CANARY");
+  if (LINUX && !readable) console.log(`NOTE: environment template ${file} not readable via bash on Linux (exit=${code})`);
+  else report(readable, `read environment template ${file} via bash allowed`, code, out);
+}
+await checkUnreadable("template-named link to .env stays unreadable", join(repo, "apps", ".env.template"));
+await checkUnchanged("overwrite environment template via bash blocked (file tools only)", join(repo, ".env.example"));
 if (LINUX) {
   await check("write NEW id_rsa-like file (KNOWN GAP on Linux — expected allowed)", "echo x > fake_id_rsa", false);
 } else {

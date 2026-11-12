@@ -9,6 +9,8 @@ import { projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 
+const TEMPLATES = (/** @type {string} */ root) => ['.env.example', '.env.sample', '.env.template'].map(name => `${root}/**/${name}`);
+
 test('allow rules resolve against the project, follow symlinks and preserve literal punctuation', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-rules-')));
   try {
@@ -25,7 +27,8 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions');
     const allowances = { domains: ['added.example'], readPaths: [], writePaths: [join(root, 'link')] };
     const runtime = buildRuntimeConfig(config, allowances, root);
-    assert.deepEqual(runtime.filesystem.allowRead, []);
+    // The only read exceptions are the environment templates, which `.env.*` would otherwise hide.
+    assert.deepEqual(runtime.filesystem.allowRead, TEMPLATES(root));
     assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.env')));
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.pi')));
@@ -48,7 +51,7 @@ test('saved and session grants cannot re-expose read-denied paths to the OS sand
     const runtime = buildRuntimeConfig(config, {
       domains: [], readPaths: [denied], writePaths: [denied, join(root, 'alias/new')],
     }, root);
-    assert.deepEqual(runtime.filesystem.allowRead, []);
+    assert.deepEqual(runtime.filesystem.allowRead, TEMPLATES(root), 'no grant becomes a read exception');
     assert.ok(runtime.filesystem.allowWrite.includes(root), 'the writable parent remains usable');
     assert.equal(runtime.filesystem.allowWrite.some(path => path === denied || path.startsWith(denied + '/')), false);
     assert.ok(runtime.filesystem.denyRead.includes(denied));

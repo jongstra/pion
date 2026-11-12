@@ -250,7 +250,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   exceptions and refreshes this session. Persistent grants are not duplicated
   into session allowances.
 - Tool `allowRead` grants are not OS denial exceptions: OS reads already default
-  to allowed. `buildRuntimeConfig` passes no read exceptions and removes write
+  to allowed. `buildRuntimeConfig` passes no grant as a read exception (only the fixed
+  `ENV_TEMPLATES` names, which `.env.*` would otherwise hide) and removes write
   grants inside read-denied paths, preventing macOS glob and Linux mount overrides.
   The adversarial suite uses this converter and the production command runner.
   Runtime policy paths preserve literal `?`, `[` and `]` through the checked

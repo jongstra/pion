@@ -810,6 +810,22 @@ every command). A nested plain `.env` (for example `apps/web/.env`) is not
 covered: `.env` is a concrete top-level entry. The adversarial suite checks
 all of this, keeping the Linux new-file case as a labeled KNOWN GAP.
 
+**Environment templates:** `.env.example`, `.env.sample` and `.env.template`
+are exempt from the `.env.*` rule (the list is `ENV_TEMPLATES` in
+`lib/guard.mjs`). They are committed to git and hold no secrets by convention.
+
+| Route | Templates |
+|-------|-----------|
+| File tools (`read`, `write`, `edit`, `ls`) | allowed |
+| Shell reads (`cat .env.example`) | allowed on macOS; not yet observed on Linux |
+| Shell writes | refused: the OS sandbox has no exception for write denials. Use the file tools |
+| `grep` / `find` | still skip them, like every `.env.*` file |
+
+A template-named symlink to `.env` is still `.env`, and a rule that names a
+template (`.env.example` in a deny list) still denies it. One imprecision:
+the shell read exception also applies to a template inside a project
+directory you denied yourself; the file tools honour that denial.
+
 **Git hooks and config of the project repository:** hooks and git config
 (`core.hooksPath`, `core.fsmonitor`, aliases, filters) run **outside** the
 sandbox the next time you use git in the project. Pion's runtime patch

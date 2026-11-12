@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { canonicalKey, isSecretPath, resolveGuardMode } from "../lib/guard.mjs";
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { canonicalKey, isSecretPath, matchesDeniedPath, resolveGuardMode } from "../lib/guard.mjs";
 
 const cwd = "/repo";
 
@@ -86,4 +88,26 @@ test("resolveGuardMode: default prompt; either side can set block; a repo cannot
   assert.equal(resolveGuardMode({ secretGuard: "prompt" }, { secretGuardMode: "block" }), "block");
   assert.equal(resolveGuardMode({ secretGuard: "block" }, { secretGuardMode: "prompt" }), "block");
   assert.equal(resolveGuardMode({ secretGuard: "bogus" }, {}), "prompt");
+});
+
+// .env.example and friends are templates: committed to git, no secrets. The
+// `.env.*` rule is aimed at .env.local, .env.production and the like.
+test("environment templates are not secrets; every other .env file still is", () => {
+  const cwd = "/repo";
+  for (const file of [".env.example", ".env.sample", ".env.template", "apps/web/.env.example", ".ENV.Example", "/elsewhere/.env.sample"]) {
+    assert.equal(isSecretPath(file, cwd), false, file);
+    assert.equal(matchesDeniedPath(file, cwd, [".env", ".env.*"]), false, file);
+  }
+  for (const file of [".env", ".env.local", ".env.production", ".env.example.local", ".env.examples", "apps/web/.env.test", ".env.example/../.env"]) {
+    assert.equal(isSecretPath(file, cwd), true, file);
+  }
+});
+
+test("a template name does not excuse a secret: explicit denies and symlinks still apply", () => {
+  assert.equal(matchesDeniedPath(".env.example", "/repo", [".env.example"]), true, "a rule that names the file wins");
+  assert.equal(matchesDeniedPath("keys/.env.example/server.pem", "/repo", [".env.*", "*.pem"]), true);
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pion-envtpl-")));
+  writeFileSync(join(cwd, ".env"), "SECRET=fake\n");
+  symlinkSync(join(cwd, ".env"), join(cwd, ".env.example"));
+  assert.equal(isSecretPath(".env.example", cwd), true, "a template-named link to .env is still .env");
 });

@@ -228,6 +228,19 @@ test('literal policy filenames reach the runtime unchanged during refresh', asyn
   } finally { writeFileSync(path, original); await start(); }
 });
 
+test('file tools may read and write environment templates, never the .env files beside them', async () => {
+  for (const file of ['.env.example', 'config/.env.sample', '.env.template']) {
+    for (const tool of ['read', 'write', 'edit']) {
+      assert.equal(await call(tool, { path: file, content: 'KEY=', oldText: 'a', newText: 'b' }), undefined, `${tool} ${file}`);
+    }
+  }
+  for (const file of ['.env', '.env.local', 'config/.env.production', '.env.example.local']) {
+    for (const tool of ['read', 'write']) {
+      assert.equal((await call(tool, { path: file, content: 'KEY=' }))?.block, true, `${tool} ${file}`);
+    }
+  }
+});
+
 // Open mode's wildcard stops at this machine and private networks. The user
 // decides: web_fetch asks through the same dialog as any other domain.
 test('open-mode web_fetch asks before reaching a local address; shell commands never prompt for one', async () => {
