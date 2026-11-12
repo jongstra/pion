@@ -22,7 +22,7 @@ machines: **use `pion`, not `pi`**.
 |---|---|
 | **Node.js ≥ 22.19** with **npm** | Pion runs on Node; the installer uses npm |
 | **ripgrep** (`rg`) | file search; the sandbox needs it |
-| **fd** | fast file lookup (otherwise pi downloads it from GitHub) |
+| **fd** (optional) | file-path completion in the editor |
 | **bubblewrap** + **socat** (Linux/WSL only) | the Linux sandbox; macOS has one built in |
 
 Pion refuses to start without the sandbox tools — it never runs unprotected.
@@ -229,7 +229,7 @@ Run LM Studio on Windows only — no second copy inside WSL is needed.
    WSL. Then repeat the `curl` check with the new address and restart `pion`.
 
 Running inside a dev container instead? See
-[dev containers](docs/reference.md#developing-pion).
+[dev containers](docs/reference.md#dev-containers-and-lm-studio-on-windows).
 
 ### Other common problems
 
@@ -238,7 +238,7 @@ Running inside a dev container instead? See
   [prerequisites](#1-install-the-prerequisites) for your system.
 - **Sandbox fails on Linux/WSL** (e.g. `write /proc/self/uid_map`) — run Pion as
   a normal user (not root) with user namespaces enabled; see
-  [platform notes](docs/reference.md#linux--wsl-user-namespaces).
+  [platform notes](docs/reference.md#linux-and-wsl-user-namespaces).
 - **The agent can't `git init`, add a remote or change git config** — that's
   deliberate: git hooks and config run outside the sandbox, so Pion keeps the
   agent away from them. Run those git commands yourself.
@@ -274,5 +274,5 @@ sh ~/.pion/dist/uninstall.sh --purge    # also delete ~/.pion/agent
 
 The [reference docs](docs/reference.md) cover everything else: configuring
 endpoints, keys and model allowlists; modes and permissions in depth; offline
-docs; skills; what the sandbox does and does not protect against; and
-[developing Pion](docs/reference.md#developing-pion).
+docs; skills; and what the sandbox does and does not protect against. Working
+on Pion itself is covered in [developing.md](docs/developing.md).

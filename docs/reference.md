@@ -5,7 +5,7 @@ skills, the security model, and developing Pion. New here? Start with the
 [README](../README.md).
 
 **Contents:** [Platform notes](#platform-notes) · [Install details](#install-details) ·
-[Updating](#updating) · [Diagnostics](#diagnostics-and-release-checks) ·
+[Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Offline docs](#offline-documentation-lookup) · [Skills](#adding-skills) ·
 [Threat model](#what-the-sandbox-does-and-does-not-protect-against) ·
@@ -15,23 +15,25 @@ skills, the security model, and developing Pion. New here? Start with the
 
 ### Why the prerequisites are mandatory
 
-Pion needs **Node ≥ 22.19** (with **npm** — `install.sh` uses `npm ci`) and a few
-binaries. The sandbox ones are **mandatory**: **ripgrep** everywhere, plus
-**bubblewrap** and **socat** on Linux/WSL (macOS uses its built-in
-`sandbox-exec`, so it needs neither). `pion` refuses to start if any are
-missing — it won't run unsandboxed. Pion uses ripgrep for file search too.
-**fd** is optional: pi uses it for file-path lookups and, when it is missing,
-downloads a copy from GitHub on first use. Installing it from your package
-manager avoids that download. The Node floor is pi's, not Pion's, so it can't
-be lowered.
+- **Node ≥ 22.19 with npm.** `install.sh` runs `npm ci`. The floor is pi's
+  own, so it cannot be lowered.
+- **ripgrep**, on every system: the sandbox needs it, and Pion's file search
+  uses it.
+- **bubblewrap and socat**, on Linux and WSL: the sandbox there. macOS uses
+  its built-in `sandbox-exec` and needs neither.
+- **fd** is optional: pi's editor uses it to complete file paths. Pion runs pi
+  offline, so pi does not download it; without `fd` that completion is
+  missing.
+
+`pion` refuses to start when a sandbox tool is missing: it never runs
+unsandboxed.
 
 ### RHEL UBI containers
 
-RHEL UBI note: UBI's repositories may not include bubblewrap. Prefer an
-organization-approved repository or mirror that provides it for your image.
-For a **UBI 10 development container** where CentOS Stream packages are
-appropriate, the following adds a repository restricted to bubblewrap, with
-package signature verification enabled. Run the package setup as root
+UBI's repositories may not include bubblewrap. Prefer a repository or mirror
+your organization approves. For a **UBI 10 development container** where
+CentOS Stream packages are acceptable, the following adds a repository limited
+to bubblewrap, with signature checking on. Run it as root
 (`docker exec -u 0 -it <container> bash`), then run Pion as an ordinary user:
 
     cat << 'EOF' > /etc/yum.repos.d/centos-bubblewrap.repo
@@ -45,235 +47,201 @@ package signature verification enabled. Run the package setup as root
     EOF
     dnf --enablerepo=centos-bubblewrap install bubblewrap
 
-When DNF asks to import the key, verify its fingerprint against the
-[CentOS official signing-key page](https://www.centos.org/keys/):
-`99DB70FAE1D7CE227FB6488205B555B38483C65D`. The extra repository is disabled
-for ordinary DNF operations and only supplies bubblewrap when explicitly
-enabled. For another UBI major version, use a matching approved repository;
-CentOS packages are additional software, outside the UBI package set.
+When DNF asks to import the key, check its fingerprint against the
+[CentOS signing-key page](https://www.centos.org/keys/):
+`99DB70FAE1D7CE227FB6488205B555B38483C65D`. The repository stays disabled for
+ordinary DNF use and supplies bubblewrap only when enabled explicitly. For
+another UBI major version, use a matching approved repository; CentOS packages
+are outside the UBI package set.
 
-### Linux / WSL user namespaces
+### Linux and WSL user namespaces
 
-WSL / Linux: run Pion as an **ordinary user**, with **unprivileged user namespaces**
-enabled. The pinned seccomp helper cannot map UID 0 after Bubblewrap drops
-capabilities, so running as root can fail with `write /proc/self/uid_map`.
-`unshare -Ur true` checks basic namespace support; `npm run test:release`
-verifies the complete sandbox. `bwrap --help` alone proves neither. WSL2 kernels
-allow it by default; it's usually restricted only on locked-down machines — e.g.
-`kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 24.04, or the older
-`kernel.unprivileged_userns_clone=0` (that sysctl is gone on current kernels).
-If namespaces are blocked, use a host that supports the sandbox or ask IT to
-allow Bubblewrap under the host's security policy.
+Run Pion as an **ordinary user** on a system that allows **unprivileged user
+namespaces**.
+
+- As root the sandbox can fail with `write /proc/self/uid_map`: its seccomp
+  helper cannot map UID 0 after Bubblewrap drops capabilities.
+- `unshare -Ur true` checks basic namespace support, and
+  `npm run test:release` checks the whole sandbox. `bwrap --help` proves
+  neither.
+- WSL2 allows namespaces by default. Locked-down machines may not: Ubuntu
+  24.04 with `kernel.apparmor_restrict_unprivileged_userns=1`, or older
+  kernels with `kernel.unprivileged_userns_clone=0`.
+- If they are blocked, use a host that supports the sandbox, or ask IT to
+  allow Bubblewrap under the host's security policy.
+
+### Dev containers and LM Studio on Windows
+
+Inside a container (e.g. a VS Code
+dev container), `localhost` is the container itself — a `localhost` baseUrl
+can never reach the host, and WSL mirrored networking doesn't help (it shares
+localhost between WSL and Windows, not with containers). `install.sh` handles
+this when it seeds `models.json`: in a container (detected via `/.dockerenv` /
+`/run/.containerenv`) it **probes** candidate URLs and takes the first whose
+`/models` answers — the **pion relay** (next paragraph) on the container's own
+gateway, the relay on the docker default-bridge gateway `172.17.0.1` (also
+reachable from compose/custom networks), then Docker Desktop's
+`host.docker.internal:1234` host proxy. It probes rather than detects because
+name-based detection lies: Docker Desktop's Windows hosts-file entry for
+`host.docker.internal` leaks through WSL DNS even when the engine is
+docker-in-WSL. If nothing answers (LM Studio off during install) it defaults
+to the relay URL and prints a note. Set `PION_LMSTUDIO_URL` to force any URL
+instead; an existing `models.json` is never modified (edit the baseUrl by
+hand). Verify from inside the
+container with `curl <baseUrl minus /v1>/v1/models` before launching pion.
+Only the LLM endpoint is involved — pi calls it from the host process, so no
+sandbox/mode change is needed or effective for it.
+
+The relay (engine-in-WSL case) is a one-time setup in the WSL distro that
+runs the docker engine, and lets LM Studio stay **loopback-only** — "Serve on
+Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
+
+    mkdir -p ~/.config/systemd/user
+    cp templates/lmstudio-relay.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now lmstudio-relay
+    loginctl enable-linger    # start at boot, not at first login
+
+It relays `172.17.0.1:11234` (docker bridge gateway) → `127.0.0.1:1234`,
+where mirrored networking delivers the Windows LM Studio. Port 11234 because
+mirrored networking reserves Windows-bound ports on every address in the
+stack — binding 1234 fails even on `172.17.0.1`. The no-relay alternative is
+enabling **"Serve on Local Network"** (binds `0.0.0.0`) and pointing the
+baseUrl at the Windows LAN IP — but that exposes the server to the LAN,
+needs a firewall allowance, and breaks when DHCP changes the IP.
 
 ## Install details
 
-The bootstrap **copies the Pion runtime to `~/.pion/dist`** (override with
-`$PION_DIST_DIR`) with **its own pinned pi and context vendored inside**
-(fetched from `$PION_REGISTRY` when set), links `pion` and `pion-context`
-into `~/.local/bin` (override with `$PION_BIN_DIR`), and writes the
-closed sandbox profile into Pion's own config dir (`~/.pion/agent`,
-override with `$PION_AGENT_DIR`). It does not touch `~/.pi` at all — and it
-neither uses nor modifies any `pi`/`context` you have via npm or brew: pion
-always runs its own pinned copies (inside pion sessions they shadow PATH, so
-the tested configuration is enforced, not advised).
+`sh install.sh` does four things:
 
-Then configure your endpoint + key (see below) and run `pion`.
+1. Builds the runtime in `~/.pion/dist`, with Pion's own pinned pi and
+   context inside (fetched through `$PION_REGISTRY` when set).
+2. Links `pion` and `pion-context` into `~/.local/bin`.
+3. Writes the closed sandbox profile and the config templates into
+   `~/.pion/agent`, never overwriting a file that is there.
+4. Offers the offline docs (below).
 
-In a terminal, the installer offers any missing collections from the default
-offline documentation bundle after the runtime is installed. It lists what will
-be downloaded and asks `Install these docs now? [y/N]`; Enter skips. No prompt
-appears when the bundle is already installed, input or output is redirected,
-or `CI` is set. Scripts skip docs unless explicitly requested.
+Then configure your endpoint and key (see
+[Configuration](#configuring-your-pion-install)) and run `pion`.
 
-Skipping prints a copyable command to add the default bundle later using the
-installed runtime. With the default installation path, it is:
+| Location | Default | Override |
+|---|---|---|
+| runtime | `~/.pion/dist` | `$PION_DIST_DIR` |
+| commands | `~/.local/bin` | `$PION_BIN_DIR` |
+| config, sessions, modes and grants | `~/.pion/agent` | `$PION_AGENT_DIR` |
+
+Good to know:
+
+- **Your own pi is left alone.** Pion neither uses nor changes `~/.pi` or any
+  `pi`/`context` installed through npm or brew. Inside a Pion session its
+  pinned copies come first on the `PATH`.
+- **Pion runs from `~/.pion/dist`, not from the checkout.** You can move or
+  delete the checkout. Edits to it, or a `git pull`, do nothing until
+  `sh install.sh` runs again (see [Updating](#updating)).
+- **`~/.pion/agent` is private.** The launcher keeps it `chmod 700` and the
+  agent has no access to it: session transcripts hold everything the model
+  saw.
+- **A failed install changes nothing.** The new runtime is built beside the
+  old one and checked before it replaces it.
+- `pion --version` shows the versions and the build
+  (`~/.pion/dist/BUILD_INFO`).
+- `install.sh` checks the prerequisites again and says what to install.
+- Working on Pion itself? See [Developing](#developing-pion).
+
+**Offline docs.** In a terminal the installer lists the collections of the
+default bundle you do not have yet and asks `Install these docs now? [y/N]`;
+Enter skips. It skips them without asking when the bundle is installed, when
+input or output is redirected, or when `CI` is set. To choose without a
+prompt, use the catalog names `/context` uses:
+
+    sh install.sh --docs python,node    # these collections (aliases work)
+    sh install.sh --docs default        # the bundle of seven
+    sh install.sh --docs none           # runtime only
+    sh install.sh --help
+
+To add the bundle later without rebuilding Pion (the installer prints this
+command when you skip):
 
     node "$HOME/.pion/dist/bin/install-docs.mjs" default
 
-This installs missing doc collections without rebuilding Pion. Individual
-collections can also be added inside Pion with `/context install python`.
+or one collection from inside Pion: `/context install python`. A wrong name
+is reported before anything is installed. Docs download only after the
+runtime is installed and checked; a collection that fails prints a retry
+command and leaves Pion usable.
 
-To choose without prompting, use the same catalog names as `/context`:
+## Diagnostics
 
-    sh install.sh --docs python,node    # selected collections (aliases work)
-    sh install.sh --docs default        # the existing seven-collection bundle
-    sh install.sh --docs none           # runtime only, no prompt
-    sh install.sh --help
+- **`pion doctor`** prints versions, configuration paths, dependencies and
+  permissions. It contacts no endpoint.
+- **`/doctor`**, inside a session, adds the active model, the loaded tools,
+  the session's exceptions and what model discovery found at start. For each
+  endpoint it tells an unreachable server from rejected credentials, an
+  invalid response and an empty model list, with a next step. Discovery runs
+  at start only: restart Pion after repairing an endpoint or its key.
+- Add `--json` to either for the full report with the rule lists.
 
-Invalid names are reported before the installed runtime is changed. Runtime
-validation finishes before optional docs downloads start; a failed collection
-prints a retry command and leaves the completed runtime installation usable.
+**The sandbox is checked before every session.** Pion runs a harmless command
+through the real OS sandbox, with the runner the agent's tools use and a
+10-second limit, and only then shows **sandbox on**. Installed dependencies
+alone prove nothing, which is also why `pion doctor` cannot vouch for a
+session running elsewhere. If the sandbox fails to start, or to restart after
+a change, tools and model requests stay blocked; `/doctor` shows why, and
+`/sandbox-enable` retries once you have repaired the cause.
 
-Notes:
-
-- Needs the prerequisites above; `install.sh` re-checks them and prints the
-  exact install command if any are missing.
-- `pion` runs from the installed copy at `~/.pion/dist`, **not** from the
-  checkout — after installing you can move or delete the checkout. The flip
-  side: edits to the checkout (or a `git pull`) do nothing until you re-run
-  `sh install.sh` (see [Updating](#updating)).
-- `pion` sessions, project modes and grants, and the sandbox profile live under
-  `~/.pion/agent`, separate from your `~/.pi` history. The launcher keeps
-  that dir `chmod 700` and denies the agent all access to it — session
-  transcripts contain everything the model saw.
-- `~/.pion/dist/BUILD_INFO` records the installed Pion version/commit
-  (`pion --version` reports versions and this build stamp).
-- Hacking on Pion itself, or want to verify it on your machine? See
-  [Developing](#developing-pion).
-
-## Diagnostics and release checks
-
-`pion doctor` gives a readable summary of versions, configuration paths,
-dependencies and permissions without contacting endpoints. `/doctor` inside
-a session also shows the active model, loaded tools, session exceptions and
-startup discovery results. It distinguishes unreachable endpoints, rejected
-credentials, invalid responses and empty model lists, with a suggested next
-step. Discovery results are from startup; restart Pion after repairing an
-endpoint or its credentials. Use `pion doctor --json` or `/doctor --json` for
-the full diagnostic report and rule lists.
-
-Pion runs a harmless command through its actual OS sandbox before showing
-**sandbox on**. The check uses the same runner as agent tools and has a
-10-second timeout. Dependency availability alone does not prove the sandbox
-can run: `pion doctor` cannot verify a different process or running session.
-If startup fails, tools and model requests stay blocked; `/doctor` shows the
-failure and `/sandbox-enable` retries after you repair the environment.
-
-Failed sandbox initialization or reinitialization blocks tools and model
-requests. Pion omits `--no-sandbox`, `/sandbox-disable` and the disable hotkey.
-Its mandatory preload validates required extensions and enforces authorization
-in the request runtime, rather than using hooks whose errors Pi can swallow.
-
-Restricted mode exposes DuckDuckGo search with checked destinations and
-redirects. `web_fetch` requires open mode; explicit domain denies still apply.
-
-**Local and private addresses.** The `*` of open mode covers the public
-internet only. This machine (`localhost`, `127.0.0.1`), private networks
-(`10.x`, `172.16–31.x`, `192.168.x`) and their IPv6 equivalents need a rule
-that names the host; link-local and cloud-metadata addresses (`169.254.x`)
-cannot be allowed at all. The rule is the same for both routes:
-
-| Route | Not allowed by name | Allowed by name |
-|-------|---------------------|-----------------|
-| `web_search`, `web_fetch` (host process) | Pion asks, with the usual session / project / all-projects choice | reachable |
-| Shell, a private-network *name* (`wiki.corp.example`) | Pion asks before the command runs | reachable through the proxy |
-| Shell, `localhost` or a loopback address | macOS: Pion asks for local ports (below); refused in `closed` mode. Linux: the command runs, and reaches only servers it started itself | a host rule does not help: these connections go direct, not through the proxy |
-| Shell, a literal private address (`10.0.0.5`) | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`) |
-
-**Local ports (macOS).** The `localhost` row can be opened with one grant: when a
-command names `localhost` or a loopback address, Pion asks "Allow local
-ports?", for this session or this project. You can also ask yourself:
-
-    /sandbox-allow local
-    /sandbox-revoke session local
-    /sandbox-revoke project local
-
-It is all or nothing. Commands may then listen on and connect to every port
-on the machine: a dev server the agent starts, but also any model server,
-database or dev tool already running. If one of those is a proxy or tunnel,
-traffic can leave the machine through it, in `restricted` mode too. The grant
-is off by default, suspended in `closed` mode, saved outside the repository
-and shown by `/sandbox`. On Linux it does not exist: the sandbox has its own
-loopback, so a server started inside a command is reachable within that
-command, and services on the host are not. Pion therefore neither asks about
-nor refuses a command that names `localhost` there.
-
-The sandbox proxy is never handed `*`. It puts every host that no named rule
-covers to Pion, which admits public hosts and refuses the rest with the
-`/sandbox-allow domain <host>` command in the reason. A grant is by host name
-and applies to every port and to both routes.
-
-Limits: for a name, Pion checks the addresses it resolves to before the
-request and does not pin them, so a host that answers with a public address
-first and a private one a moment later is not caught on private ranges.
-Loopback, link-local and metadata answers are pinned and refused by the
-sandbox runtime for shell traffic; web tools have no such second check.
-
-Web requests time out and responses are bounded. Model requests and discovery
-reject redirects entirely, so an approved endpoint cannot forward a prompt to
-another destination.
-
-Run `npm run test:release` on **both macOS and Linux** before release. It runs
-types, tests and the real OS suite; unavailable OS isolation is a failure.
-GitLab CI runs this gate on Linux with Node 22.19 and 24, then checks the
-production dependency layout. CI installs OS packages as root, then runs npm
-and the release checks as the image's ordinary `node` user. macOS verification
-runs locally. The Linux job requires a runner that permits Bubblewrap user
-namespaces; it fails rather than skipping sandbox checks when isolation is
-unavailable. The registered-tool acceptance suite also tests project shells,
-inherited credentials and recursive searches.
-A loopback-only launcher test verifies an authorized model response without
-using an external LLM or real credentials.
-`npm run test:security` runs fake-data regressions for paths, redirects,
-sandbox faults, model fallback and credentials. These are not OS validation.
-
-The active runtime and docs store are agent-write-protected. Develop Pion
-using the installed runtime against a separate source checkout; running a
-checkout as its own runtime intentionally prevents self-modification.
+There is no way to switch the sandbox off: no flag, no command, no hotkey. At
+start Pion also checks that all of its own extensions are present, and refuses
+to run without them.
 
 ## Updating
 
     cd pion && git pull && sh install.sh
 
-Both steps are required: pulling updates the checkout, and `install.sh`
-rebuilds the installed runtime at `~/.pion/dist` from it — a pull alone
-changes nothing about what runs. (Deleted your checkout? Just `git clone`
-again and run `sh install.sh` — your config and sessions live in
-`~/.pion/agent` and are untouched.)
+Both steps are needed: the pull updates the checkout, and `install.sh`
+rebuilds what actually runs. No checkout any more? Clone again and run
+`sh install.sh`; your config and sessions in `~/.pion/agent` are not touched.
 
-Everything `install.sh` does is idempotent: it rebuilds `~/.pion/dist` with
-the pinned dependencies (pi and context are vendored inside, so version
-drift is impossible by construction), re-links the launchers, and seeds any
-config or doc packages you don't have yet (never overwriting ones you've
-edited). The launcher self-heals the rest on every start: sandbox profiles —
-the global one and each repo's — are reconciled with the current org
-defaults while preserving grants you made. (Because grants are preserved,
-merely *deleting* a domain from the org config cannot revoke it on existing
-installs — the merge can't tell an org leftover from a user grant. To
-retract a domain fleet-wide, list it under `retractedDomains` in
-`org-config.json`.)
-
-One thing deliberately does **not** auto-propagate: your edited config files
-(`models.json`, `auth.json`, `settings.json`). If a new Pion version changes
-the scaffolds, diff yours against [`templates/agent/`](../templates/agent/) and
-merge by hand. `AGENTS.md` is the exception: `install.sh` replaces it with the
-new default when it is an unchanged older Pion default, and leaves it alone
-(with a note) when you edited it.
+- **`install.sh` can be run any number of times.** It rebuilds `~/.pion/dist`
+  with the pinned dependencies, links the commands again, adds config files
+  you do not have and offers docs you do not have. It never overwrites a
+  config file.
+- **Sandbox profiles update themselves.** On every start the launcher brings
+  the global profile and the project's profile in line with the current
+  organization defaults, and keeps the grants you made.
+- **Removing a domain from the organization config does not revoke it** on
+  machines that already have it: a leftover cannot be told from a grant. To
+  withdraw a domain everywhere, list it under `retractedDomains` in
+  `org-config.json`.
+- **Your config files are never changed for you.** When a new version changes
+  the templates, compare yours with [`templates/agent/`](../templates/agent/)
+  and merge by hand. The one exception is `AGENTS.md`: `install.sh` replaces
+  it when it is still an unchanged older default, and leaves an edited one
+  alone, with a note.
 
 ## Configuring your Pion install
 
-The mental model is small: **you define one or more endpoints in `models.json`;
-Pion discovers each endpoint's models for you; `auth.json` holds each
-endpoint's key; `settings.json` picks the default and (optionally) curates the
-list; `AGENTS.md` holds instructions the agent reads.** Four files, one job
-each, all in **`~/.pion/agent/`** — Pion's own config home, separate from
-your personal `~/.pi/agent`.
+Four files in **`~/.pion/agent/`**, each with one job. This is Pion's own
+config home, separate from a personal `~/.pi/agent`.
 
-`install.sh` copies them from [`templates/agent/`](../templates/agent/) in this
-repo (review them there) with working local-LM-Studio values, and never
-overwrites files you've edited:
-
-| File | Holds | Scaffolded default |
+| File | Holds | Default after install |
 |---|---|---|
-| `models.json` | endpoint URLs (one provider per URL) | `lmstudio` → `localhost:1234` |
-| `auth.json` | one API key per provider id | both `"unused"` |
-| `settings.json` | default model + model allowlist | `lmstudio` / `sharp-spark-x2.6-4b`, sessions limited to your endpoints |
-| `AGENTS.md` | global agent instructions, injected into **every** session's context | what is blocked and how to hand blocked actions to the user, closed-mode hint, context-docs reminder (kept short on purpose — it costs context tokens every session) |
+| `models.json` | endpoint URLs, one provider per URL | `lmstudio` at `localhost:1234` |
+| `auth.json` | one API key per provider | `"unused"` for `lmstudio` |
+| `settings.json` | the default model and the list of allowed models | `lmstudio` / `sharp-spark-x2.6-4b`, only your endpoints allowed |
+| `AGENTS.md` | instructions the agent gets in **every** session | what is blocked and how to hand a blocked action to you, a closed-mode hint and a pointer to the offline docs; short on purpose, because it costs context in every session |
 
-A repo's own `AGENTS.md`/`CLAUDE.md` still loads *in addition* to the global
-one — keep repo files for repo-specific knowledge, the global file for
-machine/org posture.
+The defaults come from [`templates/agent/`](../templates/agent/) and work with
+a local LM Studio server. The launcher adds any file that is missing and never
+overwrites one, so a checkout run through `$PION_DIR` works without
+`install.sh`.
 
-The `pion` launcher re-seeds any of these that are missing (never overwriting
-existing files), so even a dev checkout run via `$PION_DIR` works when
-`install.sh` was skipped.
+A project's own `AGENTS.md` or `CLAUDE.md` is read in addition to the global
+one. Use the project file for what is specific to that project, the global one
+for your machine and organization.
 
 ### Endpoints (`models.json`)
 
-A provider needs only a `baseUrl`; Pion discovers its models from
-`<baseUrl>/models` at startup. If you know plain pi's `models.json`, note the
-difference: you **don't** list models — leaving them out is what turns on
-discovery.
+A provider needs only a `baseUrl`. Pion asks `<baseUrl>/models` at start and
+uses what the server offers. Unlike plain pi, you do **not** list models.
 
 ```jsonc
 // models.json
@@ -285,41 +253,43 @@ discovery.
 }
 ```
 
-The scaffold ships `lmstudio` only (your local server), so a fresh local
-install just works. Adding an organization endpoint takes three edits: a
-provider line with its `baseUrl` here (as `your_org` above), its key in
-`auth.json`, and its `provider/**` pattern in `enabledModels` in
-`settings.json` (otherwise its models stay out of scope).
-Add, rename, or delete providers freely; `pion --list-models` shows what each
-one served.
+- **Adding an organization endpoint takes three edits:** a provider line here
+  (`your_org` above), its key in `auth.json`, and its `provider/**` pattern
+  under `enabledModels` in `settings.json`. Without the last one its models
+  stay unavailable.
+- Add, rename or delete providers freely. `pion --list-models` shows what each
+  one serves.
+- With LM Studio's `lms` command installed, the launcher starts its server
+  when an endpoint is on `localhost` (switch that off with
+  `PION_AUTOSTART_LMS=0`). It does not load a model: load one in LM Studio, or
+  turn on its just-in-time loading.
 
-**Only configure local or org-internal endpoints here.** Everything the agent
-works with — your prompts, file contents, diffs — is sent to whatever endpoint
-serves the model, and pi's LLM calls are host-process requests that the bash
-sandbox's network allowlist does not cover. Pointing Pion at a public provider
-routes org code outside and defeats its purpose; use plain `pi` for that.
+**Configure local or organization-internal endpoints only.** Everything the
+agent works with (prompts, file contents, diffs) goes to the endpoint that
+serves the model, and pi makes those requests itself, outside the network
+rules for shell commands. A public provider would send your code outside; use
+plain `pi` for that.
 
-Discovery also picks up each model's **context window** when the server
-reports one: LM Studio's native API (`/api/v0/models`, queried automatically
-alongside `/v1/models`) and servers that attach `context_length`,
-`context_window`, or `max_model_len` to their `/models` entries (vLLM,
-mlx-serve, OpenRouter, Together, Mistral, Groq). Models that report nothing get a
-conservative 8k default. Max *output* tokens is not advertised by any of
-these APIs, so it defaults to 8192, capped at one quarter of the context window. Both knobs can be pinned per provider —
-an explicit value beats discovery:
+**Context window and output limit.** Pion takes the context window from the
+server when it reports one: LM Studio's own API (`/api/v0/models`, asked
+automatically) and servers that add `context_length`, `context_window` or
+`max_model_len` to their model list (vLLM, mlx-serve, OpenRouter, Together,
+Mistral, Groq). A model that reports nothing gets 8k. No server reports an
+output limit, so that is 8192 tokens, and never more than a quarter of the
+context window. Both can be set per provider, and a set value wins over what
+the server reports:
 
 ```jsonc
 "your_org": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }
 ```
 
-Prefer omitting `contextWindow` when the server reports its live limit. Pion
-re-discovers it on every startup, so changing an mlx-serve `--ctx-size` (or an
-equivalent server setting) takes effect after restarting Pion without another
-config edit. Pin it only when an endpoint omits or misreports that metadata.
+Leave `contextWindow` out when the server reports it: Pion asks again at every
+start, so a changed server setting (mlx-serve `--ctx-size`, for example)
+applies after a restart. Set it only when an endpoint omits or misreports it.
 
 ### Keys (`auth.json`)
 
-One entry per provider id from `models.json`:
+One entry per provider in `models.json`:
 
 ```json
 {
@@ -328,15 +298,17 @@ One entry per provider id from `models.json`:
 }
 ```
 
-pi insists on a non-empty key, but a **local LM Studio server ignores it**, so
-the scaffolded `"unused"` is exactly what it says. A value may be a
-**`!command`** instead of a literal — pi runs it and uses the output:
-`"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or any
-secret-manager CLI. The agent can never read `auth.json`: the secret guard
-blocks the file tools, and the OS sandbox denies bash reads of the whole
-`~/.pion/agent` dir (reads are otherwise default-allow — see Known gaps).
-The launcher also keeps the dir `chmod 700` and the file `chmod 600`, so
-other local users can't read them either. (When no stored key is configured, discovery accepts `<PROVIDER>_API_KEY`, e.g. `YOUR_ORG_API_KEY`. Stored keys take precedence, matching inference.)
+- pi wants a key that is not empty. A local LM Studio server ignores it, hence
+  `"unused"`.
+- A key may be a **`!command`**: pi runs it and uses its output, for example
+  `"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or
+  any secret-manager command.
+- Without a stored key, Pion uses the variable `<PROVIDER>_API_KEY`
+  (`YOUR_ORG_API_KEY`). A stored key wins.
+- **The agent cannot read this file.** The file tools refuse it, and the
+  sandbox denies shell commands the whole `~/.pion/agent` folder. The launcher
+  keeps the folder `chmod 700` and the file `chmod 600`, so other users of the
+  machine cannot read it either.
 
 ### Default model and curation (`settings.json`)
 
@@ -354,40 +326,28 @@ other local users can't read them either. (When no stored key is configured, dis
 }
 ```
 
-- `defaultProvider` + `defaultModel` — the startup model. Both are required
-  (pi ignores one without the other), and `defaultModel` is the **bare model
-  id** (no `lmstudio/` prefix) as shown by `pion --list-models`. For a local
-  LM Studio endpoint this is the model's **API Model Identifier** (the string
-  LM Studio shows in its server/Developer panel, and what `lms ps` prints) —
-  the scaffold ships `sharp-spark-x2.6-4b`. The model must be **loaded in LM Studio (or
-  JIT-loadable) with the server running** for it to be available; if it isn't,
-  Pion selects another approved model, or reports no model available. Change this line to use a
-  different local model.
-- `enabledModels` — a glob allowlist gating which models sessions may use
-  (it feeds both the `/model` picker and the session's model scope). Patterns
-  match case-insensitively against both `provider/id` and the bare id. Use the
-  **globstar** `provider/**`, not `provider/*`: pi matches with minimatch,
-  whose `*` does not cross a `/`, so `lmstudio/*` silently excludes namespaced
-  ids like `lmstudio/google/gemma-4-12b` (common for LM Studio's HF-style
-  repos). An excluded model can't be your default — pi drops it from scope and
-  starts on the first in-scope model instead, with no warning. The launcher
-  auto-migrates any lingering single-star entries to globstars on start.
-
-  The scaffold ships only `["lmstudio/**"]`; when you wire up an org endpoint
-  in `models.json`, add its `provider/**` pattern here too, or its models stay
-  out of scope. Pi's picker scope alone is not an authorization boundary.
-  Pion's mandatory runtime independently filters available models and checks
-  the provider, exact endpoint base URL, and **global** `enabledModels` on
-  every request, including restored sessions and authentication URL overrides.
-  Stray public-provider keys cannot enable fallback. Authorization is captured
-  at startup: restart after changing endpoints or model patterns. Project
-  settings and live picker changes cannot broaden that startup policy.
-- `httpIdleTimeoutMs` and `retry.provider.timeoutMs` — the scaffold allows up
-  to one hour for both an idle HTTP stream and the complete provider request.
-  This accommodates long local-model prefill without Pi aborting a healthy
-  request. Both retry counts are zero so an expensive prompt is never submitted
-  again automatically after a timeout or transient failure; retry it manually
-  after checking the local server.
+- **`defaultProvider` and `defaultModel`** choose the model at start. pi needs
+  both. `defaultModel` is the bare model id, without the `lmstudio/` prefix,
+  as `pion --list-models` shows it. For LM Studio that is the model's **API
+  Model Identifier** (in its server panel, or `lms ps`). The model must be
+  loaded, or loadable on demand, with the server running; otherwise Pion picks
+  another allowed model or reports that none is available.
+- **`enabledModels`** lists, as patterns, the models sessions may use. A
+  pattern is matched without regard to case against `provider/id` and against
+  the bare id. Write `provider/**`, not `provider/*`: a single `*` stops at a
+  `/`, so `lmstudio/*` leaves out ids such as `lmstudio/google/gemma-4-12b`,
+  and pi then starts on another model without a warning. The launcher rewrites
+  single-star entries when it starts.
+- **`enabledModels` is enforced, not just shown.** On every request Pion
+  checks the provider, the exact endpoint URL and this list, also for restored
+  sessions and when authentication changes the URL. A key for a public
+  provider in your environment changes nothing. The check uses the global file
+  as it was at start: restart after changing endpoints or patterns. Project
+  settings and the model picker cannot widen it.
+- **`httpIdleTimeoutMs` and `retry`** allow one hour for a silent stream and
+  for a whole request, so a slow local model is not cut off. Retries are off:
+  an expensive prompt is never sent twice by itself. Retry by hand after
+  checking the server.
 
 ## Modes
 
@@ -449,10 +409,59 @@ Permission messages identify the blocked target and whether an exception is
 possible. The dialog offers **session** access until Pion exits or restarts,
 **project** access saved for future sessions in this repo, or **all projects**
 access saved globally. Persistent choices require a second confirmation showing
-the rule, scope and removal command; they last until revoked. Cancellation or
-timeout adds no exception. In a noninteractive run, Pion blocks the request
+the rule, scope and removal command; they last until revoked. Cancellation,
+or no answer within ten minutes, adds no exception. In a noninteractive run, Pion blocks the request
 and explains how to review it interactively. Explicit policy denials cannot
 be overridden by a permission grant.
+
+### Local and private addresses
+
+The `*` of open mode covers the public
+internet only. This machine (`localhost`, `127.0.0.1`), private networks
+(`10.x`, `172.16–31.x`, `192.168.x`) and their IPv6 equivalents need a rule
+that names the host; link-local and cloud-metadata addresses (`169.254.x`)
+cannot be allowed at all. The rule is the same for both routes:
+
+| Route | Not allowed by name | Allowed by name |
+|-------|---------------------|-----------------|
+| `web_search`, `web_fetch` (host process) | Pion asks, with the usual session / project / all-projects choice | reachable |
+| Shell, a private-network *name* (`wiki.corp.example`) | Pion asks before the command runs | reachable through the proxy |
+| Shell, `localhost` or a loopback address | macOS: Pion asks for local ports (below); refused in `closed` mode. Linux: the command runs, and reaches only servers it started itself | a host rule does not help: these connections go direct, not through the proxy |
+| Shell, a literal private address (`10.0.0.5`) | refused, no prompt | reachable only through the proxy (`curl --noproxy ''`) |
+
+**Local ports (macOS).** The `localhost` row can be opened with one grant: when a
+command names `localhost` or a loopback address, Pion asks "Allow local
+ports?", for this session or this project. You can also ask yourself:
+
+    /sandbox-allow local
+    /sandbox-revoke session local
+    /sandbox-revoke project local
+
+It is all or nothing. Commands may then listen on and connect to every port
+on the machine: a dev server the agent starts, but also any model server,
+database or dev tool already running. If one of those is a proxy or tunnel,
+traffic can leave the machine through it, in `restricted` mode too. The grant
+is off by default, suspended in `closed` mode, saved outside the repository
+and shown by `/sandbox`. On Linux it does not exist: the sandbox has its own
+loopback, so a server started inside a command is reachable within that
+command, and services on the host are not. Pion therefore neither asks about
+nor refuses a command that names `localhost` there.
+
+The sandbox proxy is never handed `*`. It puts every host that no named rule
+covers to Pion, which admits public hosts and refuses the rest with the
+`/sandbox-allow domain <host>` command in the reason. A grant is by host name
+and applies to every port and to both routes.
+
+Limits: for a name, Pion checks the addresses it resolves to before the
+request and does not pin them, so a host that answers with a public address
+first and a private one a moment later is not caught on private ranges.
+Loopback, link-local and metadata answers are pinned and refused by the
+sandbox runtime for shell traffic; web tools have no such second check.
+
+Web requests time out, responses are bounded, and every redirect is checked
+against the same rules. Model requests and discovery reject redirects
+entirely, so an approved endpoint cannot forward a prompt to another
+destination.
 
 ### Adding allowed domains by hand
 
@@ -628,14 +637,6 @@ a policy file. Where a project has no `.pi/`, macOS also stops the agent from
 creating one. Linux does not: blocking a path that does not exist would mean
 leaving a placeholder file in the project, and a `.pi/` the agent creates
 gains it nothing (see the next section). Explicit user/org denials still apply.
-
-`npm install`/`npm ci` applies small, version- and SHA-256-checked edits via
-`lib/sandbox-patch.mjs`: preserve literal `?`/brackets in policy paths, and
-remove the runtime's built-in project-dotfile, `.vscode`/`.idea` and any-depth
-git denials. Pion supplies the explicit policy. Startup refuses an unpatched or
-unexpected runtime. Do not use `--ignore-scripts` unless you subsequently run
-`node lib/sandbox-patch.mjs`. Runtime upgrades must review this patch; no new
-patching dependency or runtime fork is required.
 
 Linux can still create temporary mount points for explicit denied paths that
 do not exist. Redundant child rules under protected directories are omitted,
@@ -1082,91 +1083,9 @@ it leaves other installations alone and removes `~/.pion` only when empty.
 
 ## Developing Pion
 
-The invariants to keep, each with its reason, are in
-[developing.md](developing.md); `CLAUDE.md` is their one-line summary.
-
-Work happens in the checkout; the installed runtime never changes until you
-re-run `install.sh`:
-
-    npm ci                           # clean, reproducible dependency install
-    PION_DIR=$PWD pion               # run the checkout in place (edit → relaunch)
-    npm test                         # lib units + UX tests against the real pinned pi
-    npx tsc --noEmit                 # typecheck (run bare — don't pipe it)
-    npm run adversarial              # OS-sandbox drills — real host only
-    sh install.sh                    # deploy your changes to ~/.pion/dist
-
-Pion owns the sandbox manager, execution, policy conversion and permission prompts.
-It uses `@anthropic-ai/sandbox-runtime` directly; no pi-sandbox dependency or peer
-override is needed. Permission prompts use Pi's native dialogs, support editable
-rules and session/project/global grants, and abort after ten minutes. Persistent
-grants show their destination and require confirmation. Re-run the full release
-gate for Pi or sandbox runtime updates. `install.sh` validates the staged runtime
-before replacing the old one.
-
-The runtime policy patch must also be reviewed when updating sandbox-runtime:
-inspect upstream policy matching, deny-list behavior and mount cleanup; update
-the reviewed edits and hashes in `lib/sandbox-patch.mjs`, then run clean
-development and production installs and `npm run test:release` on macOS and
-Linux. Do not simply regenerate
-hashes to bypass a mismatch. When changing `templates/agent/AGENTS.md`, add the
-outgoing version's SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`
-(a test fails until you do), so `install.sh` can update unedited copies.
-
-**LM Studio is the default test backend for now.** The scaffolded config
-points `pion` at a local [LM Studio](https://lmstudio.ai) server
-(`localhost:1234`), and that's what Pion development and manual end-to-end
-testing run against. The test suite above needs no live LLM — but to try
-`pion` interactively, LM Studio must be **running with its local server
-started and a model loaded** — see [Set up a model](../README.md#3-set-up-a-model-lm-studio)
-for the recommended `sharp-spark-x2.6-4b` and the LM Studio settings. If the
-`lms` CLI is installed, the launcher starts the server for you on launch
-(disable with `PION_AUTOSTART_LMS=0`) — but it does not load a model, so either
-load one in LM Studio or enable its Just-in-Time model loading so the first
-request loads it. Running Pion in WSL against LM Studio on Windows is covered in
-the README's [troubleshooting](../README.md#wsl-pion-cant-reach-lm-studio-on-windows).
-
-**Dev container → LM Studio on Windows.** Inside a container (e.g. a VS Code
-dev container), `localhost` is the container itself — a `localhost` baseUrl
-can never reach the host, and WSL mirrored networking doesn't help (it shares
-localhost between WSL and Windows, not with containers). `install.sh` handles
-this when it seeds `models.json`: in a container (detected via `/.dockerenv` /
-`/run/.containerenv`) it **probes** candidate URLs and takes the first whose
-`/models` answers — the **pion relay** (next paragraph) on the container's own
-gateway, the relay on the docker default-bridge gateway `172.17.0.1` (also
-reachable from compose/custom networks), then Docker Desktop's
-`host.docker.internal:1234` host proxy. It probes rather than detects because
-name-based detection lies: Docker Desktop's Windows hosts-file entry for
-`host.docker.internal` leaks through WSL DNS even when the engine is
-docker-in-WSL. If nothing answers (LM Studio off during install) it defaults
-to the relay URL and prints a note. Set `PION_LMSTUDIO_URL` to force any URL
-instead; an existing `models.json` is never modified (edit the baseUrl by
-hand). Verify from inside the
-container with `curl <baseUrl minus /v1>/v1/models` before launching pion.
-Only the LLM endpoint is involved — pi calls it from the host process, so no
-sandbox/mode change is needed or effective for it.
-
-The relay (engine-in-WSL case) is a one-time setup in the WSL distro that
-runs the docker engine, and lets LM Studio stay **loopback-only** — "Serve on
-Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
-
-    mkdir -p ~/.config/systemd/user
-    cp templates/lmstudio-relay.service ~/.config/systemd/user/
-    systemctl --user daemon-reload
-    systemctl --user enable --now lmstudio-relay
-    loginctl enable-linger    # start at boot, not at first login
-
-It relays `172.17.0.1:11234` (docker bridge gateway) → `127.0.0.1:1234`,
-where mirrored networking delivers the Windows LM Studio. Port 11234 because
-mirrored networking reserves Windows-bound ports on every address in the
-stack — binding 1234 fails even on `172.17.0.1`. The no-relay alternative is
-enabling **"Serve on Local Network"** (binds `0.0.0.0`) and pointing the
-baseUrl at the Windows LAN IP — but that exposes the server to the LAN,
-needs a firewall allowance, and breaks when DHCP changes the IP.
-
-[`CLAUDE.md`](../CLAUDE.md) documents the invariants that are easy to break
-(extension ordering, the single editor-component owner, why dist installs
-with `--omit=peer`, the completion keystroke-path rule) and the pi pin-bump
-checklist — read it before touching `extensions/`, `bin/pion` or `lib/launcher.mjs`.
+Everything for working on Pion itself is in [developing.md](developing.md):
+the commands, the release checks, and the rules to keep with their reasons.
+`CLAUDE.md` is the one-line summary of those rules.
 
 ## Built on
 

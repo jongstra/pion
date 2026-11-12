@@ -226,8 +226,8 @@ chmod 600 "$PION_AGENT_DIR/auth.json"
 # Inside a container, "localhost" is the container itself, so the scaffolded
 # lmstudio baseUrl (http://localhost:1234/v1) can never reach LM Studio on the
 # host. When models.json was seeded fresh inside a container, rewrite that one
-# entry to a URL that crosses the boundary (docs/reference.md "Dev container → LM Studio
-# on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
+# entry to a URL that crosses the boundary (docs/reference.md "Dev containers and
+# LM Studio on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
 # models.json is never touched (edit it by hand instead).
 if [ -n "$SEEDED_MODELS" ]; then
   LMS_URL=""
@@ -256,7 +256,7 @@ if [ -n "$SEEDED_MODELS" ]; then
       # now. Default to the relay convention, which is the documented setup.
       LMS_URL="$RELAY_URL"
       echo "    NOTE: no LM Studio endpoint answered from this container; defaulting to the relay URL." >&2
-      echo "          See docs/reference.md 'Dev container → LM Studio on Windows' for the host relay setup + verification." >&2
+      echo "          See docs/reference.md 'Dev containers and LM Studio on Windows' for the host relay setup + verification." >&2
     fi
   fi
   if [ -n "$LMS_URL" ]; then

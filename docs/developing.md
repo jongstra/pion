@@ -18,6 +18,25 @@ Unknown modes fall back to closed (fail-safe).
 A clone can ship any `.pi/` file, so nothing in the repository may widen what
 the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
+## Working on Pion
+
+- **Work in the checkout.** Nothing reaches the installed runtime in
+  `~/.pion/dist` until `sh install.sh` runs.
+- **To let an agent work on Pion, run the installed `pion` in the checkout.**
+  `PION_DIR=$PWD pion` runs the checkout's own code, which is right for
+  trying a change yourself, but the agent in that session cannot edit the
+  checkout: the running runtime and the docs store are write-protected, so
+  Pion cannot modify itself.
+- **Manual testing runs against LM Studio.** The shipped config points at a
+  local [LM Studio](https://lmstudio.ai) server (`localhost:1234`). The test
+  suites need no live model; an interactive session needs the server running
+  with a model loaded (README, "Set up a model"). With the `lms` command
+  installed the launcher starts the server (off with `PION_AUTOSTART_LMS=0`);
+  it does not load a model.
+- **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
+  SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`, so
+  `install.sh` can update the copies nobody edited. A test fails until you do.
+
 ## Commands
 
 - `npm ci` — clean install of pinned runtime packages and development tools;
@@ -48,6 +67,28 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   Doc failures must not invalidate the runtime.
 - Dev loop without reinstalling: `PION_DIR=$PWD pion` runs the checkout in
   place.
+
+## Release checks
+
+`npm run test:release` must pass on **macOS and Linux** before a release: the
+type check, the tests, the as-Linux run (on a Mac) and the real-sandbox
+suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets, an OS sandbox
+that cannot start is a failure, not a skip.
+
+- **Linux** runs in GitLab CI on Node 22.19 and 24, followed by a check of the
+  production dependency layout. CI installs OS packages as root, then runs npm
+  and the checks as the image's ordinary `node` user. The runner must allow
+  Bubblewrap user namespaces.
+- **macOS** is run by hand.
+- The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
+  registered tools and also covers project shell settings, inherited
+  credentials and recursive searches.
+- The launcher acceptance suite (`test/launcher-acceptance.mjs`) gets an
+  authorized model answer from a loopback server: no outside model, no real
+  credentials.
+- `npm run test:security` runs the fake-data regressions on their own (paths,
+  redirects, sandbox faults, model fallback, credentials). It does not
+  exercise the OS sandbox.
 
 ## Architecture invariants (do not break)
 
@@ -123,7 +164,11 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
   any-depth git denies. Explicit Pion policy remains. Version and whole-file hashes must match.
   `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
-  never loosen the hash check to make an unknown package pass. Home config is
+  never loosen the hash check to make an unknown package pass. On a bump, read
+  upstream's policy matching, deny-list behaviour and mount cleanup, update
+  the edits and hashes, then run clean development and production installs
+  and `npm run test:release` on both systems. `npm ci --ignore-scripts` skips
+  the patch: run `node lib/sandbox-patch.mjs` afterwards. Home config is
   write-protected, generic project dotfiles are editable, and `.pi` is protected
   as a directory. Runtime config omits redundant descendant deny mounts, even
   when old saved profiles retain those entries. Creation time is not trust.
@@ -374,5 +419,4 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   On Linux the runtime ignores the switch; refuse the grant there. A command
   that names this machine is neither asked about nor refused on Linux
   (`loopbackNeeds` in `lib/address.mjs`): its sandbox has its own loopback.
-- `npm run test:release` must pass on real macOS and Linux. Nested-sandbox
-  skips fail with PION_REQUIRE_OS_SANDBOX=1.
+- Release checks: see [Release checks](#release-checks) above.
