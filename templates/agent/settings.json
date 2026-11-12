@@ -1,7 +1,7 @@
 {
   "_help": "defaultProvider/defaultModel select the startup model. Global enabledModels (provider/** for namespaced IDs) gates Pion request authorization together with configured provider endpoint URLs. Empty scopes never fall back to unapproved public providers. Restart after changing authorization; project settings and live picker choices cannot broaden the startup snapshot.",
   "defaultProvider": "lmstudio",
-  "defaultModel": "bonsai-8b",
+  "defaultModel": "sharp-spark-x2.6-4b",
   "enabledModels": [
     "lmstudio/**"
   ],

@@ -44,7 +44,7 @@ if [ -n "$MISSING" ]; then
   echo "       The sandbox cannot start without them, and pion refuses to run unprotected." >&2
   if [ "$(uname -s)" = "Linux" ]; then
     echo "       Install these packages with your distro's package manager (apt/dnf/...):$MISSING" >&2
-    echo "       (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see README Requirements.)" >&2
+    echo "       (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see docs/reference.md, Platform notes.)" >&2
   else
     echo "       Install with: brew install ripgrep" >&2
   fi
@@ -258,6 +258,23 @@ while :; do
       "" | *[!A-Za-z0-9-]*) RESUME="--continue" ;;
       *) RESUME="--session-id $RESUME_ID" ;;
     esac
+    # Drop the user's own session selectors (-r, -c, --session, --session-id,
+    # --fork) and initial messages/@files from the original arguments: pi
+    # refuses "--session-id cannot be combined with --resume", and a replayed
+    # kickoff prompt would be sent into the resumed conversation again. Node
+    # prints only the indices to keep (digits), so arguments containing
+    # spaces/quotes are rebuilt verbatim via the positional list.
+    KEEP=" $(PION_DIR="$PION_DIR" node --input-type=module -e '
+      import { pathToFileURL } from "node:url";
+      const { restartArgIndices } = await import(pathToFileURL(process.env.PION_DIR + "/lib/restart-args.mjs").href);
+      console.log(restartArgIndices(process.argv.slice(1)).join(" "));
+    ' -- "$@") "
+    ARG_INDEX=0
+    for arg do
+      shift
+      case "$KEEP" in *" $ARG_INDEX "*) set -- "$@" "$arg" ;; esac
+      ARG_INDEX=$((ARG_INDEX + 1))
+    done
     continue
   fi
   exit "$CODE"

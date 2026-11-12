@@ -2,7 +2,7 @@
 
 Org-internal distribution of the pi coding agent: sandboxed, locked down by
 default, everything security-relevant pinned. Read the README for the user
-story; this file holds the invariants and workflows that are easy to get
+story (deep reference: `docs/reference.md`); this file holds the invariants and workflows that are easy to get
 wrong.
 
 Modes are a three-tier network-reach ladder (`lib/mode.mjs`): **closed**
@@ -87,7 +87,11 @@ modes fall back to closed (fail-safe).
   marker. The launcher resumes with `--session-id` (find-or-create). NOT
   `--session` (hard-errors on unknown ids) and NOT `--continue` (resumes the
   wrong session when the live one was never persisted). Ids are validated to
-  [A-Za-z0-9-]; anything else falls back to `--continue`.
+  [A-Za-z0-9-]; anything else falls back to `--continue`. On resume the
+  user's own selectors (`-r`, `-c`, `--session`, `--session-id`, `--fork`)
+  and initial messages/@files are dropped from the original argv
+  (`lib/restart-args.mjs`, checked against pi's real `parseArgs`) — pi
+  rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
 
 ## Verifying changes
 

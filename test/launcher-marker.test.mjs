@@ -39,9 +39,9 @@ function fixture() {
   return { pkg, repo, log };
 }
 
-/** @param {ReturnType<typeof fixture>} f  @param {Record<string, string>} extraEnv */
-function runLauncher(f, extraEnv = {}) {
-  const res = spawnSync("sh", [join(CHECKOUT, "bin", "pion")], {
+/** @param {ReturnType<typeof fixture>} f  @param {Record<string, string>} extraEnv  @param {string[]} args */
+function runLauncher(f, extraEnv = {}, args = []) {
+  const res = spawnSync("sh", [join(CHECKOUT, "bin", "pion"), ...args], {
     cwd: f.repo,
     env: {
       ...process.env,
@@ -159,4 +159,24 @@ test("launcher says so when the websearch package is missing, instead of pretend
   assert.ok(!runs[0].includes("web.ts"), "never pass pi an -e path that is not there");
   assert.match(stderr, /web search/i, "the user must be told web search is unavailable");
   assert.match(stderr, /install\.sh|npm install/i, "and told how to repair it");
+});
+
+// `pion -r` (or -c, --session, --fork) followed by /mode used to relaunch with
+// BOTH the user's selector and the launcher's --session-id, and pi exited with
+// "--session-id cannot be combined with --resume". An initial prompt would also
+// have been replayed into the resumed conversation.
+test("launcher drops session selectors and the initial prompt when resuming", () => {
+  const f = fixture();
+  const flag = join(f.repo, "stub-writes-marker");
+  writeFileSync(flag, "");
+  const args = ["-r", "--model", "my model", "--session-dir", "/tmp/s d", "fix the bug", "@notes.md", "--fork", "abc"];
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "sid-42" }, args);
+  assert.equal(status, 0);
+  assert.equal(runs.length, 2, "pi must be relaunched exactly once");
+  assert.match(runs[0], /-r --model my model/, "first launch gets the arguments untouched");
+  const resumed = runs[1];
+  assert.match(resumed, /--session-id sid-42 --model my model --session-dir \/tmp\/s d$/);
+  for (const gone of [" -r", "fix the bug", "@notes.md", "--fork", "abc"]) {
+    assert.ok(!resumed.includes(gone), `${gone} must not be passed on resume`);
+  }
 });

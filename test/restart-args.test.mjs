@@ -1,0 +1,61 @@
+// restartArgIndices must agree with the pinned pi parser: on resume, every
+// option the user passed survives unchanged, while session selectors and the
+// initial prompt (messages + @files) are gone. Comparing against the real
+// parseArgs catches a pi bump that adds or changes a value-taking flag.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { restartArgIndices } from "../lib/restart-args.mjs";
+
+const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { parseArgs } = await import(
+  pathToFileURL(join(CHECKOUT, "node_modules/@earendil-works/pi-coding-agent/dist/cli/args.js")).href
+);
+
+const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
+/** @param {string[]} argv */
+const filtered = (argv) => restartArgIndices(argv).map((i) => argv[i]);
+/** @param {{ unknownFlags: Map<string, unknown> } & Record<string, unknown>} parsed */
+function withoutPrompt(parsed) {
+  /** @type {Record<string, unknown>} */
+  const copy = { ...parsed, messages: [], fileArgs: [] };
+  for (const key of SESSION_KEYS) delete copy[key];
+  // A selector with no value left (`pion --session`) parses as an unknown
+  // flag; dropping it on resume is intended.
+  copy.unknownFlags = new Map([...parsed.unknownFlags].filter(([k]) => !["session", "session-id", "fork"].includes(k)));
+  return copy;
+}
+
+const CASES = [
+  [],
+  ["-r"],
+  ["-c", "hello"],
+  ["--resume", "--model", "qwen", "explain this"],
+  ["--session", "abc", "--thinking", "high"],
+  ["--session-id", "abc-1", "--provider", "lmstudio", "--model", "-weird-id"],
+  ["--fork", "/tmp/x.jsonl", "--name", "my session", "do it", "@a.md", "@b.ts"],
+  ["--model", "m", "--session-dir", "/tmp/s", "--no-session", "--verbose", "go"],
+  ["-p", "summarize", "--mode", "json"],
+  ["--print", "@file.md"],
+  ["--mode", "-r"],
+  ["--tui-mode", "fullscreen", "--use-theme", "dark", "msg"],
+  ["--list-models", "qwen"],
+  ["--my-ext-flag", "value", "message"],
+  ["--my-ext-flag", "--approve", "-a", "-nc", "msg"],
+  ["--my-ext=1", "msg"],
+  ["-t", "read,bash", "-xt", "edit", "-e", "./x.ts", "--skill", "s", "msg"],
+  ["--model", "m", "--", "-r", "@x"],
+  ["--session"],
+];
+
+for (const argv of CASES) {
+  test(`restart args: ${JSON.stringify(argv)}`, () => {
+    const kept = filtered(argv);
+    const after = parseArgs(kept);
+    assert.deepEqual(withoutPrompt(after), withoutPrompt(parseArgs(argv)), "options must survive unchanged");
+    assert.deepEqual(after.messages, [], "no initial message on resume");
+    assert.deepEqual(after.fileArgs, [], "no @file on resume");
+    for (const key of SESSION_KEYS) assert.equal(after[key], undefined, `${key} must be dropped`);
+  });
+}

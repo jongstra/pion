@@ -162,14 +162,14 @@ if [ "$(uname -s)" = "Linux" ]; then
   if command -v unshare >/dev/null 2>&1 && ! unshare -Ur true 2>/dev/null; then
     echo "WARNING: unprivileged user namespaces are blocked — the bash sandbox will NOT start." >&2
     echo "         Run Pion as a regular user on a host that permits Bubblewrap user namespaces." >&2
-    echo "         On a managed host, ask IT for the approved sandbox setup; see README Requirements." >&2
+    echo "         On a managed host, ask IT for the approved sandbox setup; see docs/reference.md, Platform notes." >&2
   fi
 fi
 if [ -n "$MISSING" ]; then
   echo "WARNING: missing sandbox dependencies:$MISSING" >&2
   if [ "$(uname -s)" = "Linux" ]; then
     echo "         pion will refuse to start until you install these packages (apt/dnf/...):$MISSING" >&2
-    echo "         (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see README Requirements.)" >&2
+    echo "         (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see docs/reference.md, Platform notes.)" >&2
   else
     echo "         pion will refuse to start until you run: brew install ripgrep" >&2
   fi
@@ -220,7 +220,7 @@ chmod 600 "$PION_AGENT_DIR/auth.json"
 # Inside a container, "localhost" is the container itself, so the scaffolded
 # lmstudio baseUrl (http://localhost:1234/v1) can never reach LM Studio on the
 # host. When models.json was seeded fresh inside a container, rewrite that one
-# entry to a URL that crosses the boundary (README "Dev container → LM Studio
+# entry to a URL that crosses the boundary (docs/reference.md "Dev container → LM Studio
 # on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
 # models.json is never touched (edit it by hand instead).
 if [ -n "$SEEDED_MODELS" ]; then
@@ -250,7 +250,7 @@ if [ -n "$SEEDED_MODELS" ]; then
       # now. Default to the relay convention, which is the documented setup.
       LMS_URL="$RELAY_URL"
       echo "    NOTE: no LM Studio endpoint answered from this container; defaulting to the relay URL." >&2
-      echo "          See README 'Dev container → LM Studio on Windows' for the host relay setup + verification." >&2
+      echo "          See docs/reference.md 'Dev container → LM Studio on Windows' for the host relay setup + verification." >&2
     fi
   fi
   if [ -n "$LMS_URL" ]; then
