@@ -369,9 +369,13 @@ that cannot start is a failure, not a skip.
 - Normalize/check tool paths before execution; apply read-budget trimming
   before recording full-file hashes. The executor receives the checked path.
 - **Policy files only tighten.** `readPolicy` (`lib/settings.mjs`) combines a
-  project's `.pi/policy.json` with `/etc/pion/policy.json`; the stricter value
-  wins and a malformed file is an error. Do not add an environment override
-  for the machine path: tests pass the path as an argument.
+  project's `.pi/policy.json` with the user's `~/.pion/agent/policy.json` and
+  `/etc/pion/policy.json`; the stricter value wins and a malformed file is an
+  error. Do not add an environment override for the machine path: tests pass
+  the paths as arguments. The user's file exists so that one person can
+  tighten their own installation without root and without changing
+  `org-config.json` for everyone; the agent can neither read nor write that
+  folder.
 - **Audit log** (`lib/audit.mjs`, `~/.pion/agent/audit.log`): one JSON line
   per grant, refusal, revocation and mode switch. Log targets (paths, hosts)
   and Pion's own reasons only, never a command line or file content.
@@ -415,6 +419,35 @@ that cannot start is a failure, not a skip.
   answer is the control. A declined folder is not offered again that session.
   On Linux the runtime skips write paths that do not exist, so a granted
   cache folder is created (`prepareCacheFolder`); macOS needs nothing.
+- **Protect home content is an allow list made of plain denies**
+  (`lib/home-content.mjs`, `homeContentRules` in `lib/sandbox-policy.mjs`).
+  With `protectHome` on, every entry of the home folder that is not hidden is
+  read-denied for commands, except what must stay readable: the project and
+  its git roots, the profile's read and write roots, the user's grants, and
+  tool folders (`HOME_TOOL_FOLDERS`, the organization's `homeToolFolders`,
+  the folders on `PATH`). Where a kept folder lies deeper, its ancestors are
+  listed and its siblings denied instead. The rules:
+  - Plain paths, listed at every refresh. Never a read exception
+    (`allowRead`): that would reopen the secret-file denies inside the
+    folder. A granted folder outside the project gets its own `.env` denies.
+  - Hidden top-level entries are never listed. Tools and their settings live
+    there, and the credential list covers the secrets among them.
+  - A tool folder counts only where it exists. A missing one would have its
+    parent listed entry by entry, and every deny costs time on each command
+    (macOS: about 35 ms for 150 of them). Grants and write roots always
+    count: a granted folder may be created later.
+  - A `bin` folder on `PATH` keeps the folder around it (an SDK needs more
+    than its `bin`), unless that folder sits directly in the home folder:
+    `~/Projects/bin` must not open every project.
+  - Off by default. `org-config.json` or a policy file switches it on; a
+    policy file can never switch it off (`readPolicy`).
+  - The question before a command (`pathsInCommand`, `protectedTarget`) is a
+    convenience, like the check of URLs. The denies are the control.
+  - Linux: a denied folder is a mask and a denied file reads as empty, so
+    assert host bytes. Links are skipped: bwrap cannot mount on one.
+
+  Checked on macOS with real tools (git, node, npm, python, pip, uv, go,
+  clang, ruby, pnpm, Poetry): none behaved differently with the setting on.
 - **A host no rule covers is the user's call, at the moment of the
   connection.** The runtime calls Pion's ask callback for every such host
   (`decideHost` in `lib/sandbox-state.mjs`, verdicts from `hostVerdict` in

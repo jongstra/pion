@@ -520,6 +520,75 @@ Revocation removes that exact rule in that scope. Organization rules and other
 matching grants still apply. Restart other running sessions after revoking a
 saved grant; their existing sandbox policy is not updated automatically.
 
+### What commands may read
+
+The file tools ask before they read outside the project. A shell command
+cannot ask while it runs, so by default it may read the whole disk except the
+denied paths: `.env` files and the credential stores listed under
+[Known gaps](#known-gaps-and-limitations).
+
+**Protect home content** is a setting that narrows this. With it on, a command
+reads in your home folder only:
+
+- the project, and the rest of its git repository;
+- your tools: hidden folders such as `~/.cargo` and `~/.config` (the
+  credential stores stay closed), the folders on your `PATH`, and a short list
+  of known tool folders (`~/go`, conda, on macOS `~/Library/Caches` and
+  `~/Library/Developer`, among others);
+- the folders you granted.
+
+Everything else in the home folder is closed to commands: documents,
+downloads, the desktop, other projects, and on macOS the app data in
+`~/Library` (mail, messages, browser profiles). There a command gets
+"Operation not permitted" on macOS; on Linux the folder looks empty.
+
+It is off by default. Switch it on in one of these places:
+
+| Where | Applies to |
+|-------|------------|
+| `{"protectHome": true}` in `~/.pion/agent/policy.json` | all your projects |
+| `{"protectHome": true}` in a project's `.pi/policy.json` | that project, for everyone who works in it |
+| `{"protectHome": true}` in `/etc/pion/policy.json` | every user and project on that machine |
+| `"protectHome": true` in `org-config.json` | everyone, from their next install |
+
+To try it yourself:
+
+    echo '{"protectHome": true}' > ~/.pion/agent/policy.json
+
+and start Pion again. A policy file can switch it on, never off: remove the
+line to switch it off. `/sandbox` shows whether it is on.
+
+**Reading another folder.** When a command names a folder it may not read
+(`cat ~/Documents/spec.pdf`, `ls ../other-project`), Pion asks before the
+command runs:
+
+    Allow read: /home/you/Documents
+    A command names this folder, which is outside the project.
+
+Choose this session, this project or all projects, as with any grant. To
+allow a folder yourself: `/sandbox-allow read ~/Documents/specs`. With the
+setting on, a read grant counts for commands as well as for the file tools.
+`.env` files inside a granted folder stay closed.
+
+Limits:
+
+- Pion sees only the paths written in the command. A program that opens a
+  closed folder by itself is refused without a question: grant the folder and
+  run it again.
+- A tool that lives in a folder that is not hidden, not on `PATH` and not on
+  the list needs a grant. Choose "all projects" once, or have the
+  organization add the folder to `homeToolFolders` in `org-config.json`.
+- Only the home folder is covered. Other disks and, on WSL, `/mnt/c` stay as
+  readable as before, and so do hidden folders outside the credential list.
+- Pion lists the home folder when the sandbox starts and after every grant. A
+  folder that appears later is closed from the next start or grant on.
+- A link in the home folder is not closed itself; what it points to is judged
+  where it lies. A grant with a wildcard does not count for commands.
+- Started in the home folder itself, or with a grant for it, Pion has nothing
+  left to close. `/sandbox` says so.
+- Every closed entry costs a little on each command: about 35 ms in total for
+  a home folder with 150 of them, measured on macOS.
+
 ### Where commands may write
 
 By default a command can write in the project folder and the temp folders
@@ -549,19 +618,28 @@ Upgrading: earlier versions made all of `~/.cache` writable. That entry is
 removed from saved profiles on the next start, so expect the question once
 per tool.
 
-### Machine-wide policy
+### Policy files
 
-An administrator can tighten every project on a machine with
-`/etc/pion/policy.json`. It takes the same two settings as a project's own
-`.pi/policy.json`:
+A policy file tightens the rules. There are three, all optional, and all take
+the same three settings:
 
-    { "allowOpenMode": false, "secretGuard": "block" }
+    { "allowOpenMode": false, "secretGuard": "block", "protectHome": true }
 
-Both files can only tighten. Open mode is forbidden when either file forbids
-it, and secret files are blocked without a prompt when either asks for
-`"block"`; neither file can undo the other. A file that does not parse stops
-Pion with an error instead of being ignored. Keep the file root-owned; Pion
-only reads it. `/sandbox` shows the limits in force.
+| File | Whose | Applies to |
+|------|-------|------------|
+| `.pi/policy.json` in a project | the project's | everyone who works in it |
+| `~/.pion/agent/policy.json` | yours | all your projects |
+| `/etc/pion/policy.json` | the administrator's | every user and project on the machine |
+
+They can only tighten. Open mode is forbidden when one file forbids it, secret
+files are blocked without a prompt when one asks for `"block"`, and home
+content is protected when one asks for it (see
+[What commands may read](#what-commands-may-read)); no file can undo another.
+The agent cannot edit them: an existing `.pi/` folder, Pion's own folder and
+`/etc` are closed to it. A file that does not parse stops Pion with an error
+instead of being ignored. Keep the machine file root-owned. Pion only reads
+these files; `/sandbox` shows the limits in force and the files they come
+from.
 
 ### Audit log
 
@@ -592,7 +670,7 @@ package and build settings that can hold a password (`~/.npmrc`,
 regions. Builds must read those settings files, so the shell can. Grants are per path
 and per tool, remain in memory, and reset when Pion exits. Without a UI, access
 is refused. `secretGuardMode: "block"` in org config, or `secretGuard: "block"`
-in `.pi/policy.json` or the machine-wide policy file, makes these checks
+in a [policy file](#policy-files), makes these checks
 unconditional denials. `/sandbox` lists the allowances of the current session. A repository's
 `policy.json` can only tighten: `"prompt"` there does not relax an org `"block"`,
 just as it can forbid open mode but never grant it.
@@ -672,7 +750,7 @@ them: `pion --approve` is refused. What a repository can do:
 - give the agent instructions in `AGENTS.md`, which is project content like
   any other file;
 - tighten the rules with `.pi/policy.json`, which Pion reads itself (see
-  [Machine-wide policy](#machine-wide-policy) for what it may contain).
+  [Policy files](#policy-files) for what it may contain).
 
 Pion never writes inside a repository's `.pi/` and never creates one. Skills
 you want in every project go in `~/.agents/skills`, skills for the whole
@@ -972,7 +1050,10 @@ before running them.
 
 **Bash reads are default-allow outside denied regions:** The OS sandbox
 denies reads only inside the explicit `denyRead` regions; everything else on
-disk is readable from bash. The denied regions are `.env`, `.env.*` and the
+disk is readable from bash. The "protect home content" setting closes the
+rest of the home folder as well (see
+[What commands may read](#what-commands-may-read)); it is off by default.
+The denied regions are `.env`, `.env.*` and the
 home credential stores in `CREDENTIAL_PATHS` (`lib/guard.mjs`):
 
 | Kind | Paths |

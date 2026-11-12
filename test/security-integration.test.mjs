@@ -27,7 +27,7 @@ SandboxManager.cleanupAfterCommand = () => {};
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
-const { baseProfile } = await load('lib/profiles.mjs');
+const { baseProfile, loadOrgConfig } = await load('lib/profiles.mjs');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
 applyMode(cwd, 'restricted');
 const loaded = await discoverAndLoadExtensions([root, join(root, 'extensions/web.ts')], cwd, agent);
@@ -431,6 +431,72 @@ test('local ports are one explicit grant: asked when a command names this machin
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.localPorts = false;
     applyMode(cwd, 'restricted');
+  }
+});
+
+// "Protect home content": with the switch on, commands read the project, the
+// user's tools and granted folders. A command that names another folder gets
+// the read question before it runs.
+test('with home content protected, a command that names a folder outside the project is asked about first', async () => {
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-protect-home-')));
+  const priorHome = process.env.HOME;
+  const policy = join(cwd, '.pi/policy.json'), priorPolicy = readFileSync(policy, 'utf8');
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  let prompts = 0, choice = 'Abort', shown = '';
+  ctx.hasUI = true;
+  ctx.ui.select = async text => { prompts++; shown = text; return choice; };
+  const refresh = () => ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
+  const hidden = () => runtimeConfig.filesystem.denyRead.includes(join(home, 'Documents'));
+  try {
+    process.env.HOME = home;
+    mkdirSync(join(home, 'Documents', 'work'), { recursive: true });
+    writeFileSync(join(home, 'Documents', 'work', 'letter.txt'), 'x');
+    writeFileSync(join(home, '.toolrc'), 'x');
+    const read = { command: `cat ${join(home, 'Documents', 'work', 'letter.txt')}` };
+
+    // Off unless the organization or a policy file asks for it.
+    await refresh();
+    if (loadOrgConfig().protectHome !== true) {
+      assert.equal(hidden(), false);
+      assert.equal(await call('bash', read), undefined);
+      assert.equal(prompts, 0);
+    }
+
+    writeFileSync(policy, JSON.stringify({ ...JSON.parse(priorPolicy), protectHome: true }));
+    await refresh();
+    assert.equal(hidden(), true);
+    await ext('sandbox.ts').commands.get('sandbox').handler('', ctx);
+    assert.match(notices.at(-1), /Home content: protected/);
+    assert.match(notices.at(-1), /Policy \(\.pi\/policy\.json; can only tighten\): .*home content protected/);
+
+    const declined = await call('bash', read);
+    assert.equal(prompts, 1);
+    assert.match(shown, new RegExp(`Allow read: ${join(home, 'Documents', 'work').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`), 'the folder the file lies in');
+    assert.match(shown, /outside the project/);
+    assert.equal(declined.block, true);
+
+    // Hidden tool settings and the project itself need no question.
+    assert.equal(await call('bash', { command: `cat ${join(home, '.toolrc')} && cat ./normal.txt` }), undefined);
+    assert.equal(prompts, 1);
+
+    choice = 'Allow for this session';
+    assert.equal(await call('bash', read), undefined);
+    assert.equal(prompts, 2);
+    assert.ok(!runtimeConfig.filesystem.denyRead.includes(join(home, 'Documents', 'work')), 'the granted folder is open to commands');
+    assert.equal(await call('bash', read), undefined);
+    assert.equal(prompts, 2, 'not asked again');
+
+    // A grant of the home folder itself leaves nothing to hide, and /sandbox says so.
+    sandboxState.allowances.readPaths.push(home);
+    await ext('sandbox.ts').commands.get('sandbox').handler('', ctx);
+    assert.match(notices.at(-1), /Home content: protection is on, but hides nothing here/);
+  } finally {
+    ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
+    sandboxState.allowances.readPaths.length = 0;
+    writeFileSync(policy, priorPolicy);
+    process.env.HOME = priorHome;
+    rmSync(home, { recursive: true, force: true });
+    await refresh();
   }
 });
 

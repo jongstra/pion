@@ -3,11 +3,17 @@ import assert from 'node:assert/strict';
 import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand } from '../lib/sandbox-policy.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
+import { loadOrgConfig } from '../lib/profiles.mjs';
 import { projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
+import { tempOutsideWriteFolders } from './home-fixture.mjs';
+
+// Nobody's own grants or policy file: several checks below compare whole lists.
+process.env.PION_AGENT_DIR = mkdtempSync(join(tmpdir(), 'pion-policy-agent-'));
+process.on('exit', () => rmSync(String(process.env.PION_AGENT_DIR), { recursive: true, force: true }));
 
 const TEMPLATES = (/** @type {string} */ root) => ['.env.example', '.env.sample', '.env.template'].map(name => `${root}/**/${name}`);
 
@@ -225,4 +231,60 @@ test('Linux puts no placeholder where a project has no .pi or .agents folder; ex
       assert.ok(denies('darwin').includes(join(root, name)));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// "Protect home content": with the switch on, commands read the project, the
+// user's tools and what the user grants, not the rest of the home folder.
+test('with home content protected, commands lose the home folder except the project, tools and grants', () => {
+  const priorHome = process.env.HOME;
+  // Not in /tmp: commands may write there, and a home folder inside a folder
+  // that is open anyway has no content to protect.
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
+  try {
+    process.env.HOME = home;
+    const project = join(home, 'Projects', 'app');
+    for (const dir of ['Documents', 'Projects/app', 'Projects/other/sub', '.cargo', 'go']) mkdirSync(join(home, dir), { recursive: true });
+    for (const file of ['Documents/letter.txt', '.gitconfig', 'notes.txt', 'Projects/other/.env']) writeFileSync(join(home, file), 'x');
+    const none = { domains: [], readPaths: /** @type {string[]} */ ([]), writePaths: [] };
+    const reads = (allowances = none, protectHome = true) =>
+      buildRuntimeConfig({ ...effectivePolicy(project), protectHome }, allowances, project).filesystem;
+
+    assert.equal(effectivePolicy(project).protectHome, loadOrgConfig().protectHome === true, 'off unless the organization or a policy file asks for it');
+    assert.equal(reads(none, false).denyRead.some(path => path.startsWith(join(home, 'Documents'))), false);
+    const on = reads().denyRead;
+    for (const path of ['Documents', 'notes.txt', 'Projects/other']) assert.ok(on.includes(join(home, path)), `${path} is hidden`);
+    for (const path of ['.gitconfig', '.cargo', 'go', 'Projects/app', 'Projects']) assert.ok(!on.includes(join(home, path)), `${path} stays readable`);
+
+    // A read grant opens that folder for commands; its .env files stay closed.
+    const other = join(home, 'Projects', 'other');
+    const granted = reads({ ...none, readPaths: [other] });
+    assert.ok(!granted.denyRead.includes(other));
+    for (const rule of ['.env', '**/.env', '**/.env.*']) assert.ok(granted.denyRead.includes(join(other, rule)), rule);
+    assert.ok(granted.allowRead.includes(join(other, '**/.env.example')), 'its environment templates stay readable');
+    assert.ok(granted.denyRead.includes(join(home, 'Documents')), 'the rest stays hidden');
+
+    // A tool on PATH stays readable, with the installation around its bin folder.
+    for (const dir of ['dev/flutter/bin', 'dev/notes', 'Apps/Support/other']) mkdirSync(join(home, dir), { recursive: true });
+    const rules = (/** @type {string[]} */ homeToolFolders = []) =>
+      homeContentRules({ ...effectivePolicy(project), protectHome: true, homeToolFolders }, none, project,
+        { path: `/usr/bin:${join(home, 'dev/flutter/bin')}:${join(home, 'gone/bin')}` }).denies;
+    assert.ok(rules().includes(join(home, 'dev/notes')));
+    assert.ok(!rules().some(path => path.startsWith(join(home, 'dev/flutter'))));
+    // A tool folder counts only where it exists: a missing one would have its
+    // parent listed entry by entry, and every entry costs time on each command.
+    assert.ok(rules(['~/Apps/Support/tool']).includes(join(home, 'Apps')), 'hidden whole');
+    mkdirSync(join(home, 'Apps/Support/tool'));
+    assert.deepEqual(rules(['~/Apps/Support/tool']).filter(path => path.startsWith(join(home, 'Apps'))), [join(home, 'Apps/Support/other')]);
+
+    // A granted folder that a rule denies stays closed whole, templates included.
+    const closed = { ...effectivePolicy(project), protectHome: true };
+    closed.filesystem.denyRead.push(other);
+    assert.deepEqual(buildRuntimeConfig(closed, { ...none, readPaths: [other] }, project).filesystem.allowRead
+      .filter(path => path.startsWith(other)), []);
+
+    // A policy file switches it on for the project.
+    mkdirSync(join(project, '.pi'));
+    writeFileSync(join(project, '.pi', 'policy.json'), '{"protectHome": true}');
+    assert.equal(effectivePolicy(project).protectHome, true);
+  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
 });

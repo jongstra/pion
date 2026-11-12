@@ -12,5 +12,9 @@
   ],
   "_retractedDomains_help": "Deleting a domain above does NOT remove it from existing installs (user grants are preserved by the same merge). To revoke a domain fleet-wide, list it here.",
   "retractedDomains": [],
-  "secretGuardMode": "prompt"
+  "secretGuardMode": "prompt",
+  "_protectHome_help": "false: shell commands may read the whole disk except the credential stores. true: in the home folder they read only the project, hidden tool folders, the folders below and what the user grants; documents, downloads, other projects and app data need a read grant. A policy file (a project's .pi/policy.json, a user's ~/.pion/agent/policy.json or /etc/pion/policy.json) can switch it on with {\"protectHome\": true}, never off.",
+  "protectHome": false,
+  "_homeToolFolders_help": "Folders in the home folder that are not hidden and that tools need, on top of Pion's own list (~/go, ~/bin, conda folders, parts of ~/Library). Only used when protectHome is on.",
+  "homeToolFolders": []
 }

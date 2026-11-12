@@ -16,8 +16,9 @@ Each rule below is one line. **Its reason and details are in
   `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath`): mode, grants,
   restart marker. Never read `pion.json` or `sandbox.json` from a project;
   nothing in a repository may widen what the agent can do.
-- **Policy files only tighten:** a project's `.pi/policy.json` and
-  `/etc/pion/policy.json` (`readPolicy`); the stricter value wins.
+- **Policy files only tighten:** a project's `.pi/policy.json`, the user's
+  `~/.pion/agent/policy.json` and `/etc/pion/policy.json` (`readPolicy`); the
+  stricter value wins.
 - **A repository cannot configure Pion or pi.** `.pi/policy.json` is the only
   repository file Pion reads; pi runs with `--no-approve`, and `--approve` is
   refused. Pion never writes inside a repository's `.pi/` or creates one.
@@ -76,6 +77,10 @@ Profiles
 - Default write roots are the project and the temp folders, nothing in the
   home folder. A cache folder is a grant, offered after a command fails on
   one (`lib/cache-offer.mjs`): one folder below the cache root, never a file.
+- Protect home content (`protectHome`, `lib/home-content.mjs`): plain read
+  denies for the home entries that are not hidden, listed at every refresh;
+  never a read exception. Off by default; a policy file switches it on, never
+  off. Tool folders count only where they exist.
 
 Network
 - Open mode's `*` means public hosts only (`lib/address.mjs`). Never pass `*`

@@ -5,13 +5,15 @@ import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/p
 import { resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
-import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON } from '../lib/permissions.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
+import { pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
+import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
 import { homedir } from 'node:os';
+import { statSync } from 'node:fs';
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
@@ -167,6 +169,22 @@ export default function (pi: ExtensionAPI) {
               const failure = await grant('domain', domain, ctx, LOCAL_ADDRESS_REASON);
               if (failure) throw new Error(failure);
             }
+          }
+        }
+        // With home content protected, a command that names a folder it may
+        // not read gets the question first. Without it the command would see
+        // a refusal on macOS and, on Linux, a folder that looks empty.
+        if (config.protectHome) {
+          const denies = homeContentRules(config, allowances, ctx.cwd).denies;
+          const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+          const granted: string[] = [];
+          for (const named of pathsInCommand(String(event.input.command), homedir(), ctx.cwd)) {
+            let target: string | undefined;
+            try { target = protectedTarget(resolveToolPath(named, ctx.cwd), denies, isFolder); } catch { continue; }
+            if (!target || granted.some(folder => target === folder || target!.startsWith(folder + '/'))) continue;
+            const failure = await grant('read', target, ctx, HOME_CONTENT_REASON);
+            if (failure) throw new Error(failure);
+            granted.push(target);
           }
         }
       }

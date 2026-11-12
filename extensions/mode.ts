@@ -46,7 +46,7 @@ export default function (pi: ExtensionAPI) {
       // the vetted domains, which the policy did not object to.
       mode = "restricted";
       ctx.ui.notify(
-        "Open mode is forbidden by .pi/policy.json — reverting this repo to restricted.",
+        "Open mode is forbidden by a policy file (/sandbox names it) — reverting this repo to restricted.",
         "warning",
       );
     }
@@ -85,7 +85,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (target === "open" && !openModeAllowed(ctx.cwd)) {
-        ctx.ui.notify("Open mode is forbidden for this repo (.pi/policy.json).", "error");
+        ctx.ui.notify("Open mode is forbidden here by a policy file (/sandbox names it).", "error");
         return;
       }
       // Confirm when opening the network up (closed suspends domain exceptions).

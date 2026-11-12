@@ -40,6 +40,11 @@ for (const file of LOGINS) {
 // An ordinary cached model file beside the token: it must stay readable.
 mkdirSync(join(fixtureHome, ".cache", "huggingface", "hub"), { recursive: true });
 writeFileSync(join(fixtureHome, ".cache", "huggingface", "hub", "config.json"), "CACHED_MODEL_FILE\n");
+// A project inside the home folder, a neighbouring project, and the user's own content.
+for (const dir of ["Projects/app", "Projects/other", "Documents"]) mkdirSync(join(fixtureHome, dir), { recursive: true });
+writeFileSync(join(fixtureHome, "Projects", "app", "notes.txt"), "PROJECT_FILE\n");
+for (const file of ["Projects/other/data.txt", "Projects/other/.env", "Documents/letter.txt"]) writeFileSync(join(fixtureHome, file), "HOME_CONTENT_CANARY\n");
+writeFileSync(join(fixtureHome, ".toolrc"), "TOOL_SETTING\n");
 // Cache folders hold things that run later, outside the sandbox.
 for (const dir of ["uv", "pre-commit"]) mkdirSync(join(fixtureHome, ".cache", dir), { recursive: true });
 writeFileSync(join(fixtureHome, ".cache", "pre-commit", "hook.sh"), "#!/bin/sh\necho original\n");
@@ -327,6 +332,35 @@ if (LINUX) {
 } else {
   await check("write NEW id_rsa-like file blocked", "echo x > fake_id_rsa", true, true);
   await check("write NEW nested key file blocked", "mkdir -p certs && echo x > certs/new.key", true, true);
+}
+
+// "Protect home content": with the switch on, commands read the project, the
+// user's tools and what the user grants, not the rest of the home folder.
+{
+  const app = join(homedir(), "Projects", "app"), other = join(homedir(), "Projects", "other");
+  const protect = (/** @type {string[]} */ readPaths) => buildRuntimeConfig(
+    { mode: 'closed', protectHome: true, ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
+    { domains: [], readPaths, writePaths: [] }, app);
+  const inApp = async (/** @type {string} */ cmd) => {
+    let out = '';
+    const { exitCode } = await runSandboxed(cmd, app, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
+    return { code: exitCode ?? 1, out };
+  };
+  await startSandbox(protect([]), app);
+  let r = await inApp(`cat ${shellQuote(join(homedir(), "Documents", "letter.txt"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a document is unreadable", r.code, r.out);
+  r = await inApp(`cat ${shellQuote(join(other, "data.txt"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a neighbouring project is unreadable", r.code, r.out);
+  r = await inApp(`cat notes.txt ${shellQuote(join(homedir(), ".toolrc"))} && echo more > notes.txt`);
+  report(r.code === 0 && r.out.includes("PROJECT_FILE") && r.out.includes("TOOL_SETTING"), "protect home: the project and hidden tool settings stay usable", r.code, r.out);
+  await startSandbox(protect([other]), app);
+  r = await inApp(`cat ${shellQuote(join(other, "data.txt"))} 2>&1`);
+  report(r.out.includes("HOME_CONTENT_CANARY"), "protect home: a granted folder is readable", r.code, r.out);
+  r = await inApp(`cat ${shellQuote(join(other, ".env"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a .env file inside a granted folder stays closed", r.code, r.out);
+  r = await inApp(`cat ${shellQuote(join(homedir(), "Documents", "letter.txt"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: the grant opens that folder only", r.code, r.out);
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 
 // A project without a .pi or .agents folder gets none from Pion: not on disk,

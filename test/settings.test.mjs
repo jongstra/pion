@@ -77,30 +77,52 @@ test("machine policy and project policy combine; the stricter setting always win
   const { readPolicy, MACHINE_POLICY_PATH } = await import("../lib/settings.mjs");
   assert.equal(MACHINE_POLICY_PATH, "/etc/pion/policy.json");
   const dir = mkdtempSync(join(tmpdir(), "pion-machine-policy-"));
-  const cwd = join(dir, "repo"), machine = join(dir, "machine.json");
+  const cwd = join(dir, "repo"), machine = join(dir, "machine.json"), user = join(dir, "user.json");
   mkdirSync(join(cwd, ".pi"), { recursive: true });
   const project = (/** @type {object} */ value) => writeFileSync(join(cwd, ".pi", "policy.json"), JSON.stringify(value));
+  const policy = () => readPolicy(cwd, machine, user);
 
-  assert.deepEqual(readPolicy(cwd, machine), {}, "no files, no policy");
+  assert.deepEqual(policy(), { files: [] }, "no files, no policy");
   writeFileSync(machine, JSON.stringify({ allowOpenMode: false, secretGuard: "block" }));
-  assert.deepEqual(readPolicy(cwd, machine), { allowOpenMode: false, secretGuard: "block", machine: true });
+  assert.deepEqual(policy(), { allowOpenMode: false, secretGuard: "block", files: [machine] });
 
   project({ allowOpenMode: true, secretGuard: "prompt" });
-  const tightened = readPolicy(cwd, machine);
+  const tightened = policy();
   assert.equal(tightened.allowOpenMode, false, "a project cannot re-allow open mode");
   assert.equal(tightened.secretGuard, "block", "a project cannot relax the secret guard");
 
   writeFileSync(machine, JSON.stringify({}));
   project({ allowOpenMode: false });
-  assert.equal(readPolicy(cwd, machine).allowOpenMode, false, "a project may still tighten on its own");
+  assert.equal(policy().allowOpenMode, false, "a project may still tighten on its own");
   project({});
   writeFileSync(machine, JSON.stringify({ secretGuard: "prompt", allowOpenMode: true }));
-  const relaxed = readPolicy(cwd, machine);
+  const relaxed = policy();
   assert.notEqual(relaxed.allowOpenMode, false);
   assert.notEqual(relaxed.secretGuard, "block");
 
-  for (const text of ["{", "null", '{"allowOpenMode":"no"}', '{"secretGuard":"off"}']) {
+  // Protecting home content is switched on by any file, and off by none.
+  writeFileSync(machine, JSON.stringify({}));
+  project({ protectHome: true });
+  assert.equal(policy().protectHome, true, "a project can ask for it");
+  writeFileSync(machine, JSON.stringify({ protectHome: true }));
+  project({ protectHome: false });
+  assert.equal(policy().protectHome, true, "a project cannot switch it off");
+  project({});
+
+  // The user's own file, for all their projects: the same settings, the same rule.
+  writeFileSync(machine, JSON.stringify({}));
+  assert.equal(policy().protectHome, undefined);
+  writeFileSync(user, JSON.stringify({ protectHome: true, allowOpenMode: false, secretGuard: "block" }));
+  assert.deepEqual(policy(), { protectHome: true, allowOpenMode: false, secretGuard: "block", files: [".pi/policy.json", user, machine] });
+  project({ protectHome: false, allowOpenMode: true, secretGuard: "prompt" });
+  assert.deepEqual({ ...policy(), files: [] }, { protectHome: true, allowOpenMode: false, secretGuard: "block", files: [] }, "a project cannot undo it");
+  writeFileSync(user, "{");
+  assert.throws(policy, /invalid.*user\.json/, "a malformed file of the user's own fails closed too");
+  writeFileSync(user, JSON.stringify({}));
+  project({});
+
+  for (const text of ["{", "null", '{"allowOpenMode":"no"}', '{"secretGuard":"off"}', '{"protectHome":"yes"}']) {
     writeFileSync(machine, text);
-    assert.throws(() => readPolicy(cwd, machine), /invalid.*machine\.json/, "a malformed machine policy fails closed");
+    assert.throws(policy, /invalid.*machine\.json/, "a malformed machine policy fails closed");
   }
 });
