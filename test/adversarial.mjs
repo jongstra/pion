@@ -534,10 +534,12 @@ if (inTempWriteFolder(homedir())) {
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
     { domains: [], readPaths: [], writePaths: [] }, checkout), checkout);
   let out = '', code = 1, gaveUp = '';
-  // A test that hangs fails by name after half a minute (the slowest takes a
-  // few seconds), instead of holding the whole run until this drill gives up.
+  // A test that hangs fails by name after two minutes, the limit `npm test`
+  // has, instead of holding the whole run until this drill gives up. Less is
+  // too little where node starts slowly: with Ubuntu's own package the
+  // installer tests take about a minute.
   try {
-    code = (await runSandboxed("node --import ./test/isolate-home.mjs --test --test-reporter=spec --test-timeout=30000 'test/*.test.mjs' 2>&1", checkout,
+    code = (await runSandboxed("node --import ./test/isolate-home.mjs --test --test-reporter=spec --test-timeout=120000 'test/*.test.mjs' 2>&1", checkout,
       { timeout: 360, onData(chunk) { out += chunk.toString(); } })).exitCode ?? 1;
   } catch (error) { gaveUp = error instanceof Error ? error.message : String(error); }
   const count = (/** @type {string} */ label) => new RegExp(`^ℹ ${label} (\\d+)`, "m").exec(out)?.[1] ?? "?";
