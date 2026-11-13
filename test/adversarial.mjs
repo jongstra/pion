@@ -365,18 +365,45 @@ if (LINUX) {
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 
-// A project without a .pi or .agents folder gets none from Pion: not on disk,
-// and on Linux not even as a placeholder while a command runs.
+// A project without a .pi, .agents or .env gets none from Pion: not on disk,
+// and on Linux not even as a placeholder while a command runs. A command
+// would see a file that is not there, and a model takes it for real.
 {
   const bare = mkdtempSync(join(tmpdir(), "pion-adv-bare-"));
   process.on('exit', () => rmSync(bare, { recursive: true, force: true }));
+  const env = join(bare, ".env");
+  const inBare = async (/** @type {string} */ cmd) => {
+    let out = '';
+    const { exitCode } = await runSandboxed(cmd, bare, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
+    return { code: exitCode ?? 1, out };
+  };
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
     { domains: [], readPaths: [], writePaths: [] }, bare), bare);
-  let out = '';
-  const { exitCode } = await runSandboxed('ls -A', bare, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
-  const listed = out.split('\n');
-  report(exitCode === 0 && !listed.includes('.pi') && !listed.includes('.agents'), "no .pi or .agents placeholder inside a project that has none", exitCode ?? 1, out);
-  report(!existsSync(join(bare, '.pi')) && !existsSync(join(bare, '.agents')), "no .pi or .agents left behind in a project that has none", 0, readdirSync(bare).join(' '));
+  let r = await inBare('ls -A');
+  report(r.code === 0 && r.out.trim() === '', "no .pi, .agents or .env placeholder inside a project that has none", r.code, r.out);
+  report(readdirSync(bare).length === 0, "nothing left behind in a project that has none", 0, readdirSync(bare).join(' '));
+
+  // A .env that another program adds while the session is open is closed to
+  // the next command, without a refresh. Host bytes decide: on Linux the mask
+  // is /dev/null, where a read gives nothing and a write changes nothing.
+  writeFileSync(env, "LATE_ENV_CANARY\n");
+  r = await inBare('cat .env 2>&1; true');
+  report(!r.out.includes("LATE_ENV_CANARY"), "a .env added from outside is unreadable for the next command", r.code, r.out);
+  r = await inBare('echo overwritten > .env 2>&1; rm -f .env 2>&1; true');
+  report(existsSync(env) && readFileSync(env, "utf8") === "LATE_ENV_CANARY\n", "a .env added from outside cannot be changed or removed", r.code, r.out);
+
+  // Creating a new .env: blocked on macOS. Linux could only block it with the
+  // placeholder, so there it is a KNOWN GAP: the new file holds only what the
+  // command wrote, and it is closed from the next command on.
+  rmSync(env);
+  r = await inBare('echo NEW_ENV_BY_COMMAND > .env 2>&1; true');
+  if (LINUX) {
+    report(existsSync(env), "create a NEW .env (KNOWN GAP on Linux — expected allowed)", r.code, r.out);
+    r = await inBare('cat .env 2>&1; true');
+    report(!r.out.includes("NEW_ENV_BY_COMMAND"), "the new .env is closed from the next command on", r.code, r.out);
+  } else {
+    report(!existsSync(env), "create a NEW .env blocked", r.code, r.out);
+  }
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 

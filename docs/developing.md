@@ -306,15 +306,25 @@ that cannot start is a failure, not a skip.
   Because nothing else in `.pi/` counts, and nothing at all in a project's
   `.agents/`, a missing one needs no protection from being created. Linux
   could only give that with a placeholder file in the project during every
-  command, so `withoutMissingHarnessFolders` (`lib/sandbox-policy.mjs`) drops
+  command, so `withoutLinuxPlaceholders` (`lib/sandbox-policy.mjs`) drops
   those denies there; an agent-made `.pi/` can at most hold a policy that
   tightens or stops the next start with a clear error. An existing `.pi` or
   `.agents` stays write-protected on both platforms (a policy file, or skills
   that other tools load, must not be edited), and macOS still blocks creation
   (Seatbelt leaves nothing behind). On Linux a folder created mid-session is
   protected from the next refresh. If `--approve` ever comes back, this must
-  too. `.env` keeps its Linux placeholder on purpose: a new `.env` must not be
-  creatable.
+  too.
+- **A missing `.env` gets no Linux placeholder either** (the same function).
+  Every command in a project without a `.env` saw one: an empty mask that a
+  model took for a real file and `git status` listed as untracked. The
+  price, accepted by the owner (2026-11-13): on Linux a command can create a
+  new `.env`, and a command that is already running when another program
+  adds one can read it until it ends. Both are small: a new file holds only
+  what the command wrote, Linux has the same gap for `.env.local` and for a
+  `.env` in a subfolder, and the read deny closes every `.env` that exists
+  when a command starts, without a refresh. The mask is a read-only
+  `/dev/null`, so a write to it changes nothing on the host: assert host
+  bytes. macOS is unchanged: it blocks creation by pattern.
 - **The launcher pins the session folder against the repository**
   (`lib/session-folder.mjs`). pi builds its first settings manager without
   the "not trusted" flag and takes `sessionDir` from it, so a project's

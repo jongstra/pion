@@ -27,6 +27,8 @@ and grants are kept.
 - **More secrets are closed to commands:** `.env` files at any depth, more
   credential files (GitLab CLI, database passwords, kaggle, rclone, password
   stores), and the profiles of more browsers and of Thunderbird.
+- **Linux: no more empty `.env` in a project that has none.** Commands used
+  to see a placeholder there, and a model took it for a real file.
 - **macOS: local ports need a grant.** A command that talks to `localhost`
   makes Pion ask "Allow local ports?".
 - **Open mode reaches public hosts only.** A host on this machine or a private

@@ -732,12 +732,16 @@ run from a folder whose path contains `?` (`$PION_DIR`, `$PION_DIST_DIR`).
   command on.
 
 **Linux can leave a trace, rarely.** To block a path that does not exist yet,
-the Linux sandbox puts an empty placeholder there while a command runs. Pion
-removes it when the command ends, also after a failure, a cancel or a
-timeout. A hard kill can leave one behind: an empty file or folder with the
-name of a protected path, such as `.env`. Remove such a leftover by name; do
-not bulk-delete empty dotfiles. When a placeholder or an unreadable folder
-gets in the way of a search, the search returns what it found, with a notice.
+the Linux sandbox puts an empty placeholder there while a command runs. That
+happens only for a deny rule you added yourself, and for your shell and git
+settings once you granted write access to the home folder. A project gets
+none for `.pi`, `.agents` or `.env`: a command would see a file that is not
+there. Pion removes a placeholder when the command ends, also after a
+failure, a cancel or a timeout. A hard kill can leave one behind: an empty
+file or folder with the name of a protected path. Remove such a leftover by
+name; do not bulk-delete empty dotfiles. When a placeholder or an unreadable
+folder gets in the way of a search, the search returns what it found, with a
+notice.
 
 ### A repository cannot configure Pion
 
@@ -1003,8 +1007,12 @@ files as you.
 reading and for writing, on both platforms. That also holds for programs the
 agent starts: an app that loads `apps/web/.env` cannot read it inside the
 sandbox. No read grant is passed to the OS sandbox as an exception, so a
-broad grant cannot reopen one. On Linux a `.env` file created in a subfolder
-during a command is covered from the next command on.
+broad grant cannot reopen one.
+
+Creating a new `.env` is blocked on macOS. Linux could only block it with an
+empty placeholder in the project, which a model takes for a real file, so
+there a command can create one where none exists. It holds only what the
+command wrote, and it is closed from the next command on.
 
 The templates `.env.example`, `.env.sample` and `.env.template` are exempt:
 they are committed to git and hold no secrets by convention.
@@ -1049,8 +1057,10 @@ folder, Makefiles) stay the agent's to edit: review them before you run them.
 **Linux: files that appear during a command.** The Linux sandbox is set up
 when a command starts. A denied path that does not exist yet is skipped, so a
 secret that another program creates there while a command runs may be
-readable by that command. A denied folder that exists covers whatever is
-added to it. The file tools check on every access.
+readable by that command. That includes a `.env` you add while a command is
+running: that command can read it until it ends, every later command cannot.
+A denied folder that exists covers whatever is added to it. The file tools
+check on every access.
 
 **Linux and WSL: linked dotfolders.** The Linux sandbox cannot close a path
 whose last part is a link. Where `~/.aws` is a link into

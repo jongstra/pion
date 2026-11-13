@@ -101,8 +101,10 @@ Sandbox runtime
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
 - An existing `.pi` or `.agents` in a project is write-protected. A missing
-  one gets no Linux placeholder (`withoutMissingHarnessFolders`): the agent
-  may create it there, to no gain.
+  one gets no Linux placeholder (`withoutLinuxPlaceholders`): the agent may
+  create it there, to no gain. The same for a missing `.env`: a command may
+  create one on Linux; every `.env` that exists when a command starts is
+  closed.
 - Linux differs from macOS: denied reads are masks, wildcard write-denies
   cover existing files only, bwrap cannot mount on a symlink
   (`resolveProfileSymlinks`). Assert host bytes, not exit codes or phrasing.

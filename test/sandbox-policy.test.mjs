@@ -134,8 +134,8 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
     const concrete = relative(linux.filesystem.denyWrite).filter(p => !p.includes('*') || p === 'weird[1]?.key');
-    assert.deepEqual(concrete, ['.env', 'a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
-      'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target; missing .pi and .agents get no placeholder');
+    assert.deepEqual(concrete, ['a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
+      'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target; a missing .pi, .agents or .env gets no placeholder');
     assert.deepEqual(notices, []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -230,6 +230,27 @@ test('Linux puts no placeholder where a project has no .pi or .agents folder; ex
       assert.ok(denies('linux').includes(join(root, name)), `an existing ${name} is protected`);
       assert.ok(denies('darwin').includes(join(root, name)));
     }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// The same for `.env`: a placeholder showed every command a file that is not
+// there. The read deny stays, so a `.env` that exists when a command starts
+// is closed, whoever made it; an existing one cannot be written either.
+test('Linux puts no placeholder where a project has no .env; the read deny stays, and an existing one stays protected', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-noenv-')));
+  const none = { domains: [], readPaths: [], writePaths: [] };
+  const rules = (/** @type {NodeJS.Platform} */ platform) => buildRuntimeConfig(effectivePolicy(root), none, root, { platform }).filesystem;
+  const env = join(root, '.env');
+  try {
+    assert.ok(rules('darwin').denyWrite.includes(env), 'macOS denies it without leaving anything behind');
+    assert.ok(!rules('linux').denyWrite.includes(env), 'no placeholder on Linux');
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      assert.ok(rules(platform).denyRead.includes(env), `${platform}: closed for reading as soon as it exists`);
+      assert.ok(rules(platform).denyRead.includes(join(root, '**/.env')));
+    }
+    writeFileSync(env, 'SECRET=x');
+    assert.ok(rules('linux').denyWrite.includes(env), 'an existing .env is write-protected');
+    assert.ok(rules('darwin').denyWrite.includes(env));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
