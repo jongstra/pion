@@ -941,6 +941,15 @@ and skills written for other harnesses may name tools pi does not have
 files), data leaving the machine (the network allowlist) and exposure of
 secrets (`.env` files, keys and credential stores are closed or ask first).
 
+**Only commands run in the sandbox. pi itself does not.** Its file tools and
+its model connection run with your rights, like any program you start.
+Pion's own code guards them: one check in front of every file tool, pinned
+versions, and no extensions, MCP servers or repository settings from
+outside. So a bug in that check, or in pi, is not caught by the operating
+system. Most coding agents work this way, Claude Code and Codex included.
+A sandbox around pi is worth it once pi runs unpinned code, such as MCP
+servers.
+
 **It does not stop:**
 
 - a kernel exploit: this is process isolation, not a virtual machine;
