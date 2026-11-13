@@ -624,9 +624,14 @@ cache folder that does not exist yet, because the sandbox there can only open
 folders that exist.
 
 A tool that writes somewhere else fails without that question. Grant its
-folder, or point the tool at `/tmp`. One example on macOS: Swift and clang
-keep compiled modules in a per-user system folder, so a compile fails until
-you set `CLANG_MODULE_CACHE_PATH=/tmp/clang-modules`.
+folder, or point the tool at `/tmp`. Two examples on macOS, where every user
+has a system temp and cache folder under `/var/folders` that commands cannot
+write:
+
+- `mktemp` without a template uses that folder, whatever `TMPDIR` says. Give
+  it one: `mktemp /tmp/build.XXXXXX`.
+- Swift and clang keep compiled modules there, so a compile fails until you
+  set `CLANG_MODULE_CACHE_PATH=/tmp/clang-modules`.
 
 Upgrading: earlier versions made all of `~/.cache` writable. That entry is
 removed from saved profiles on the next start, so expect the question once
