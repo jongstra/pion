@@ -604,6 +604,10 @@ By default a command can write in the project folder and the temp folders
 (`/tmp`), and nowhere else. Anything more is a grant: Pion asks when a file
 tool needs one, and `/sandbox-allow write <folder>` adds one by hand.
 
+Every session has a temp folder of its own, which commands find in
+`$TMPDIR`: a folder under `/tmp` that Pion makes, that only you can read, and
+that is removed when Pion exits.
+
 **Cache folders** (`~/.cache`, and `~/Library/Caches` on macOS) are readable
 but not writable. Files there run later, outside the sandbox: a prompt file
 your shell loads when it starts, the hook environments `pre-commit` runs on

@@ -439,6 +439,17 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   while a user's own grant survives because grants are saved as absolute
   paths. Known rest: on Linux a profile in which `~/.cache` was a symlink
   holds its target instead, which is kept; `/sandbox` lists it.
+- **Commands get a temp folder that Pion makes** (`commandTempFolder` in
+  `lib/sandbox-state.mjs`). The runtime sets `TMPDIR=/tmp/claude` for every
+  command and never creates that folder; it exists only where Claude Code
+  made it. Without it Go, Node's `os.tmpdir()` and `mktemp` fail, and so did
+  70 of Pion's own tests inside the sandbox on a clean Linux machine. Pion
+  makes one per session with `mkdtemp` under `/tmp` (owner only, a name
+  nobody can predict), names it to the runtime through `CLAUDE_CODE_TMPDIR`,
+  checks before every command that it is still a folder of the user's own
+  (else it makes a new one: a command may have deleted or replaced it), and
+  removes it at exit. On a runtime bump, check that the runtime still reads
+  that variable: the drill "a command's temp folder exists" fails if not.
 - **A cache folder is offered after the fact** (`lib/cache-offer.mjs`, the
   `tool_result` handler in `extensions/sandbox.ts`): the OS sandbox cannot ask
   mid-command, so Pion reads a refusal under `~/.cache` (macOS also

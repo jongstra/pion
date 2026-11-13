@@ -27,6 +27,9 @@ and grants are kept.
 - **More secrets are closed to commands:** `.env` files at any depth, more
   credential files (GitLab CLI, database passwords, kaggle, rclone, password
   stores), and the profiles of more browsers and of Thunderbird.
+- **Commands always have a temp folder.** Before, tools that need one (Go,
+  Node, `mktemp`) could fail with "no such file or directory" under
+  `/tmp/claude`, on a machine where nothing had made that folder.
 - **Linux: no more empty `.env` in a project that has none.** Commands used
   to see a placeholder there, and a model took it for a real file.
 - **macOS: local ports need a grant.** A command that talks to `localhost`

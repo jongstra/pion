@@ -104,6 +104,8 @@ Sandbox runtime
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
+- Commands get a temp folder Pion makes (`commandTempFolder`,
+  `CLAUDE_CODE_TMPDIR`): the runtime names `/tmp/claude` and never creates it.
 - An existing `.pi` or `.agents` in a project is write-protected. A missing
   one gets no Linux placeholder (`withoutLinuxPlaceholders`): the agent may
   create it there, to no gain. The same for a missing `.env`: a command may

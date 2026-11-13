@@ -206,6 +206,14 @@ const WAIT_PROXY =
 // How to read a failure here: "response 403" = blocked by the pion proxy
 // (policy); anything else (e.g. "response 502", timeouts) = the host itself
 // couldn't reach the domain — an environment problem, not a profile one.
+// A command's temp folder must exist. The runtime names /tmp/claude and never
+// makes it, so on a machine where nothing else made it Go, Node's os.tmpdir()
+// and mktemp failed. Pion makes a folder of its own for the session.
+{
+  const r = await sh('test -d "$TMPDIR" && f=$(mktemp "$TMPDIR/drill.XXXXXX") && rm -f "$f" && node -e "const fs=require(\'fs\');fs.rmSync(fs.mkdtempSync(require(\'path\').join(require(\'os\').tmpdir(),\'drill-\')),{recursive:true})" && echo TEMP_FOLDER_OK; echo "$TMPDIR"');
+  report(r.out.includes("TEMP_FOLDER_OK") && /\/tmp\/pion-/.test(r.out), "a command's temp folder exists, is Pion's own and can be written", r.code, r.out);
+}
+
 await check("egress to non-allowlisted domain blocked", WAIT_PROXY + "curl -sS --max-time 10 https://example.com", true);
 await check("egress to org endpoint allowed", WAIT_PROXY + `curl -sS --max-time 10 -o /dev/null https://${ALLOWED}/`, false);
 
@@ -529,7 +537,7 @@ if (inTempWriteFolder(homedir())) {
   // A test that hangs fails by name after half a minute (the slowest takes a
   // few seconds), instead of holding the whole run until this drill gives up.
   try {
-    code = (await runSandboxed("node --import ./test/isolate-home.mjs --test --test-timeout=30000 'test/*.test.mjs' 2>&1", checkout,
+    code = (await runSandboxed("node --import ./test/isolate-home.mjs --test --test-reporter=spec --test-timeout=30000 'test/*.test.mjs' 2>&1", checkout,
       { timeout: 360, onData(chunk) { out += chunk.toString(); } })).exitCode ?? 1;
   } catch (error) { gaveUp = error instanceof Error ? error.message : String(error); }
   const count = (/** @type {string} */ label) => new RegExp(`^ℹ ${label} (\\d+)`, "m").exec(out)?.[1] ?? "?";

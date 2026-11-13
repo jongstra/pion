@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { sandboxState, sandboxManager, requireSandbox, startSandbox, stopSandbox } from '../lib/sandbox-state.mjs';
+import { rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { commandTempFolder, sandboxState, sandboxManager, requireSandbox, startSandbox, stopSandbox } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 
 const original = { wrapWithSandboxArgv: sandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: sandboxManager.cleanupAfterCommand,
@@ -31,6 +32,42 @@ test('abort during wrapping releases the count; a rejected wrap is not cleaned t
   sandboxManager.wrapWithSandboxArgv = async () => { throw new Error('wrap failed'); };
   await assert.rejects(() => runSandboxed('ignored', process.cwd(), options), /wrap failed/);
   assert.equal(cleaned, before + 1);
+});
+
+// The runtime tells every command to use /tmp/claude as its temp folder and
+// never makes it. Where nothing else made it, Go, Node's os.tmpdir() and
+// mktemp fail. Pion makes a folder of its own and names that to the runtime.
+test('a command gets a temp folder that exists: one per session, owner only, made again when it is gone', async () => {
+  const first = commandTempFolder();
+  assert.match(first, /^\/tmp\/pion-/);
+  assert.equal(statSync(first).mode & 0o777, 0o700);
+  assert.equal(process.env.CLAUDE_CODE_TMPDIR, first, 'the runtime reads its temp folder from this variable');
+  assert.equal(commandTempFolder(), first, 'the same folder for the whole session');
+
+  rmSync(first, { recursive: true });
+  const second = commandTempFolder();
+  assert.notEqual(second, first);
+  assert.ok(statSync(second).isDirectory());
+
+  // Something else in its place is not used: a file here, a link elsewhere.
+  rmSync(second, { recursive: true });
+  writeFileSync(second, 'not a folder');
+  const third = commandTempFolder();
+  assert.notEqual(third, second);
+  rmSync(second);
+  rmSync(third, { recursive: true });
+  symlinkSync('/tmp', third);
+  const fourth = commandTempFolder();
+  assert.notEqual(fourth, third, 'a link to another folder is not followed');
+  rmSync(third);
+
+  // Every command makes sure of it before the wrapper names it.
+  sandboxState.ready = true;
+  rmSync(fourth, { recursive: true });
+  let seen = '';
+  sandboxManager.wrapWithSandboxArgv = async () => { seen = process.env.CLAUDE_CODE_TMPDIR ?? ''; return { argv: ['/bin/sh', '-c', 'exit 0'], env: {} }; };
+  await runSandboxed('ignored', process.cwd(), options);
+  assert.ok(statSync(seen).isDirectory(), 'there before the command starts');
 });
 
 test('stderr can be separated for searches and stays combined for shell tools', async () => {
