@@ -1,10 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { diagnostics, formatDiagnostics } from '../lib/doctor.mjs';
+import { diagnostics, formatDiagnostics, plainPiOnPath } from '../lib/doctor.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const fixture = mkdtempSync(join(tmpdir(), 'pion-doctor-'));
@@ -30,6 +30,26 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.match(text, /Model scope: local\/\*\*/);
     assert.doesNotMatch(JSON.stringify(report), /PASSWORD|TOKEN|fragment/);
   } finally { globalThis.fetch = original; }
+});
+
+test('doctor warns about a plain pi on the PATH, and not about other programs or Pion\'s own pi', async () => {
+  const bins = join(fixture, 'bins');
+  const cli = join(fixture, 'global', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js');
+  for (const dir of ['plain', 'other', 'own', 'empty']) mkdirSync(join(bins, dir), { recursive: true });
+  mkdirSync(join(cli, '..'), { recursive: true });
+  writeFileSync(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  symlinkSync(cli, join(bins, 'plain', 'pi'));
+  writeFileSync(join(bins, 'other', 'pi'), '#!/bin/sh\necho 3.14\n', { mode: 0o755 });
+  symlinkSync(join(root, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js'), join(bins, 'own', 'pi'));
+
+  assert.equal(plainPiOnPath([join(bins, 'empty'), join(bins, 'plain')].join(delimiter)), join(bins, 'plain', 'pi'));
+  assert.equal(plainPiOnPath(join(bins, 'other')), null, 'another program named pi is not the agent');
+  assert.equal(plainPiOnPath(join(bins, 'own')), null, "Pion's own copy is never started by that name");
+  assert.equal(plainPiOnPath(''), null);
+
+  const report = await diagnostics(fixture);
+  assert.match(formatDiagnostics({ ...report, plainPi: join(bins, 'plain', 'pi') }), /Warning: a plain pi is on your PATH \(.*plain\/pi\)\. It runs without Pion's sandbox/);
+  assert.doesNotMatch(formatDiagnostics({ ...report, plainPi: null }), /plain pi/);
 });
 
 test('pion doctor defaults to text, forwards --json and rejects mistyped options', () => {

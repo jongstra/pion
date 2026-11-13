@@ -1,5 +1,16 @@
 stages: [test]
 
+# Known issues in the pinned packages. A report, not a gate: the job turns
+# orange when the registry lists one, so it is seen and reviewed. It reads the
+# lockfile only and installs nothing.
+audit:
+  stage: test
+  image: node:24-bookworm
+  tags: [saas-linux-small-amd64]
+  allow_failure: true
+  script:
+    - npm audit --omit=dev
+
 release:
   stage: test
   image: node:${NODE_VERSION}-bookworm

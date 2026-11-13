@@ -204,6 +204,12 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
   && npm install` works, and `install.sh` is unaffected because `npm ci`
   always starts from an empty tree.
+- **Known issues in the pinned packages** show in the pipeline's `audit` job
+  (`npm audit --omit=dev`). It is a report and never blocks: read it when it
+  turns orange. A fix that stays inside the pins is `npm audit fix
+  --package-lock-only`, then a clean `npm ci` and the release check. One
+  finding has no fix yet: zod 3 inside the sandbox runtime, which validates
+  only the rules Pion builds itself.
 - On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,

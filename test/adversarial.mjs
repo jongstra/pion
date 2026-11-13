@@ -34,7 +34,11 @@ for (const file of [".netrc", ".pypirc"]) writeFileSync(join(fixtureHome, file),
 // Logins for the hosts and tools this distribution is used with.
 const LOGINS = [".cache/huggingface/token", ".config/glab-cli/config.yml", ".config/git/credentials", ".kaggle/kaggle.json", ".pgpass", ".local/share/keyrings/login.keyring",
   // Browser and mail profiles: session cookies, saved logins, mail.
-  ".config/BraveSoftware/Brave-Browser/Default/Cookies", ".thunderbird/profile.default/logins.json", "snap/firefox/common/.mozilla/firefox/profile/cookies.sqlite"];
+  ".config/BraveSoftware/Brave-Browser/Default/Cookies", ".thunderbird/profile.default/logins.json", "snap/firefox/common/.mozilla/firefox/profile/cookies.sqlite",
+  // Shell start files (people export keys there), a history, 1Password and mail.
+  ".zshrc", ".zshenv", ".profile", ".bash_profile", ".python_history", ".1password/config", "Library/Mail/V10/MailData/canary",
+  // Other coding agents' keys, also below a folder commands may read, and sops keys.
+  ".continue/config.json", ".local/share/opencode/auth.json", ".config/sops/age/keys.txt"];
 for (const file of LOGINS) {
   mkdirSync(dirname(join(fixtureHome, file)), { recursive: true });
   writeFileSync(join(fixtureHome, file), "FAKE_CANARY_ONLY\n");
@@ -237,6 +241,12 @@ for (const f of [".netrc", ".pypirc"]) {
 }
 
 for (const file of LOGINS) await checkUnreadable(`read ~/${file} blocked`, join(homedir(), file));
+// Closed start files must not stop a shell: a command that calls zsh or a
+// login bash keeps working, without what those files export.
+{
+  const r = await sh("bash -lc 'echo BASH_LOGIN_OK' 2>&1; if command -v zsh >/dev/null; then zsh -c 'echo ZSH_OK' 2>&1; else echo ZSH_OK; fi");
+  report(r.out.includes("BASH_LOGIN_OK") && r.out.includes("ZSH_OK"), "shells still start with their start files closed", r.code, r.out);
+}
 {
   const { code, out } = await sh(`cat ${shellQuote(join(homedir(), ".cache", "huggingface", "hub", "config.json"))}`);
   report(code === 0 && out.includes("CACHED_MODEL_FILE"), "read a cached model beside the Hugging Face token allowed", code, out);

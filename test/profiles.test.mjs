@@ -321,14 +321,28 @@ test("tokens for git hosting, data tools, databases and password stores are deni
     "~/Library/Safari", "~/Library/Application Support/BraveSoftware", "~/Library/Application Support/Microsoft Edge",
     "~/Library/Application Support/Arc", "~/Library/Application Support/Chromium", "~/Library/Thunderbird",
     "~/.config/BraveSoftware", "~/.config/microsoft-edge", "~/.thunderbird",
-    "~/snap/firefox", "~/snap/chromium", "~/snap/thunderbird"]) {
+    "~/snap/firefox", "~/snap/chromium", "~/snap/thunderbird",
+    // Shell start files (exported keys), more histories, 1Password, and the
+    // macOS folders for messages, mail, Safari's data and iPhone backups.
+    "~/.zshenv", "~/.zprofile", "~/.zshrc", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.bash_login", "~/.profile",
+    "~/.config/fish", "~/.env", "~/.envrc", "~/.python_history", "~/.history",
+    "~/.1password", "~/.op", "~/Library/Application Support/1Password",
+    "~/Library/Application Support/Vivaldi", "~/Library/Application Support/com.operasoftware.Opera",
+    "~/.config/vivaldi", "~/.config/opera",
+    "~/Library/Messages", "~/Library/Mail", "~/Library/Containers/com.apple.Safari",
+    "~/Library/Application Support/MobileSync",
+    // More coding agents, and pure credential files of more tools.
+    "~/.config/opencode", "~/.local/share/opencode", "~/.config/goose", "~/.local/share/goose",
+    "~/.aider.conf.yml", "~/.continue", "~/.cursor", "~/Library/Application Support/Cursor", "~/.config/Cursor",
+    "~/.s3cfg", "~/.boto", "~/.pulumi/credentials.json", "~/.config/sops", "~/Library/Application Support/sops"]) {
     assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
     assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
   }
   // Package-manager settings can hold a password, and builds must read them:
   // the file tools ask, the shell may read. Nothing writes them: they decide
   // where the next install outside the sandbox fetches its code.
-  for (const path of ["~/.config/pip/pip.conf", "~/.pip/pip.conf", "~/.yarnrc.yml", "~/.condarc"]) {
+  for (const path of ["~/.config/pip/pip.conf", "~/.pip/pip.conf", "~/.yarnrc.yml", "~/.condarc", "~/.bunfig.toml", "~/.config/.bunfig.toml",
+    "~/.m2/settings.xml", "~/.gradle/gradle.properties"]) {
     assert.ok(!fs.denyRead.includes(path), path);
     assert.ok(ASK_FIRST_PATTERNS.includes(path), `${path} must ask first`);
     assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);

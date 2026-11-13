@@ -180,6 +180,8 @@ command and leaves Pion usable.
   invalid response and an empty model list, with a next step. Discovery runs
   at start only: restart Pion after repairing an endpoint or its key.
 - Add `--json` to either for the full report with the rule lists.
+- Both warn when a plain `pi` is on your PATH. Started by that name, pi runs
+  without Pion's sandbox and rules.
 
 **The sandbox is checked before every session.** Pion runs a harmless command
 through the real OS sandbox, with the runner the agent's tools use and a
@@ -690,8 +692,9 @@ written either. The list is under
 
 **Ask first.** Files that builds must read but that may hold a password:
 `~/.npmrc`, `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, pip's
-`pip.conf`, `~/.yarnrc.yml`, `~/.condarc`, and key files (`*.pem`, `*.key`,
-`*id_rsa*`, …) outside the denied folders. Commands can read them. The file
+`pip.conf`, `~/.yarnrc.yml`, `~/.condarc`, bun's `.bunfig.toml`, and key
+files (`*.pem`, `*.key`, `*id_rsa*`, …) outside the denied folders. Commands
+can read them. The file
 tools ask first: an allowance is for one file and one tool, lasts for the
 session and is listed by `/sandbox`. Without a terminal the answer is no. The
 agent can never write a key file.
@@ -713,6 +716,9 @@ leaves protected entries out. Search does not follow links to folders.
   keys, cloud tokens and other variables stay in the host. The list is in
   `lib/sandbox-exec.mjs`. Keep model credentials in `auth.json` or the host
   environment.
+- **Without your shell start files.** They are closed, because people export
+  keys there. On macOS a login shell (`bash -l`) says "Operation not
+  permitted" about its start file and carries on.
 - **Once.** After a refusal, grant what was missing
   (`/sandbox-allow write <path>`) and run the command again. Pion does not
   rerun a command that stopped half-way.
@@ -727,7 +733,8 @@ run from a folder whose path contains `?` (`$PION_DIR`, `$PION_DIST_DIR`).
 
 - **Your shell and git settings in the home folder** (`~/.zshrc`,
   `~/.gitconfig`, …), and the folders that run code at login. Files with those
-  names inside a project are ordinary project files.
+  names inside a project are ordinary project files. The shell start files
+  cannot be read either: people export keys there.
 - **A project's `.pi/` and `.agents/` folders**, when they exist: it cannot
   edit a policy file, or skills that other tools load. Where a project has
   neither, macOS also stops the agent from creating them. Linux does not:
@@ -992,19 +999,21 @@ and `.env.*` files, and these credential stores:
 |---|---|
 | Keys and cloud | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.config/op`, `~/.vault-token`, `~/.terraform.d/credentials.tfrc.json` |
 | Git and registries | `~/.git-credentials`, `~/.config/git/credentials`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/github-copilot`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.gem/credentials`, `~/.config/containers/auth.json` |
-| Data tools | `~/.cache/huggingface/token`, `~/.cache/huggingface/stored_tokens`, `~/.huggingface`, `~/.kaggle`, `~/.config/kaggle`, `~/.config/rclone`, `~/.databrickscfg` |
+| Data tools | `~/.cache/huggingface/token`, `~/.cache/huggingface/stored_tokens`, `~/.huggingface`, `~/.kaggle`, `~/.config/kaggle`, `~/.config/rclone`, `~/.databrickscfg`, `~/.s3cfg`, `~/.boto`, `~/.pulumi/credentials.json`, sops' age keys (`~/.config/sops`) |
 | Databases | `~/.pgpass`, `~/.my.cnf`, `~/.psql_history`, `~/.mysql_history` |
-| Password stores | `~/.password-store`, `~/.local/share/keyrings` |
-| Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
-| Coding agents | `~/.pion/agent`, `~/.pi/agent`, `~/.claude`, `~/.codex`, `~/.gemini` |
-| Keychains, browsers and mail | `~/Library/Keychains`, `~/Library/Cookies`, the profile folders of Chrome, Chromium, Firefox, Safari, Brave, Edge and Arc, and of Thunderbird |
+| Password stores | `~/.password-store`, `~/.local/share/keyrings`, and 1Password's folders (`~/.1password`, `~/.op`, its app data on macOS) |
+| Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history`, `~/.python_history`, `~/.history` |
+| Shell start files | `~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.zlogin`, `~/.zlogout`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/.profile`, `~/.config/fish`, `~/.env`, `~/.envrc`: people export keys there, and commands run without them |
+| Coding agents | `~/.pion/agent`, `~/.pi/agent`, `~/.claude`, `~/.codex`, `~/.gemini`, and the folders of OpenCode, Goose, Aider, Continue and Cursor |
+| Keychains, browsers and mail | `~/Library/Keychains`, `~/Library/Cookies`, the profile folders of Chrome, Chromium, Firefox, Safari, Brave, Edge, Arc, Vivaldi and Opera, and of Thunderbird; on macOS also `~/Library/Messages`, `~/Library/Mail` and iPhone backups |
 
 The same paths are write-denied, so a write grant for the home folder cannot
 append to `~/.ssh/authorized_keys`. Such a grant cannot reach files that run
 code later either: shell start-up files, `~/Library/LaunchAgents`, systemd
 user units, `~/.local/bin`, and the package settings that decide where an
 install fetches its code (`~/.npmrc`, pip's `pip.conf`, `~/.yarnrc.yml`,
-`~/.condarc`). `/sandbox` prints the full lists.
+`~/.condarc`, bun's `.bunfig.toml`, Maven's `settings.xml`, Gradle's
+`gradle.properties`). `/sandbox` prints the full lists.
 
 Anything not listed, a company-specific credentials folder for example, is
 readable by commands: add it to `denyRead` in `~/.pion/agent/sandbox.json`.

@@ -1,5 +1,29 @@
 # What changed
 
+## 0.3.1 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`.
+
+- **Shell start files are closed.** Commands and the file tools can no longer
+  read `~/.zshrc`, `~/.zprofile`, `~/.bashrc`, `~/.profile` and the like:
+  people export keys there. Commands never used them. For help with one, paste
+  the part you need into the chat.
+- **More private data is closed:** 1Password's folders, the Vivaldi and Opera
+  profiles, two more history files, and on macOS Messages, Mail and iPhone
+  backups. Also the folders of more coding agents (OpenCode, Goose, Aider,
+  Continue, Cursor) and the credential files of s3cmd, boto, Pulumi and sops.
+- **bun's settings ask first**, like `~/.npmrc`. Maven's and Gradle's
+  settings can no longer be written, also like `~/.npmrc`.
+- **`pion doctor` warns about a plain `pi` on your PATH.** Started by that
+  name, pi runs without Pion's sandbox and rules.
+- **Nine known issues in bundled packages are gone**, through newer versions
+  of those packages. Most sat in web-server code Pion does not use. The
+  pipeline now reports new ones.
+- **The reference says plainly that pi itself runs outside the sandbox**, what
+  guards it instead, and when that should change.
+
+The pins are unchanged: pi 1.5.2 and sandbox runtime 0.0.82.
+
 ## 0.3.0 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. Your config, sessions
