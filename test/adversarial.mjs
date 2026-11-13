@@ -543,10 +543,7 @@ if (inTempWriteFolder(homedir())) {
   const count = (/** @type {string} */ label) => new RegExp(`^ℹ ${label} (\\d+)`, "m").exec(out)?.[1] ?? "?";
   const result = `${count("pass")} pass, ${count("fail")} fail, ${count("skipped")} skipped${gaveUp ? `; ${gaveUp}` : ""}`;
   const ok = code === 0 && !gaveUp;
-  // KNOWN GAP on Linux: there the tests do not finish inside the sandbox yet.
-  // Until the cause is found this is shown, with what it saw, and not failed.
-  if (LINUX && !ok) console.log(`KNOWN GAP (Linux): Pion's own tests do not pass inside the sandbox yet: ${result}`);
-  else report(ok, "Pion's own tests run inside the sandbox", code, result);
+  report(ok, "Pion's own tests run inside the sandbox", code, result);
   if (!ok) {
     // What failed and why: the runner's own summary, or where the output stopped.
     const lines = out.split("\n").filter(line => line.trim());
