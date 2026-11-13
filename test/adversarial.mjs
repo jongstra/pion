@@ -518,6 +518,23 @@ if (inTempWriteFolder(homedir())) {
   server.close();
 }
 
+// An agent that works on Pion runs Pion's own tests inside this sandbox. They
+// must end without a failure there; a few skip and say why. A test that fails
+// here and passes in a plain terminal depends on where it runs.
+{
+  const checkout = join(import.meta.dirname, "..");
+  await startSandbox(buildRuntimeConfig({ mode: 'closed', ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
+    { domains: [], readPaths: [], writePaths: [] }, checkout), checkout);
+  let out = '';
+  const { exitCode } = await runSandboxed("node --import ./test/isolate-home.mjs --test 'test/*.test.mjs' 2>&1", checkout,
+    { timeout: 600, onData(chunk) { out += chunk.toString(); } });
+  const count = (/** @type {string} */ label) => new RegExp(`^ℹ ${label} (\\d+)`, "m").exec(out)?.[1] ?? "?";
+  const failed = [...new Set(out.split("\n").filter(line => line.startsWith("✖ ") && !line.startsWith("✖ failing")))];
+  report(exitCode === 0, "Pion's own tests run inside the sandbox", exitCode ?? 1,
+    `${count("pass")} pass, ${count("fail")} fail, ${count("skipped")} skipped`);
+  for (const line of failed) console.log(`      ${line.slice(0, 160)}`);
+}
+
 await stopSandbox();
 console.log(failures === 0 ? "ADVERSARIAL: ALL PASS" : `ADVERSARIAL: ${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

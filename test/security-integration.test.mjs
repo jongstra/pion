@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inTempWriteFolder, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 const root = join(import.meta.dirname, '..');
 const temp = mkdtempSync(join(tmpdir(), 'pion-security-'));
 const cwd = join(temp, 'repo'), agent = join(temp, 'custom-config');
@@ -437,7 +437,7 @@ test('local ports are one explicit grant: asked when a command names this machin
 // "Protect home content": with the switch on, commands read the project, the
 // user's tools and granted folders. A command that names another folder gets
 // the read question before it runs.
-test('with home content protected, a command that names a folder outside the project is asked about first', async () => {
+test('with home content protected, a command that names a folder outside the project is asked about first', { skip: noClosedHome() }, async () => {
   const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-protect-home-')));
   const priorHome = process.env.HOME;
   const policy = join(cwd, '.pi/policy.json'), priorPolicy = readFileSync(policy, 'utf8');
@@ -575,10 +575,9 @@ test('on Linux a command that names this machine just runs, in every mode', asyn
 
 // The shell cannot ask while a command runs. When its output shows that a
 // cache folder refused a write, Pion offers the usual write grant for it.
-test('a cache folder is a write grant, offered when a command could not write to it', async () => {
+test('a cache folder is a write grant, offered when a command could not write to it', { skip: noClosedHome() }, async () => {
   // Like a real home, this one must lie outside the folders commands may write.
   const home = mkdtempSync(join(tempOutsideWriteFolders(), 'pion-cache-home-'));
-  assert.equal(inTempWriteFolder(home), false, 'this test needs a temp folder outside /tmp');
   const priorHome = process.env.HOME;
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let prompts = 0, choice = 'Abort', shown = '';

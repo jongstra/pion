@@ -1,16 +1,58 @@
+// Rules about the shape of the code. CLAUDE.md states them in words; these
+// tests make a second place that does the same thing a decision, not an
+// accident. When one fails, read the rule in docs/developing.md first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 const PKG_ROOT = join(import.meta.dirname, '..');
+const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
+
+/** Pion's own source files, as paths from the package root. */
+const sources = ['lib', 'extensions', 'bin'].flatMap(dir => readdirSync(join(PKG_ROOT, dir)).map(name => `${dir}/${name}`));
+/** The source files whose text matches. @param {RegExp} pattern */
+const using = pattern => sources.filter(file => pattern.test(readFileSync(join(PKG_ROOT, file), 'utf8'))).sort();
+
 test("Pion's command runner always cleans sandbox mount points", () => {
   const src = readFileSync(join(PKG_ROOT, "lib/sandbox-exec.mjs"), "utf8");
   assert.match(src, /finally\s*\{[^}]*sandboxManager\.cleanupAfterCommand\(\)/s);
 });
 
 test('the installed sandbox engine matches the exact production pin', () => {
-  const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
   const engine = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/@anthropic-ai/sandbox-runtime/package.json'), 'utf8'));
   assert.match(pkg.dependencies['@anthropic-ai/sandbox-runtime'], /^\d+\.\d+\.\d+$/);
   assert.equal(engine.version, pkg.dependencies['@anthropic-ai/sandbox-runtime']);
+});
+
+// session_start handlers run in this order: the mode must be settled before
+// the sandbox reads it, and the sandbox comes last.
+test('the security extensions are all loaded, the mode before the sandbox and the sandbox last', () => {
+  const order = pkg.pi.extensions;
+  for (const name of ['provider', 'mode', 'search', 'guard', 'read-guard', 'write-guard', 'sandbox']) {
+    assert.ok(order.includes(`./extensions/${name}.ts`), `${name} is loaded`);
+  }
+  assert.ok(order.indexOf('./extensions/mode.ts') < order.indexOf('./extensions/sandbox.ts'));
+  assert.equal(order.at(-1), './extensions/sandbox.ts');
+});
+
+// pi keeps one editor component: a second extension that sets one silently
+// replaces the first.
+test('only the completion chain replaces the editor', () => {
+  assert.deepEqual(using(/\.setEditorComponent\b/), ['extensions/completion-chain.ts']);
+});
+
+// A new check on a file tool call is a step in authorizeFile, never a second
+// decision somewhere else.
+test('one function decides about a file tool call, and one extension calls it', () => {
+  assert.deepEqual(using(/\bauthorizeFile\(/), ['extensions/guard.ts', 'lib/authorize.mjs']);
+});
+
+// Every command the agent runs goes through lib/sandbox-exec.mjs. The others
+// start something the agent does not choose: pi itself (launcher), ripgrep
+// with fixed arguments (sandbox-policy), and the docs tool for a command the
+// user typed (context.ts, install-docs). A new name here needs that question
+// answered: can the agent decide what runs?
+test('only the known places start a process', () => {
+  assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'extensions/context.ts',
+    'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/sandbox-policy.mjs']);
 });

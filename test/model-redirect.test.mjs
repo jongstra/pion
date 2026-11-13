@@ -7,7 +7,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ModelRuntime} from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js';
 import {enforceModelPolicy,loadModelPolicy} from '../lib/model-policy.mjs';
-test('model transport rejects redirects before forwarding a prompt', async () => {
+import {noLocalServer} from './home-fixture.mjs';
+test('model transport rejects redirects before forwarding a prompt', {skip: await noLocalServer()}, async () => {
 let captured='', requests=0;
 const capture=createServer((req,res)=>{requests++;req.on('data',d=>captured+=d);req.on('end',()=>{res.writeHead(200,{'Content-Type':'text/event-stream'});res.end('data: [DONE]\n\n');});});
 await new Promise(r=>capture.listen(0,'127.0.0.1',r));

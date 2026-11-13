@@ -97,7 +97,7 @@ test("launcher forbids open (policy) and falls back to restricted", () => {
 // package dropped by an install quirk (the same one install.sh already
 // repairs for .bin/pi) left the session with NO web search while the status
 // line kept announcing restricted/open. Silence is the bug.
-test("launcher says so when the websearch package is missing, instead of pretending", () => {
+test("launcher says so when the web extension is missing, instead of pretending", () => {
   const f = fixture();
   rmSync(join(f.pkg, "extensions", "web.ts"), { recursive: true, force: true });
   setMode(f, "restricted");

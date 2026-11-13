@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync } from 'node:fs';
+import { cpSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, statSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -115,6 +115,35 @@ test('mandatory runtime preload refuses any entry but the modular pi CLI', () =>
   }
   const ok = spawnSync(process.execPath, [...preload, PI_CLI, '--version'], { env, encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
+});
+
+// The preload is what makes the security extensions mandatory. A manifest that
+// drops one, or loads the sandbox before the mode it reads, must stop pi.
+test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', () => {
+  const pkg = join(dir, 'tampered');
+  cpSync(join(root, 'lib'), join(pkg, 'lib'), { recursive: true });
+  cpSync(join(root, 'extensions'), join(pkg, 'extensions'), { recursive: true });
+  symlinkSync(join(root, 'node_modules'), join(pkg, 'node_modules'));
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const listed = manifest.pi.extensions;
+  const run = extensions => {
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ ...manifest, pi: { ...manifest.pi, extensions } }));
+    return spawnSync(process.execPath, ['--import', join(pkg, 'lib/runtime.mjs'), '-e', '0'], { encoding: 'utf8' });
+  };
+  const dropped = run(listed.filter(entry => entry !== './extensions/guard.ts'));
+  assert.notEqual(dropped.status, 0);
+  assert.match(dropped.stderr, /mandatory extension guard is missing/);
+
+  const reordered = [...listed];
+  const mode = reordered.indexOf('./extensions/mode.ts'), sandbox = reordered.indexOf('./extensions/sandbox.ts');
+  [reordered[mode], reordered[sandbox]] = [reordered[sandbox], reordered[mode]];
+  const wrongOrder = run(reordered);
+  assert.notEqual(wrongOrder.status, 0);
+  assert.match(wrongOrder.stderr, /extension order is invalid/);
+
+  // Listed but not on disk is missing too.
+  rmSync(join(pkg, 'extensions/sandbox.ts'));
+  assert.match(run(listed).stderr, /mandatory extension sandbox is missing/);
 });
 
 test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {

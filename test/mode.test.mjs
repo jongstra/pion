@@ -19,7 +19,7 @@ const repo = () => mkdtempSync(join(tmpdir(), "pion-repo-"));
 /** @type {(cwd: string, f: string) => any} */
 const readPi = (cwd, f) => JSON.parse(readFileSync(projectStatePath(cwd, f), "utf8"));
 
-test("default mode is restricted; policy defaults to allowed", () => {
+test("the default mode is closed; open mode is allowed until a policy forbids it", () => {
   const cwd = repo();
   assert.equal(getMode(cwd), "closed");
   assert.equal(openModeAllowed(cwd), true);
@@ -67,12 +67,6 @@ test("applyMode closed strips curated domains and '*'", () => {
   assert.ok(!domains.includes("*"));
   assert.ok(!domains.includes("duckduckgo.com"));
   assert.ok(domains.includes("llm.internal"));
-});
-
-test("applyMode never writes package entries (websearch loads via launcher -e)", () => {
-  const cwd = repo();
-  applyMode(cwd, "open", org);
-  assert.ok(!existsSync(join(cwd, ".pi", "settings.json")));
 });
 
 // Pion keeps its state in its own config folder. It never writes inside a

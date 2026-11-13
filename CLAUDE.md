@@ -32,6 +32,10 @@ Each rule below is one line. **Its reason and details are in
 
 - `npm ci` (also applies the sandbox patch) · `npm test` ·
   `npx tsc --noEmit` (run it bare: piping hides the exit code)
+- `npm test` gives every test file a home folder that does not exist
+  (`test/isolate-home.mjs`); a test that needs one makes its own
+  (`test/home-fixture.mjs`). It also runs inside Pion, where a few tests skip
+  with their reason (`noClosedHome`, `noLocalServer`).
 - `npm run test:as-linux`: the suite with the platform reported as Linux and
   `/tmp` as temp folder. Run it on a Mac before pushing: it catches tests
   that only hold on macOS. Part of `test:release`.
@@ -124,6 +128,9 @@ Other
   through the full extension set: it starts the real OS sandbox.
 - Launcher: `test/launcher.test.mjs` and `test/launcher-marker.test.mjs`, with
   a stub pi.
+- The structural rules above (extension order, one editor owner, one file
+  authorizer, who may start a process) are checked by
+  `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on
   a real host. Read failures in `tool-coverage`, `pin-invariants` and

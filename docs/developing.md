@@ -43,6 +43,22 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   also applies the checked sandbox policy patch.
 - `npm test` — full suite (lib units + `test/extension-ux.test.mjs`, which
   drives the REAL pi loader/provider/editor from the pinned dependency).
+  - **Every test file gets a home folder that does not exist**
+    (`test/isolate-home.mjs`, a preload in the test scripts). A test then
+    never reads your own grants, policy file or credential folders: the
+    result is the same on every machine. No test writes into that home; one
+    that needs files in a home folder makes its own
+    (`tempOutsideWriteFolders` in `test/home-fixture.mjs`) and points `HOME`
+    at it. To run one file:
+    `node --import ./test/isolate-home.mjs --test test/<name>.test.mjs`.
+  - **The suite also runs inside Pion**, which is how an agent that works on
+    Pion runs it. A few tests cannot run there and skip with their reason:
+    three need a home folder outside the folders a command may write
+    (`noClosedHome`), and on macOS three start a local server, which needs
+    `/sandbox-allow local` (`noLocalServer`). Use those two helpers for a new
+    test of that kind; never let one fail for where it runs.
+  - With `PION_REQUIRE_OS_SANDBOX=1` nothing skips, so a release check cannot
+    pass by skipping.
 - `npx tsc --noEmit` — typecheck. Run it bare: piping through `tail`/`grep`
   masks the exit code (this has shipped a type error before).
 - `npm run test:as-linux` — the same suite on a Mac, with the platform
@@ -72,8 +88,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 `npm run test:release` must pass on **macOS and Linux** before a release: the
 type check, the tests, the as-Linux run (on a Mac) and the real-sandbox
-suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets, an OS sandbox
-that cannot start is a failure, not a skip.
+suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets for every
+step, an OS sandbox that cannot start is a failure, not a skip, and no test
+skips for where it runs. So run it in a plain terminal, not inside Pion.
 
 - **Linux** runs in GitLab CI on Node 22.19 and 24, followed by a check of the
   production dependency layout. CI installs OS packages as root, then runs npm
@@ -86,9 +103,9 @@ that cannot start is a failure, not a skip.
 - The launcher acceptance suite (`test/launcher-acceptance.mjs`) gets an
   authorized model answer from a loopback server: no outside model, no real
   credentials.
-- `npm run test:security` runs the fake-data regressions on their own (paths,
-  redirects, sandbox faults, model fallback, credentials). It does not
-  exercise the OS sandbox.
+- The first suite (`test/adversarial.mjs`) ends by running Pion's own tests
+  inside the sandbox, the way an agent that works on Pion runs them. A test
+  that fails only there depends on where it runs: see `npm test` above.
 
 ## Architecture invariants (do not break)
 

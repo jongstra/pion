@@ -9,7 +9,7 @@ import { loadOrgConfig } from '../lib/profiles.mjs';
 import { projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
-import { tempOutsideWriteFolders } from './home-fixture.mjs';
+import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 
 // Nobody's own grants or policy file: several checks below compare whole lists.
 process.env.PION_AGENT_DIR = mkdtempSync(join(tmpdir(), 'pion-policy-agent-'));
@@ -256,7 +256,7 @@ test('Linux puts no placeholder where a project has no .env; the read deny stays
 
 // "Protect home content": with the switch on, commands read the project, the
 // user's tools and what the user grants, not the rest of the home folder.
-test('with home content protected, commands lose the home folder except the project, tools and grants', () => {
+test('with home content protected, commands lose the home folder except the project, tools and grants', { skip: noClosedHome() }, () => {
   const priorHome = process.env.HOME;
   // Not in /tmp: commands may write there, and a home folder inside a folder
   // that is open anyway has no content to protect.

@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { noLocalServer } from "./home-fixture.mjs";
 
 const PKG_ROOT = join(import.meta.dirname, "..");
 const PI = join(PKG_ROOT, "node_modules", "@earendil-works", "pi-coding-agent");
@@ -253,7 +254,7 @@ test("guard: a refused prompt blocks and is not remembered as an allowance", asy
 // symptom is an empty /model picker. Asserting "the extension loaded" is not
 // enough, so this drives the real thing against a stub OpenAI-compatible
 // endpoint and checks a model actually arrives with its discovered metadata.
-test("provider: discovers models from an endpoint and registers them", async () => {
+test("provider: discovers models from an endpoint and registers them", { skip: await noLocalServer() }, async () => {
   const { createServer } = await import("node:http");
   const { writeFileSync } = await import("node:fs");
   const server = createServer((req, res) => {
@@ -290,7 +291,7 @@ test("provider: discovers models from an endpoint and registers them", async () 
   }
 });
 
-test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', async () => {
+test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async () => {
   const { createServer } = await import('node:http');
   const { providerStatus } = await import('../lib/provider-state.mjs');
   const server = createServer((req, res) => {
