@@ -156,6 +156,9 @@ test('domain exceptions obey modes and persistent revocation leaves no session g
     assert.match(notices.at(-1), /extra.example.*until Pion exits or restarts/s);
     await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
     const report = JSON.parse(notices.at(-1));
+    assert.equal(report.activeModel, 'lmstudio/undefined', 'a model without limits shows no numbers');
+    await ext('doctor.ts').commands.get('doctor').handler('--json', { ...ctx, model: { ...ctx.model, id: 'm', contextWindow: 131072, maxTokens: 65536 } });
+    assert.equal(JSON.parse(notices.at(-1)).activeModel, 'lmstudio/m · context 131,072 tokens · longest reply 65,536 tokens');
     assert.ok(report.domains.includes('extra.example'));
     assert.ok(report.extraDomainGrants.includes('extra.example'));
     assert.deepEqual(report.sessionGrants.domains, ['extra.example']);

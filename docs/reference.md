@@ -283,10 +283,20 @@ plain `pi` for that.
 server when it reports one: LM Studio's own API (`/api/v0/models`, asked
 automatically) and servers that add `context_length`, `context_window` or
 `max_model_len` to their model list (vLLM, mlx-serve, OpenRouter, Together,
-Mistral, Groq). A model that reports nothing gets 8k. No server reports an
-output limit, so that is 8192 tokens, and never more than a quarter of the
-context window. Both can be set per provider, and a set value wins over what
-the server reports:
+Mistral, Groq). A model that reports nothing gets 8k.
+
+The output limit is per reply, not per task: a task of ten steps is ten
+replies, each with the full limit. No server reports one, so Pion uses 64k
+tokens, enough to write a long file or README in one go with thinking before
+it. Before each reply pi shortens it to the room the conversation leaves, so a
+small model needs no lower value. A reply that reaches the limit stops there.
+
+`pion doctor` shows each provider's longest reply and where it comes from;
+`/doctor` in a session adds the active model's context and longest reply, and
+`pion --list-models` lists both per model (`context`, `max-out`).
+
+Both can be set per provider, and a set value wins over what the server
+reports:
 
 ```jsonc
 "your_org": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }

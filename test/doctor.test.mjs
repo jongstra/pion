@@ -13,6 +13,7 @@ after(() => rmSync(fixture, { recursive: true, force: true }));
 process.env.PI_CODING_AGENT_DIR = agent;
 writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: {
   local: { baseUrl: 'https://user:PASSWORD@models.example/v1?token=TOKEN#fragment' },
+  capped: { baseUrl: 'https://capped.example/v1', maxTokens: 32768 },
 } }));
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ enabledModels: ['local/**'] }));
 
@@ -28,6 +29,11 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     const text = formatDiagnostics(report);
     assert.match(text, /^Pion .*Pi .*Node /);
     assert.match(text, /Model scope: local\/\*\*/);
+    // The longest reply per endpoint, and where it comes from.
+    assert.deepEqual(report.endpoints.map(e => e.longestReply), [
+      { tokens: 65536, source: 'default' }, { tokens: 32768, source: 'models.json' }]);
+    assert.match(text, /Endpoint local: .*\n.*\n  Longest reply: 65,536 tokens \(Pion's default\)/);
+    assert.match(text, /Endpoint capped: .*\n.*\n  Longest reply: 32,768 tokens \(maxTokens in models.json\)/);
     assert.doesNotMatch(JSON.stringify(report), /PASSWORD|TOKEN|fragment/);
   } finally { globalThis.fetch = original; }
 });

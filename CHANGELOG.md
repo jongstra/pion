@@ -1,5 +1,17 @@
 # What changed
 
+## 0.3.2 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`.
+
+- **Longer replies.** One model reply may now be up to 64k tokens, instead of
+  8k and a quarter of the context window. A long file, README or summary no
+  longer stops halfway. The limit is per reply: a task of many steps was never
+  limited as a whole. A provider's own `maxTokens` in `models.json` is now
+  used as set.
+- **`pion doctor` shows each provider's longest reply**, and `/doctor` the
+  active model's context and longest reply.
+
 ## 0.3.1 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`.

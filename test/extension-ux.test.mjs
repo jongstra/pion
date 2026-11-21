@@ -275,7 +275,9 @@ test("provider: discovers models from an endpoint and registers them", { skip: a
   const base = `http://127.0.0.1:${server.address().port}/v1`;
 
   try {
-    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: base } } }));
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+      stub: { baseUrl: base }, capped: { baseUrl: base, maxTokens: 100000 },
+    } }));
     writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
     // A fresh load: the extension does its discovery at factory time.
     const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
@@ -289,6 +291,11 @@ test("provider: discovers models from an endpoint and registers them", { skip: a
     const model = registered.models.find((m) => m.id === "test/model-a");
     assert.ok(model, "the endpoint's model must reach pi's registry");
     assert.equal(model.contextWindow, 4242, "discovered context length must be carried through");
+    // One reply may be long whatever the context size: pi fits each request
+    // into the room left. A provider's own maxTokens wins, also above the context.
+    assert.equal(model.maxTokens, 65536, "the default reply limit is not cut to a share of the context");
+    const capped = queued.find((r) => r.name === "capped")?.config.models.find((m) => m.id === "test/model-a");
+    assert.equal(capped?.maxTokens, 100000, "a provider's maxTokens is used as set");
   } finally {
     server.close();
   }

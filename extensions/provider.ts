@@ -2,14 +2,11 @@ import { providerStatus } from "../lib/provider-state.mjs";
 import { resolveConfigValue } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/resolve-config-value.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
-import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
 import { mergeContextWindows, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
 type Endpoint = ReturnType<typeof loadEndpoints>[number];
 type DiscoveredModel = ReturnType<typeof parseModelList>[number];
-
-const DEFAULT_CONTEXT_WINDOW = 8192;
-const DEFAULT_MAX_TOKENS = 8192;
 
 // Precedence for the metadata pi needs: explicit models.json override, then
 // what the endpoint reported during discovery, then a conservative default.
@@ -21,7 +18,7 @@ function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
     input: ["text"] as ("text" | "image")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: Math.min(endpoint.maxTokens ?? DEFAULT_MAX_TOKENS, Math.floor((endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW) / 4)),
+    maxTokens: endpoint.maxTokens ?? DEFAULT_MAX_TOKENS,
   };
 }
 
