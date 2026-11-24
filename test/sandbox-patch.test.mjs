@@ -40,7 +40,7 @@ test('the runtime patch is reproducible, idempotent, and rejects unreviewed sour
   const directory = join(root, 'node_modules/@anthropic-ai/sandbox-runtime');
   mkdirSync(join(directory, 'dist/sandbox'), { recursive: true });
   try {
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.82' }));
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.83' }));
     for (const patch of sandboxPatches) {
       const patched = readFileSync(new URL(`../node_modules/@anthropic-ai/sandbox-runtime/${patch.file}`, import.meta.url), 'utf8');
       // The original whole-file hash anchors this reconstruction to upstream.
@@ -54,7 +54,7 @@ test('the runtime patch is reproducible, idempotent, and rejects unreviewed sour
     const path = join(directory, sandboxPatches[0].file);
     writeFileSync(path, readFileSync(path, 'utf8') + '\n// changed upstream\n');
     assert.throws(() => checkSandboxPatch({ root, apply: true }), /unexpected sandbox source/);
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.83' }));
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.0' }));
     assert.throws(() => checkSandboxPatch({ root, apply: true }), /runtime pin/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

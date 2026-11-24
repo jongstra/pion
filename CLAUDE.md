@@ -110,7 +110,7 @@ Network
   strict subdomains only.
 
 Sandbox runtime
-- `@anthropic-ai/sandbox-runtime` 0.0.82, patched and hash-checked
+- `@anthropic-ai/sandbox-runtime` 0.0.83, patched and hash-checked
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
 - A folder allowed for writing is protected like the project (`addedFolders`):
   git, `.env`, `.pi`, `.agents`. A `.git` never ends the search for repositories.

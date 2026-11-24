@@ -1,5 +1,12 @@
 # What changed
 
+## 0.3.8 (November 2026)
+
+- **pi 1.6.0** (was 1.5.2), with security fixes in its HTTP library, and
+  **sandbox runtime 0.0.83** (was 0.0.82), with no change for macOS and Linux.
+  25 packages fewer are installed, compiled ones among them.
+- The find tool understands `./src/*.ts`.
+
 ## 0.3.7 (November 2026)
 
 - **`/project-add <folder>`:** work in a second folder. Pion asks once, saves it

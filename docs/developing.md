@@ -179,7 +179,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
 - **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
-  `@anthropic-ai/sandbox-runtime` 0.0.82. It makes `?` and brackets
+  `@anthropic-ai/sandbox-runtime` 0.0.83. It makes `?` and brackets
   literal in policy paths (glob-pattern.js parser, containsGlobChars, static
   prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
   any-depth git denies. Explicit Pion policy remains. Version and whole-file hashes must match.

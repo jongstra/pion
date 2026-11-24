@@ -77,6 +77,11 @@ try {
   assert.doesNotMatch(listing, /\.pi\/policy.json|\.pi\/pion-restart/);
   const found = text(await tool('find').execute('acceptance', { path: cwd, pattern: '*' }, undefined, undefined, ctx));
   for (const name of generic) assert.equal(found.split('\n').some(p => p === name || p === './' + name), false);
+  // A pattern with a path is relative to the searched folder, with or without `./`.
+  const find = async pattern => text(await tool('find').execute('acceptance', { path: cwd, pattern }, undefined, undefined, ctx));
+  for (const pattern of ['nested/*1x.txt', './nested/*1x.txt', '././nested/*1x.txt', '**/blocked1x.txt', 'blocked1x.txt']) assert.match(await find(pattern), /nested\/blocked1x\.txt/, pattern);
+  assert.match(await find('./secret1.txt'), /secret1\.txt/);
+  assert.match(await find('./blocked1x.txt'), /No matches found/);
   assert.equal(existsSync(join(fixture, 'escaped')), false, 'project shell and BASH_ENV must not execute');
   assert.doesNotMatch(text(await bash('printf "%s" "${LMSTUDIO_API_KEY-unset}"')), /FAKE_ENV_CANARY/);
   for (const command of ['cat .env', 'cat .env.test', `cat ${shellQuote(join(agent, 'auth.json'))}`,
