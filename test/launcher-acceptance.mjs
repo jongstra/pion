@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { tempOutsideWriteFolders } from './home-fixture.mjs';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
 const fixture = mkdtempSync(join(tmpdir(), 'pion-launch-'));
 const agent = join(fixture, 'agent[1]?'), repo = join(fixture, 'repo[1]?');
@@ -28,6 +29,7 @@ for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skil
   writeFileSync(join(repo, dir, 'SKILL.md'), `---\nname: ${dir.split('/').pop()}\ndescription: ${marker}\n---\nbody\n`);
 }
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
+let far = '';
 let requests = 0, lastRequest = '';
 const server = createServer((req, res) => {
   let body = '';
@@ -93,7 +95,9 @@ try {
   // A link in the repository must not carry a file the agent may not read to
   // the model: not as AGENTS.md or CLAUDE.md, and not as an @file argument.
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
-  const secret = join(fixture, '.ssh', 'id_fixture'), elsewhere = join(fixture, 'elsewhere.txt');
+  // Not in /tmp: a link there is allowed, as commands may read and write it.
+  far = mkdtempSync(join(tempOutsideWriteFolders(), 'pion-launch-far-'));
+  const secret = join(fixture, '.ssh', 'id_fixture'), elsewhere = join(far, 'elsewhere.txt');
   mkdirSync(join(fixture, '.ssh'));
   for (const target of [secret, elsewhere]) writeFileSync(target, 'LINKED_CANARY');
   for (const name of ['AGENTS.md', 'CLAUDE.md']) {
@@ -125,4 +129,5 @@ try {
   server.closeAllConnections();
   await new Promise(r => server.close(r));
   rmSync(fixture, { recursive: true, force: true });
+  if (far) rmSync(far, { recursive: true, force: true });
 }
