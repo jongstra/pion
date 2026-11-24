@@ -112,6 +112,8 @@ Network
 Sandbox runtime
 - `@anthropic-ai/sandbox-runtime` 0.0.82, patched and hash-checked
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
+- A folder allowed for writing is protected like the project (`addedFolders`):
+  git, `.env`, `.pi`, `.agents`. A `.git` never ends the search for repositories.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
 - Commands get a temp folder Pion makes (`commandTempFolder`,

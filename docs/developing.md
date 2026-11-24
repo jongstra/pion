@@ -36,6 +36,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
   SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`, so
   `install.sh` can update the copies nobody edited. A test fails until you do.
+- **The overview drawing exists twice:** `docs/how-pion-works.svg` (shown in the
+  README) and inside `docs/how-pion-works.html`, where it is interactive. Change
+  both, and the version at the bottom of the page. Both load nothing from elsewhere.
 
 ## Commands
 
@@ -227,10 +230,19 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   core tools, so `test/tool-coverage.test.mjs` does not see them.
   `--no-extensions` keeps them out and `--no-mcp` is passed as well; recheck
   `dist/extensions/index.js` and the acceptance MCP probe on every bump.
+- **A folder allowed for writing is a second project** (`addedFolders`,
+  sandbox-policy.mjs). Repositories in it are named one by one, because an
+  any-depth rule would break git init/clone; past 200 the folder is not
+  writable, so that a command cannot hide one behind others. A command may make
+  a `.git` anywhere in the folder, so finding one never ends the search.
+  Wildcard `.env` rules are left out where a Linux search at every command would
+  be slow (caches, tool folders, the home folder). Deny a missing path by its
+  real path: macOS does not resolve it.
 - **Git hooks/config are Pion's to protect.** Pion's patch strips the
   runtime's built-in git denies (their any-depth form breaks git init/clone
   into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
-  `.git/hooks` and `.git/config` (plus submodule/worktree git dirs and a
+  `.git/hooks`, `.git/config` and `.git/commondir` (git then takes the other two
+  from elsewhere; Linux cannot deny a missing one) (plus submodule/worktree git dirs and a
   worktree's pointer file); macOS also denies them before a repo exists, Linux
   only existing paths. The runtime pins parent folders of every deny (macOS
   move rules, Linux self-binds), so `.git` cannot be renamed to escape them.

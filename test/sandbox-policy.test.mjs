@@ -142,7 +142,7 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/.env')), 'and .env is also denied at any depth');
-    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/commondir', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
@@ -174,7 +174,7 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
 test('git protections cover hooks and config of the project repository on both platforms', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-')));
   try {
-    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config')],
+    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config'), join(root, '.git/commondir')],
       'macOS denies them before a repository exists');
     assert.deepEqual(gitProtections(root, 'linux'), [], 'Linux: no repository, nothing to mount');
 
@@ -183,14 +183,21 @@ test('git protections cover hooks and config of the project repository on both p
     const expected = ['.git/config', '.git/hooks', '.git/modules/sub/config', '.git/modules/sub/hooks',
       '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort();
     assert.deepEqual([...gitProtections(root, 'linux')].sort(), expected);
-    assert.deepEqual([...gitProtections(root, 'darwin')].sort(), expected);
+    // `commondir` sends git to another folder for its config: macOS denies it before there is one.
+    const missing = ['.git/commondir', '.git/modules/sub/commondir'].map(p => join(root, p));
+    assert.deepEqual([...gitProtections(root, 'darwin')].sort(), [...expected, ...missing].sort());
+    for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) writeFileSync(path, '');
+    for (const platform of /** @type {const} */ (['linux', 'darwin'])) {
+      for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) assert.ok(gitProtections(root, platform).includes(path), path);
+    }
+    for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) rmSync(path);
 
     // A linked worktree: .git is a pointer file into the main repository.
     const main = join(root, 'main.git'), wt = join(root, 'checkout'), gitdir = join(main, 'worktrees', 'checkout');
     mkdirSync(join(main, 'hooks'), { recursive: true }); mkdirSync(gitdir, { recursive: true }); mkdirSync(wt);
     writeFileSync(join(main, 'config'), ''); writeFileSync(join(gitdir, 'commondir'), '../..\n');
     writeFileSync(join(wt, '.git'), `gitdir: ${gitdir}\n`);
-    assert.deepEqual([...gitProtections(wt, 'linux')].sort(), [join(wt, '.git'), join(main, 'config'), join(main, 'hooks')].sort());
+    assert.deepEqual([...gitProtections(wt, 'linux')].sort(), [join(wt, '.git'), join(main, 'config'), join(main, 'hooks'), join(gitdir, 'commondir')].sort());
 
     const runtime = buildRuntimeConfig(effectivePolicy(root), { domains: [], readPaths: [], writePaths: [] }, root, { platform: 'linux' });
     assert.ok(runtime.filesystem.denyWrite.includes(join(root, '.git/hooks')));
@@ -199,6 +206,88 @@ test('git protections cover hooks and config of the project repository on both p
     mkdirSync(join(root, 'sub/dir'), { recursive: true });
     assert.deepEqual(gitSafeDirectories(join(root, 'sub/dir')), [join(root, 'sub/dir'), root], 'a subfolder launch also marks the repository root');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// A folder the user allowed for writing is a second place to work: what holds in
+// the project holds there too.
+test('a folder allowed for writing keeps its git hooks, git config and .env files', { skip: noClosedHome() }, () => {
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-added-')));
+  const before = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const project = join(home, 'Projects/app'), lib = join(home, 'Projects/lib'), deep = join(home, 'Projects/group/team/deep');
+    for (const repo of [project, lib, deep]) {
+      mkdirSync(join(repo, '.git/hooks'), { recursive: true });
+      writeFileSync(join(repo, '.git/config'), '');
+    }
+    const rules = (/** @type {string[]} */ writePaths, /** @type {NodeJS.Platform} */ platform = 'darwin', /** @type {string[]} */ notices = []) =>
+      buildRuntimeConfig({ ...effectivePolicy(project), protectHome: false }, { domains: [], readPaths: [], writePaths }, project, { platform, onNotice: m => notices.push(m) });
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      const { filesystem, git } = rules([lib], platform);
+      for (const name of ['.git/hooks', '.git/config']) assert.ok(filesystem.denyWrite.includes(join(lib, name)), `${platform} ${name}`);
+      for (const name of ['.env', '**/.env', '**/.env.*']) assert.ok(filesystem.denyRead.includes(join(lib, name)), `${platform} ${name}`);
+      assert.ok(filesystem.allowRead.includes(join(lib, '**/.env.example')), 'its templates stay readable');
+      assert.ok(git?.safeDirectories?.includes(lib), 'git works there on Linux');
+      // Every repository in an allowed parent, also when a command made a `.git` above them.
+      const parent = rules([join(home, 'Projects')], platform).filesystem;
+      for (const repo of [project, lib, deep]) assert.ok(parent.denyWrite.includes(join(repo, '.git/hooks')), `${platform} ${repo}`);
+      mkdirSync(join(home, 'Projects/.git'));
+      assert.ok(rules([join(home, 'Projects')], platform).filesystem.denyWrite.includes(join(lib, '.git/hooks')), 'a .git above hides nothing');
+      rmSync(join(home, 'Projects/.git'), { recursive: true });
+      // An allowed folder inside `.git`, and a rule with a wildcard.
+      assert.ok(rules([join(lib, '.git/hooks')], platform).filesystem.denyWrite.includes(join(lib, '.git/hooks')));
+      assert.ok(rules([join(home, 'Projects/l*')], platform).filesystem.denyWrite.includes(join(lib, '.git/config')));
+      // A hidden folder is looked into, not searched.
+      mkdirSync(join(home, 'Projects/.hidden/.git'), { recursive: true });
+      writeFileSync(join(home, 'Projects/.hidden/.git/config'), '');
+      assert.ok(rules([join(home, 'Projects')], platform).filesystem.denyWrite.includes(join(home, 'Projects/.hidden/.git/config')));
+    }
+    const mac = rules([lib]).filesystem;
+    for (const name of ['.git/commondir', '.env', '**/.env', '**/.env.*', '.pi', '.agents']) assert.ok(mac.denyWrite.includes(join(lib, name)), name);
+    // Linux leaves no placeholder for what is not there, and closes what is.
+    assert.ok(!rules([lib], 'linux').filesystem.denyWrite.some(path => ['.env', '.pi', '.agents'].includes(path.slice(lib.length + 1))));
+    writeFileSync(join(lib, '.env'), 'x');
+    assert.ok(rules([lib], 'linux').filesystem.denyWrite.includes(join(lib, '.env')));
+
+    // A cache or tool folder is not searched for `.env` files on every command,
+    // but a repository in it keeps its hooks.
+    const cache = join(home, '.cache/tool');
+    mkdirSync(join(cache, 'repo/.git'), { recursive: true });
+    writeFileSync(join(cache, 'repo/.git/config'), '');
+    const cached = rules([cache], 'linux').filesystem;
+    assert.ok(!cached.denyRead.some(path => path.startsWith(cache) && path.includes('*')) && cached.denyWrite.includes(join(cache, 'repo/.git/config')));
+    assert.ok(!rules([join(home, 'go')], 'linux').filesystem.denyRead.some(path => path.startsWith(join(home, 'go')) && path.includes('*')));
+    // The temp folders are the agent's own.
+    assert.ok(!rules([]).filesystem.denyRead.some(path => /^\/(?:private\/)?tmp\/(?:\.env|\*\*)/.test(path)));
+
+    // Too many to protect: then the folder is not writable, with a notice.
+    const many = join(home, 'many');
+    for (let i = 0; i < 201; i++) mkdirSync(join(many, `r${i}`, '.git'), { recursive: true });
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      /** @type {string[]} */ const notices = [];
+      const { filesystem } = rules([many, lib], platform, notices);
+      assert.ok(!filesystem.allowWrite.includes(many) && filesystem.allowWrite.includes(lib));
+      assert.equal(notices.filter(notice => notice.includes(many)).length, 1);
+    }
+
+    // The write and edit tools.
+    const decide = (/** @type {string} */ tool, /** @type {string} */ path) => authorizeFile(tool, path, project, effectivePolicy(project), { domains: [], readPaths: [], writePaths: [join(home, 'Projects')] }, 'prompt');
+    for (const name of ['.git/hooks/pre-commit', '.GIT/Hooks/x', '.git/config', '.git', '.git/commondir', '.git/modules/sub/config', '.git/worktrees/wt/commondir']) {
+      for (const tool of ['write', 'edit']) {
+        const result = decide(tool, join(lib, name));
+        assert.ok(result.verdict === 'deny' && /git hooks/.test(result.reason), `${tool} ${name}`);
+      }
+      const read = decide('read', join(lib, name));
+      assert.equal(read.verdict, 'allow', `reading ${name}`);
+    }
+    for (const path of [join(lib, 'src/hooks/use.ts'), join(lib, '.git/info/exclude'), join(lib, '.gitignore'), join(project, 'vendor/x/.git/config')]) {
+      assert.equal(decide('write', path).verdict, 'allow', path);
+    }
+    assert.equal(decide('write', join(project, '.git/commondir')).verdict, 'deny');
+  } finally {
+    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('local ports reach the runtime only when granted, and never in closed mode', () => {

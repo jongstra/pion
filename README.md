@@ -10,11 +10,28 @@ Pion installs its own pinned copy of pi and keeps its config in
 `~/.pion/agent`. If you already use plain `pi`, it is not touched. On org
 machines: **use `pion`, not `pi`**.
 
-**Contents:** [1. Prerequisites](#1-install-the-prerequisites) ·
+**Contents:** [How it works](#how-it-works) ·
+[1. Prerequisites](#1-install-the-prerequisites) ·
 [2. Install](#2-install-pion) · [3. Model](#3-set-up-a-model-lm-studio) ·
 [4. Use](#4-use-pion) · [Troubleshooting](#troubleshooting) ·
 [Update](#updating) · [Uninstall](#uninstall) ·
 [Reference docs](docs/reference.md)
+
+## How it works
+
+![Pion passes every command and file action of the agent into a sandbox enforced by the operating system. The project folder is open, the system and programs are readable for commands, your own files need your permission, keys and passwords are refused. Only allowed internet hosts are reached, and prompts go only to your approved model.](docs/how-pion-works.svg)
+
+| Files | What the agent can do |
+|---|---|
+| Your project | read and write |
+| The system and your programs | commands read; file tools ask first |
+| Your other files in the home folder: documents, downloads, other projects | only if you agree |
+| SSH keys, logins, passwords, the project's `.env` files | nothing: refused in every mode |
+
+There are exceptions, such as cache folders and key files in a project. They
+are on the [overview page](docs/how-pion-works.html), with the modes and what
+Pion does not protect against. Open it from your checkout in a browser; GitLab
+shows only its source.
 
 ## 1. Install the prerequisites
 
@@ -191,6 +208,22 @@ project's `AGENTS.md` is still read. Skills of your own go in
 only the project, your tools and the folders you allow. Pion asks when a
 command, or its error, names another folder.
 Details: [what commands may read](docs/reference.md#what-commands-may-read).
+
+### Work in several folders
+
+Start Pion in one project and add the other, inside Pion:
+
+```
+/sandbox-allow write ~/Projects/other    # read and change
+/sandbox-allow read ~/Projects/docs      # only read
+```
+
+Choose "this project" and Pion remembers it. Name the folder in your request:
+"update the client in `~/Projects/other` too". To remove it again:
+`/sandbox-revoke project write ~/Projects/other`.
+
+Git hooks, git config and `.env` files stay protected there, as in the project.
+The added folder's `AGENTS.md` is not loaded: ask the agent to read it.
 
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.

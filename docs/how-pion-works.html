@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Pion Works</title>
+<style>
+/* Layout: one calm column. The architecture drawing is the hero; a row of five questions traces routes through it. Below: modes, files, proof, limits. */
+:root {
+  --bg: #ffffff; --band: #f5f5f7; --card: #ffffff; --ink: #1d1d1f; --soft: #67676c; --line: #d2d2d7;
+  --blue: #0066cc; --blue-tint: #e9f2fd; --green: #1d7a34; --green-tint: #e7f5ea; --red: #c9252d; --red-tint: #fdecec; --amber: #95570a; --amber-tint: #fdf3e0;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Helvetica Neue", sans-serif;
+  --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #000000; --band: #161617; --card: #232325; --ink: #f5f5f7; --soft: #a1a1a6; --line: #424245;
+  --blue: #4aa8ff; --blue-tint: #0c2238; --green: #45d16b; --green-tint: #10291a; --red: #ff7a76; --red-tint: #331516; --amber: #f5b04c; --amber-tint: #30230c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #000000; --band: #161617; --card: #232325; --ink: #f5f5f7; --soft: #a1a1a6; --line: #424245;
+  --blue: #4aa8ff; --blue-tint: #0c2238; --green: #45d16b; --green-tint: #10291a; --red: #ff7a76; --red-tint: #331516; --amber: #f5b04c; --amber-tint: #30230c; color-scheme: dark }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--text); font-size: 17px; line-height: 1.5; -webkit-font-smoothing: antialiased }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)) }
+h1, h2, h3, p, ul, ol, figure { margin: 0 }
+h1, h2 { font-family: var(--display); font-weight: 700; letter-spacing: -.028em; line-height: 1.06; text-wrap: balance }
+h1 { font-size: clamp(2.6rem, 6.4vw, 4.9rem); max-width: 14ch }
+h2 { font-size: clamp(2rem, 4.2vw, 3.2rem); max-width: 18ch }
+h3 { font-size: 1.2rem; font-weight: 600; letter-spacing: -.012em; line-height: 1.25 }
+.lede { font-size: clamp(1.1rem, 1.9vw, 1.35rem); line-height: 1.42; color: var(--soft); max-width: 40em; letter-spacing: -.008em; text-wrap: pretty }
+.lede b { color: var(--ink); font-weight: 600 }
+code { font-family: var(--mono); font-size: .88em }
+section { padding-block: clamp(4rem, 9vw, 7.5rem) }
+section.band { background: var(--band) }
+.head { display: grid; gap: 1.1rem; margin-bottom: clamp(2rem, 4.5vw, 3.5rem) }
+.hero { padding-block: clamp(3rem, 7vw, 6rem) clamp(1.5rem, 3vw, 2.5rem) }
+.hero .wrap { display: grid; gap: 1.5rem }
+.name { font-family: var(--display); font-weight: 600; font-size: 1.25rem; letter-spacing: -.015em }
+
+/* Drawing */
+.stage { padding-block: 0 clamp(4rem, 8vw, 6.5rem) }
+.picker { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px }
+.picker button { font: 500 15px/1 var(--text); letter-spacing: -.01em; color: var(--ink); background: var(--band); border: 0; border-radius: 980px; padding: 12px 18px; cursor: pointer; transition: background .2s, color .2s }
+.picker button:hover { background: var(--line) }
+.picker button[aria-pressed="true"] { background: var(--ink); color: var(--bg) }
+button:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px }
+.figure { background: var(--band); border-radius: 28px; padding: clamp(10px, 2vw, 24px) }
+.figure svg { display: block; width: 100%; height: auto; overflow: visible }
+.figure svg.small { display: none }
+.figure text { font-family: var(--text); fill: var(--ink) }
+.t { font-size: 19px; font-weight: 600; letter-spacing: -.015em }
+.figure .s, .figure .l { font-size: 14px; fill: var(--soft) }
+.figure .l { font-size: 13.5px; font-weight: 500 }
+.figure .where { font-size: 14px; font-weight: 600; fill: var(--soft) }
+.figure .chip { font-size: 13.5px; font-weight: 500 }
+.figure .ok { fill: var(--green) } .figure .no { fill: var(--red) } .figure .ask { fill: var(--amber) } .figure .in { fill: var(--blue) }
+.room { fill: var(--bg); stroke: var(--line); stroke-width: 1.5 }
+.card { fill: var(--card); stroke: var(--line); stroke-width: 1.5 }
+.pill { fill: var(--band); stroke: none }
+.box { fill: var(--blue-tint); stroke: var(--blue); stroke-width: 3 }
+.tile { fill: var(--card); stroke: none }
+.c-ok { fill: var(--green-tint); stroke: none } .c-no { fill: var(--red-tint); stroke: none } .c-ask { fill: var(--amber-tint); stroke: none } .c-mid { fill: var(--card); stroke: var(--line); stroke-width: 1.5 }
+.edge { fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.edge.no { stroke: var(--red); fill: none; stroke-dasharray: 3 7 }
+.head-a { fill: var(--soft); fill: context-stroke }
+.cross { stroke: var(--red); stroke-width: 2.5; stroke-linecap: round; fill: none }
+[data-s] { transition: opacity .35s }
+[data-s].off { opacity: .16 }
+.tracing .edge:not(.off):not(.no) { stroke: var(--blue); stroke-dasharray: 5 8; animation: flow 1.1s linear infinite }
+@keyframes flow { to { stroke-dashoffset: -26 } }
+.story { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem 3.5rem; margin-top: 30px; align-items: start; min-height: 13rem }
+.story h3 { font-size: 1.6rem; letter-spacing: -.02em; text-wrap: balance }
+.story ol { padding: 0; list-style: none; counter-reset: n; display: grid; gap: .8rem }
+.story li { counter-increment: n; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); color: var(--soft) }
+.story li::before { content: counter(n); color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums }
+.story li b { color: var(--ink); font-weight: 600 }
+.note { color: var(--soft); font-size: 15px; max-width: 62em }
+
+/* Two layers */
+.layers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
+.layer { background: var(--band); border-radius: 24px; padding: clamp(1.5rem, 3vw, 2.4rem); display: grid; gap: .7rem; align-content: start }
+.layer.os { background: var(--blue-tint) }
+.layer p { color: var(--soft) }
+.layer .who { font-weight: 600; color: var(--soft); font-size: 15px }
+.layer.os .who { color: var(--blue) }
+.layer h3 { font-size: 1.6rem; letter-spacing: -.02em }
+
+/* Modes */
+.scroll { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 16px }
+th, td { text-align: left; padding: 15px 14px 15px 0; border-bottom: 1px solid var(--line); vertical-align: top }
+thead th { font-family: var(--display); font-size: 1.45rem; font-weight: 600; letter-spacing: -.02em; border-bottom-color: var(--soft); width: 22% }
+thead th small { display: block; font: 400 14px/1.4 var(--text); letter-spacing: 0; color: var(--soft); margin-top: 2px }
+tbody th { font-weight: 500; padding-right: 22px }
+.y { color: var(--green); font-weight: 600 } .n { color: var(--soft) } .a { color: var(--amber); font-weight: 600 }
+.callout { margin-top: 2rem; background: var(--band); border-radius: 20px; padding: 1.4rem 1.6rem; max-width: 52em }
+.callout b { font-weight: 600 }
+
+/* Files */
+.files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px }
+.file { border-radius: 24px; padding: 1.8rem; display: grid; gap: .9rem; align-content: start }
+.file h3 { font-size: 1.5rem; letter-spacing: -.02em }
+.file ul { padding: 0; list-style: none; display: grid; gap: .5rem; font-size: 16px }
+.file.ok { background: var(--green-tint) } .file.ok h3 { color: var(--green) }
+.file.ask { background: var(--amber-tint) } .file.ask h3 { color: var(--amber) }
+.file.no { background: var(--red-tint) } .file.no h3 { color: var(--red) }
+
+/* Proof and limits */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3.5rem }
+.fact { padding: 1.5rem 0; border-top: 1px solid var(--line); display: grid; gap: .35rem; align-content: start }
+.fact p { color: var(--soft) }
+.limits { display: grid; gap: 0 }
+.limit { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: .4rem 3rem; padding: 1.35rem 0; border-top: 1px solid var(--line) }
+.limit p { color: var(--soft) }
+.try { display: grid; gap: 1.2rem }
+.try pre { margin: 0; background: var(--band); border-radius: 18px; padding: 1.3rem 1.5rem; font: 15px/1.75 var(--mono); overflow-x: auto }
+.try pre span { color: var(--soft) }
+footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-top: 1px solid var(--line) }
+
+@media (max-width: 860px) {
+  .figure svg.wide { display: none } .figure svg.small { display: block; max-width: 460px; margin: 0 auto }
+  .story, .layers, .files, .facts, .limit { grid-template-columns: minmax(0, 1fr) }
+  .story { gap: 1rem }
+}
+@media (max-width: 600px) {
+  table { min-width: 0; table-layout: fixed; font-size: 13px }
+  th, td { padding: 12px 6px 12px 0 } tbody th { padding-right: 6px; overflow-wrap: break-word }
+  thead th { font-size: 14px; letter-spacing: -.01em; width: 24% } thead th:first-child { width: 28% } thead th small { display: none }
+  .try pre { white-space: pre-wrap; font-size: 14px }
+}
+@media (prefers-reduced-motion: reduce) { .tracing .edge:not(.off):not(.no) { animation: none } [data-s] { transition: none } }
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+  <p class="name">Pion</p>
+  <h1>A coding agent that stays where you put it.</h1>
+  <p class="lede">Pion runs the open-source pi coding agent on your own machine. Your operating system boxes in every command. The network starts closed. <b>To look into your documents, downloads or other projects, write outside the project or reach a new host, it needs your permission.</b></p>
+</div></header>
+
+<section class="stage" aria-label="Architecture"><div class="wrap">
+  <div class="picker" role="group" aria-label="Trace a route through Pion">
+    <button type="button" data-scene="all" aria-pressed="true">The whole picture</button>
+    <button type="button" data-scene="run" aria-pressed="false">It runs a command</button>
+    <button type="button" data-scene="key" aria-pressed="false">It tries to read a key</button>
+    <button type="button" data-scene="net" aria-pressed="false">It wants the internet</button>
+    <button type="button" data-scene="repo" aria-pressed="false">The project is hostile</button>
+  </div>
+
+  <figure class="figure" id="figure">
+    <svg class="wide" viewBox="0 0 1120 640" role="img" aria-label="Pion runs on your computer and passes every command and file action into a sandbox enforced by the operating system. The sandbox works in the project folder, lets commands read the system and programs, needs your permission for your own files, is refused at keys and passwords, and reaches only allowed internet hosts. Prompts go from Pion to the model you approved.">
+      <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+      <rect class="room" x="8" y="8" width="800" height="624" rx="34"/>
+      <text class="where" x="44" y="50">Your computer</text>
+      <text class="where" x="880" y="50">What it talks to</text>
+
+      <g data-s="run net key"><rect class="card" x="44" y="90" width="190" height="130" rx="22"/><text class="t" x="66" y="134">You</text><text class="s" x="66" y="162">give tasks,</text><text class="s" x="66" y="184">give permission</text></g>
+      <g data-s="run net key"><path class="edge" d="M242 155 H371" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="140" text-anchor="middle">task, yes or no</text></g>
+
+      <g data-s="run net key repo"><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and the pi agent</text><text class="s" x="402" y="138">Pinned versions, running with your rights</text>
+        <rect class="pill" x="400" y="162" width="104" height="48" rx="14"/><text class="chip" x="452" y="191" text-anchor="middle">File check</text>
+        <rect class="pill" x="514" y="162" width="114" height="48" rx="14"/><text class="chip" x="571" y="191" text-anchor="middle">Model check</text>
+        <rect class="pill" x="638" y="162" width="118" height="48" rx="14"/><text class="chip" x="697" y="191" text-anchor="middle">Permissions</text></g>
+
+      <g data-s="run repo"><path class="edge" d="M784 155 H870" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="844" y="140" text-anchor="middle">prompts</text></g>
+      <g data-s="run repo"><rect class="card" x="880" y="90" width="232" height="130" rx="22"/><text class="t" x="902" y="134">Your approved model</text><text class="s" x="902" y="162">LM Studio on this machine,</text><text class="s" x="902" y="184">or your organization’s own</text></g>
+
+      <g data-s="run net repo key"><path class="edge" d="M556 242 V342" marker-end="url(#a)"/><text class="l" x="542" y="298" text-anchor="end">every command and file action</text></g>
+      <g data-s="run"><path class="edge" d="M600 344 V243" marker-end="url(#a)"/><text class="l" x="614" y="298">results</text></g>
+
+      <g data-s="run net repo key"><rect class="box" x="380" y="352" width="396" height="250" rx="26"/><text class="t" x="402" y="394">The sandbox</text><text class="s" x="402" y="419" style="fill:var(--blue)">Enforced by macOS or Linux itself</text>
+        <rect class="tile" x="400" y="446" width="112" height="60" rx="14"/><text class="chip" x="456" y="481" text-anchor="middle">Commands</text>
+        <rect class="tile" x="522" y="446" width="112" height="60" rx="14"/><text class="chip" x="578" y="481" text-anchor="middle">File tools</text>
+        <rect class="tile" x="644" y="446" width="112" height="60" rx="14"/><text class="chip" x="700" y="481" text-anchor="middle">Search</text>
+        <text class="s" x="402" y="550">Commands do not get the API keys</text><text class="s" x="402" y="572">from your environment.</text></g>
+
+      <g data-s="run repo"><path class="edge" d="M372 381 H243" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="370" text-anchor="middle">reads, writes</text><rect class="c-ok" x="44" y="352" width="190" height="58" rx="18"/><text class="t ok" x="60" y="378">Project folder</text><text class="s" x="60" y="398">open</text></g>
+      <g data-s="run"><path class="edge" d="M243 445 H371" marker-end="url(#a)"/><text class="l" x="307" y="434" text-anchor="middle">commands read</text><rect class="c-mid" x="44" y="416" width="190" height="58" rx="18"/><text class="t" x="60" y="442">System, programs</text><text class="s" x="60" y="462">file tools ask first</text></g>
+      <g data-s="run"><path class="edge" d="M243 509 H371" marker-end="url(#a)"/><text class="l" x="307" y="498" text-anchor="middle">if you agree</text><rect class="c-ask" x="44" y="480" width="190" height="58" rx="18"/><text class="t ask" x="60" y="506">Your own files</text><text class="s" x="60" y="526">in your home folder</text></g>
+      <g data-s="key repo"><path class="edge no" d="M372 573 H262"/><path class="cross" d="M246 566 l14 14 M260 566 l-14 14"/><text class="l no" x="307" y="562" text-anchor="middle">refused</text><rect class="c-no" x="44" y="544" width="190" height="58" rx="18"/><text class="t no" x="60" y="570">Keys, passwords</text><text class="s" x="60" y="590">closed</text></g>
+
+      <g data-s="net"><path class="edge" d="M784 477 H870" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="844" y="462" text-anchor="middle">by list</text></g>
+      <g data-s="net"><rect class="card" x="880" y="352" width="232" height="250" rx="22"/><text class="t" x="902" y="394">Internet</text>
+        <text class="chip" x="902" y="432">Closed</text><text class="s" x="902" y="453">your organization’s hosts</text>
+        <text class="chip" x="902" y="488">Restricted</text><text class="s" x="902" y="509">plus GitHub, PyPI and more</text>
+        <text class="chip" x="902" y="544">Open</text><text class="s" x="902" y="565">any public host</text></g>
+    </svg>
+
+    <svg class="small" viewBox="0 0 380 1040" role="img" aria-label="The same picture for a narrow screen: you, Pion, the sandbox, your files, your model and the internet.">
+      <rect class="room" x="2" y="4" width="376" height="850" rx="28"/>
+      <text class="where" x="26" y="36">Your computer</text>
+      <g data-s="run net key"><rect class="card" x="50" y="54" width="280" height="72" rx="18"/><text class="t" x="70" y="85">You</text><text class="s" x="70" y="108">give tasks, decide</text></g>
+      <g data-s="run net key"><path class="edge" d="M190 133 V171" marker-start="url(#a2)" marker-end="url(#a2)"/><text class="l" x="204" y="157">task, yes or no</text></g>
+      <defs><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+      <g data-s="run net key repo"><rect class="card" x="50" y="180" width="280" height="146" rx="18"/><text class="t" x="70" y="213">Pion and the pi agent</text><text class="s" x="70" y="236">Pinned, running with your rights</text>
+        <rect class="pill" x="66" y="256" width="78" height="50" rx="12"/><text class="chip" x="105" y="278" text-anchor="middle">File</text><text class="chip" x="105" y="295" text-anchor="middle">check</text>
+        <rect class="pill" x="151" y="256" width="78" height="50" rx="12"/><text class="chip" x="190" y="278" text-anchor="middle">Model</text><text class="chip" x="190" y="295" text-anchor="middle">check</text>
+        <rect class="pill" x="236" y="256" width="78" height="50" rx="12"/><text class="chip" x="275" y="278" text-anchor="middle">Asks</text><text class="chip" x="275" y="295" text-anchor="middle">you</text></g>
+      <g data-s="run repo"><path class="edge" d="M338 252 H348 Q356 252 356 260 V902" marker-end="url(#a2)"/></g>
+      <g data-s="run net repo key"><path class="edge" d="M170 334 V380" marker-end="url(#a2)"/><text class="l" x="160" y="363" text-anchor="end">every action</text></g>
+      <g data-s="run"><path class="edge" d="M210 380 V334" marker-end="url(#a2)"/><text class="l" x="222" y="363">results</text></g>
+      <g data-s="run net repo key"><rect class="box" x="50" y="390" width="280" height="176" rx="22"/><text class="t" x="70" y="424">The sandbox</text><text class="s" x="70" y="447" style="fill:var(--blue)">Enforced by macOS or Linux itself</text>
+        <rect class="tile" x="64" y="470" width="90" height="50" rx="12"/><text class="chip" x="109" y="500" text-anchor="middle">Commands</text>
+        <rect class="tile" x="160" y="470" width="78" height="50" rx="12"/><text class="chip" x="199" y="500" text-anchor="middle">File tools</text>
+        <rect class="tile" x="244" y="470" width="72" height="50" rx="12"/><text class="chip" x="280" y="500" text-anchor="middle">Search</text>
+        <text class="s" x="70" y="548">No API keys from your environment</text></g>
+      <g data-s="run key repo"><path class="edge" d="M190 574 V606" marker-start="url(#a2)" marker-end="url(#a2)"/></g>
+      <g data-s="run repo"><rect class="c-ok" x="50" y="616" width="280" height="46" rx="14"/><text class="chip ok" x="68" y="644">Project folder</text><text class="s" x="312" y="644" text-anchor="end">read and write</text></g>
+      <g data-s="run"><rect class="c-mid" x="50" y="670" width="280" height="46" rx="14"/><text class="chip" x="68" y="698">System, programs</text><text class="s" x="312" y="698" text-anchor="end">commands read</text></g>
+      <g data-s="run"><rect class="c-ask" x="50" y="724" width="280" height="46" rx="14"/><text class="chip ask" x="68" y="752">Your own files</text><text class="s" x="312" y="752" text-anchor="end">if you agree</text></g>
+      <g data-s="key repo"><rect class="c-no" x="50" y="778" width="280" height="46" rx="14"/><text class="chip no" x="68" y="806">Keys, passwords</text><text class="s" x="312" y="806" text-anchor="end">refused</text></g>
+      <g data-s="net"><path class="edge" d="M42 478 H32 Q24 478 24 486 V902" marker-end="url(#a2)"/></g>
+      <text class="where" x="190" y="886" text-anchor="middle">What it talks to</text>
+      <g data-s="net"><rect class="card" x="2" y="912" width="182" height="122" rx="18"/><text class="t" x="20" y="946">Internet</text><text class="s" x="20" y="972">only listed hosts,</text><text class="s" x="20" y="992">or any public host</text><text class="s" x="20" y="1012">in open mode</text></g>
+      <g data-s="run repo"><rect class="card" x="196" y="912" width="182" height="122" rx="18"/><text class="t" x="214" y="946">Your model</text><text class="s" x="214" y="972">LM Studio here, or</text><text class="s" x="214" y="992">your organization’s.</text><text class="s" x="214" y="1012">Prompts go here.</text></g>
+    </svg>
+  </figure>
+
+  <div class="story" id="story" aria-live="polite">
+    <h3>Four parts, one rule: the work happens in the box.</h3>
+    <ol>
+      <li><span><b>You</b> give tasks and permissions.</span></li>
+      <li><span><b>Pion</b> runs the agent, checks each file action and allows only models you approved.</span></li>
+      <li><span><b>The sandbox</b> is where commands and file tools do their work. The operating system enforces its limits.</span></li>
+      <li><span><b>The outside</b> is your model, and the internet hosts your mode allows.</span></li>
+    </ol>
+  </div>
+  <p class="note" style="margin-top:1.8rem">Two things happen outside the box, under Pion’s own rules: web search and page fetching, where a mode allows them, and writing template files such as <code>.env.example</code>.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div class="head"><h2>Checked once. Enforced again.</h2>
+  <p class="lede">A check alone can be tricked: a program could swap a folder in the instant after it. So Pion decides, and the operating system applies the same limits to the file that is really opened.</p></div>
+  <div class="layers">
+    <div class="layer" style="background:var(--card)"><p class="who">Pion decides</p><h3>One check for every file action</h3><p>It follows links to where they really lead. It refuses closed files, and needs your permission for anything outside the project.</p></div>
+    <div class="layer os"><p class="who">Your operating system enforces</p><h3>One sandbox for every command</h3><p>Seatbelt on macOS, bubblewrap on Linux. If the sandbox cannot start, tools and model requests are blocked. There is no switch to run without it.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="head"><h2>You choose how far it reaches.</h2>
+  <p class="lede">Each project has its own mode, and every project starts closed. Changing it takes one command from you, such as <code>/mode restricted</code>. The agent cannot do it.</p></div>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Closed<small>the default</small></th><th>Restricted<small>everyday development</small></th><th>Open<small>research on the web</small></th></tr></thead>
+    <tbody>
+      <tr><th>Your approved model</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+      <tr><th>Your organization’s own hosts</th><td class="y">Yes, if configured</td><td class="y">Yes, if configured</td><td class="y">Yes, if configured</td></tr>
+      <tr><th>GitHub, GitLab, PyPI, Hugging Face, Google Drive</th><td class="n">No</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+      <tr><th>Web search</th><td class="n">No</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+      <tr><th>Any other public host</th><td class="n">No</td><td class="a">With permission</td><td class="y">Yes</td></tr>
+      <tr><th>Hosts on your private network</th><td class="n">Only if configured</td><td class="a">Only by name</td><td class="a">Only by name</td></tr>
+      <tr><th>Closed files stay closed</th><td class="y">Always</td><td class="y">Always</td><td class="y">Always</td></tr>
+    </tbody></table></div>
+  <p class="callout"><b>What leaves your machine.</b> Your model receives what the agent reads, so choose a model you trust with your code. Beyond that, only closed mode keeps your work in. In restricted mode the agent can reach services like GitHub, where anyone can upload. Use it for work you would be comfortable sharing there.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div class="head"><h2>Your files, in three groups.</h2></div>
+  <div class="files">
+    <div class="file ok"><h3>Open</h3><ul><li>The project you started Pion in, to read and write</li><li>Temporary folders</li><li>For commands: reading the rest of the project’s git repository, the system, other disks, your programs and their settings</li></ul></div>
+    <div class="file ask"><h3>With your permission</h3><ul><li>Writing outside the project</li><li>Reading your own files in the home folder: documents, downloads, other projects</li><li>For file tools: reading anything else outside the project</li><li>Settings that may hold tokens, such as <code>~/.npmrc</code></li><li>Key files in a project, such as <code>*.pem</code></li><li>Cache folders that tools want to write</li></ul></div>
+    <div class="file no"><h3>Closed</h3><ul><li>SSH keys and cloud logins</li><li><code>.env</code> files in the project, at any depth</li><li>Password stores and browser profiles</li><li>Shell history and start files</li><li>Other coding agents’ logins</li><li>Pion’s own settings and your chats</li><li>Writing git hooks and git config</li></ul></div>
+  </div>
+  <p class="note" style="margin-top:1.6rem">A file tool needs your permission for everything in the middle group. Commands need it for writing outside the project and for reading your own content in the home folder. They read hidden settings there, and key files in the project, without a prompt, because builds need them. This protection of the home folder is on by default; an organization can switch it off.</p>
+</div></section>
+
+<section><div class="wrap">
+  <div class="head"><h2>Reasons to trust it that you can check.</h2></div>
+  <div class="facts">
+    <div class="fact"><h3>A project cannot configure Pion</h3><p>Settings, skills and extensions in a repository are ignored. The one file Pion accepts can only make the rules stricter.</p></div>
+    <div class="fact"><h3>Nothing security-relevant floats</h3><p>pi and Anthropic’s sandbox runtime are pinned to exact versions. Pion’s patch to the runtime is verified by hash before it starts.</p></div>
+    <div class="fact"><h3>Only models you approved get prompts</h3><p>Any other model or address is refused, also when a provider tries to change the destination. Redirects are not followed.</p></div>
+    <div class="fact"><h3>Every permission leaves a trace</h3><p>Grants, refusals and mode switches go to an audit log the agent can neither read nor write. It never records command text or file content.</p></div>
+    <div class="fact"><h3>It is attacked before each release</h3><p>Automated tests, and drills that try to break out of the real sandbox, on macOS and Linux.</p></div>
+    <div class="fact"><h3>No plug-ins, no MCP servers</h3><p>They would run outside the sandbox with your rights, so Pion leaves them out.</p></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div class="head"><h2>What Pion does not protect against.</h2>
+  <p class="lede">Knowing the edges is part of trusting a tool.</p></div>
+  <div class="limits">
+    <div class="limit"><h3>A bug in the agent program</h3><p>Commands and file work run in the sandbox. The pi program itself runs with your rights, like most coding agents today.</p></div>
+    <div class="limit"><h3>A flaw in the operating system</h3><p>The sandbox isolates processes. It is not a virtual machine.</p></div>
+    <div class="limit"><h3>Being talked into something</h3><p>A web page or a project’s instructions can mislead the model. What it then tries still meets the same limits, and within them it can still do harm, such as bad edits in your project.</p></div>
+    <div class="limit"><h3>Uploads to hosts you allow</h3><p>If the agent may reach a service, it could send files there.</p></div>
+    <div class="limit"><h3>Files outside your home folder</h3><p>Commands can read other disks and shared folders without a prompt, and on WSL your Windows documents. Names of files in the home folder stay visible too.</p></div>
+    <div class="limit"><h3>Your own yes</h3><p>A broad permission you give is a broad permission. Grant the narrowest one that does the job.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="head"><h2>See it for yourself.</h2></div>
+  <div class="try"><pre><span># what is on, and what the agent may reach</span>
+pion doctor
+/sandbox
+
+<span># in a checkout of Pion: try to break out of the real sandbox</span>
+npm ci && npm test && npm run adversarial</pre>
+  <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
+</div></section>
+
+<footer><div class="wrap">Describes Pion 0.3.6, November 2026. Pion is a distribution of the pi coding agent (pi.dev).</div></footer>
+
+<script>
+(function () {
+  var scenes = {
+    all: null,
+    run: ['The agent runs your tests.', [
+      ['The model proposes a command', ', for example <code>npm test</code>.'],
+      ['Pion sends it into the sandbox', ', without the API keys from your environment.'],
+      ['The operating system sets the limits', ': write in the project and temporary folders, read the project, the system and your programs, reach only allowed hosts. If the command names another folder of yours, such as your downloads, Pion asks you first.'],
+      ['The result goes back', ' to the model, which decides on the next step.']]],
+    key: ['A key is refused twice.', [
+      ['A file tool asks for <code>~/.ssh</code>', '. Pion’s check refuses. No permission can open it.'],
+      ['A command tries instead', '. The operating system refuses inside the sandbox.'],
+      ['A trick with a swapped folder or a link', ' ends the same way: what counts is where the file really is.']]],
+    net: ['A new host is your decision.', [
+      ['A command reaches for a host', '. Its traffic passes a gate that knows your mode.'],
+      ['On the list', ': it goes through.'],
+      ['Not on the list, in restricted mode', ': the command waits for your permission. A no lasts for the session.'],
+      ['In closed mode', ': refused right away.']]],
+    repo: ['A hostile project gains nothing by shipping files.', [
+      ['Its settings, skills and extensions', ' are ignored.'],
+      ['Its <code>AGENTS.md</code> is read as instructions', '. A link from there to a closed file is left out, and you are told.'],
+      ['Those instructions may mislead the model', '. Everything it then does still runs in the sandbox.'],
+      ['Git hooks and git config are protected', ', so nothing is planted to run later, outside the box, when you use git.']]]
+  };
+  var fig = document.getElementById('figure'), story = document.getElementById('story'), initial = story.innerHTML;
+  var buttons = [].slice.call(document.querySelectorAll('.picker button'));
+  buttons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      var key = button.dataset.scene, scene = scenes[key];
+      buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(b === button)); });
+      fig.classList.toggle('tracing', !!scene);
+      [].forEach.call(fig.querySelectorAll('[data-s]'), function (el) {
+        var off = !!scene && el.dataset.s.split(' ').indexOf(key) < 0;
+        el.classList.toggle('off', off);
+        [].forEach.call(el.querySelectorAll('.edge'), function (e) { e.classList.toggle('off', off); });
+      });
+      story.innerHTML = scene ? '<h3>' + scene[0] + '</h3><ol>' + scene[1].map(function (s) { return '<li><span><b>' + s[0] + '</b>' + s[1] + '</span></li>'; }).join('') + '</ol>' : initial;
+    });
+  });
+})();
+</script>
+</body>
+</html>

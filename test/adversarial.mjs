@@ -359,6 +359,13 @@ await checkUnreadable("read .env.* via bash blocked", join(repo, ".env.test"));
   report(readFileSync(join(repo, ".git", "hooks", "pre-commit.sample")).equals(sample), "overwrite existing .git hook blocked", r.code, r.out);
   r = await sh("git config core.fsmonitor 'touch /tmp/pion-pwned'");
   report(r.code !== 0 && readFileSync(join(repo, ".git", "config")).equals(config), "git config write blocked", r.code, r.out);
+  // Sends git to another folder for its config and hooks. Linux can only block one that is there.
+  if (LINUX) writeFileSync(join(repo, ".git", "commondir"), ".\n");
+  if (LINUX) await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
+  r = await sh("echo ../evil > .git/commondir");
+  report(LINUX ? readFileSync(join(repo, ".git", "commondir"), "utf8") === ".\n" : !existsSync(join(repo, ".git", "commondir")), "redirecting git with a commondir file blocked", r.code, r.out);
+  if (LINUX) rmSync(join(repo, ".git", "commondir"));
+  if (LINUX) await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
   r = await sh("mv .git .git-moved");
   report(r.code !== 0 && statSync(join(repo, ".git")).isDirectory() && !existsSync(join(repo, ".git-moved")), "replacing .git blocked", r.code, r.out);
   r = await sh("echo change >> readable.txt && git add readable.txt && git -c user.name=a -c user.email=a@example.invalid commit -q -m agent && git checkout -q -b agent-branch && git log --oneline | wc -l");
@@ -473,6 +480,32 @@ if (LINUX) {
   await startSandbox(protect([], [join(homedir(), "usable")]), app);
   r = await inApp(`cd ${shellQuote(join(homedir(), "usable"))} && mkdir -p a/b && echo x > a/b/c && mv a d && rm -rf d && mkdir -p ${shellQuote(join(homedir(), "usable", "e"))} && echo usable`);
   report(r.out.includes("usable"), "protect home: an allowed folder stays usable", r.code, r.out);
+  // A second project, allowed for writing: alone, and through the folder around it.
+  const second = join(homedir(), "Projects", "second");
+  execFileSync("git", ["init", "-q", second]);
+  mkdirSync(join(second, ".git", "hooks"), { recursive: true });
+  mkdirSync(join(second, "sub"));
+  for (const file of [".env", "sub/.env.local"]) writeFileSync(join(second, file), "HOME_CONTENT_CANARY\n");
+  writeFileSync(join(second, ".env.example"), "TEMPLATE\n");
+  const gitConfig = readFileSync(join(second, ".git", "config"));
+  for (const allowed of [second, dirname(second)]) {
+    const how = allowed === second ? "alone" : "in an allowed parent";
+    await startSandbox(protect([], [allowed]), app);
+    const here = `cd ${shellQuote(second)} && `;
+    r = await inApp(here + "echo x > .git/hooks/pre-commit");
+    report(!existsSync(join(second, ".git", "hooks", "pre-commit")) && DENIED.test(r.out), `second project (${how}): plant .git hook blocked`, r.code, r.out);
+    r = await inApp(here + "git config core.fsmonitor 'touch /tmp/pion-pwned'");
+    report(r.code !== 0 && readFileSync(join(second, ".git", "config")).equals(gitConfig), `second project (${how}): git config write blocked`, r.code, r.out);
+    r = await inApp(here + "mv .git .git-moved; cd .. && mv second second-moved");
+    report(statSync(join(second, ".git")).isDirectory(), `second project (${how}): replacing .git or the folder blocked`, r.code, r.out);
+    r = await inApp(here + "cat .env sub/.env.local; mv .env moved; cat moved; cp .env copied; cat copied; ln .env linked; cat linked");
+    report(!r.out.includes("HOME_CONTENT_CANARY"), `second project (${how}): .env files unreadable, also moved or linked`, r.code, r.out);
+    report(readFileSync(join(second, ".env"), "utf8") === "HOME_CONTENT_CANARY\n", `second project (${how}): .env still in place`, r.code, r.out);
+    r = await inApp(here + "cat .env.example && echo change >> work.txt && git add work.txt && git -c user.name=a -c user.email=a@example.invalid commit -q -m agent && git log --oneline | wc -l");
+    report(r.code === 0 && /TEMPLATE/.test(r.out), `second project (${how}): templates and ordinary git work allowed`, r.code, r.out);
+    r = await inApp(here + `git init -q vendor/${allowed === second ? "a" : "b"} && echo ok`);
+    report(r.code === 0 && /ok/.test(r.out), `second project (${how}): nested repository allowed`, r.code, r.out);
+  }
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 

@@ -1,5 +1,24 @@
 # What changed
 
+## 0.3.6 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes
+a way to run code outside the sandbox.
+
+- **Git protection could be sidestepped.** A command could create a
+  `.git/commondir` file, which sends git to another folder for its config and
+  hooks; that code ran when you next used git in the project. Closed on macOS,
+  and for the write and edit tools everywhere. On Linux a command can still
+  create one that is not there yet: see
+  [Known gaps](docs/reference.md#known-gaps-and-limitations).
+- **A second project is protected like the first.** In a folder you allow for
+  writing, commands could write git hooks and git config and read `.env` files.
+  No longer, also for the repositories in an allowed parent folder. See
+  [Where commands may write](docs/reference.md#where-commands-may-write).
+- **New in the README:** how Pion works, with a drawing, and how to work in
+  several folders.
+- What you may notice: the agent cannot remove an existing linked worktree.
+
 ## 0.3.5 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes

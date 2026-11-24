@@ -651,6 +651,26 @@ a link, or when it lies inside another one and leads out of it, and Pion says
 so. When that happens to the project folder, commands stop. `/sandbox-allow` saves where your own links
 lead; in a rule you write by hand, name that place, not the link.
 
+**A second project.** In a folder you allow for writing, Pion protects what it
+protects in the project: git hooks and git config, `.env` files, `.pi` and
+`.agents`. This also holds for every repository in an allowed parent folder
+(`~/Projects`), up to three levels down. With more than 200 repositories, or
+50,000 folders to look through, commands cannot write there, and Pion says so:
+allow the repositories you work on instead. Limits:
+
+- A repository that appears later is protected from the next start, mode
+  switch or grant.
+- In cache folders, tool folders and other hidden folders of your home, and
+  when you allow the home folder itself, commands are only kept out of a `.env`
+  directly in the allowed folder. In the first three, repositories are looked
+  for one level down.
+- Only a `.git` is recognized: a bare repository or one made with
+  `--separate-git-dir` is not.
+- Each repository makes every command slower: measured on a Mac, 0.12 s without,
+  0.3 s with 50 and 1.5 s with 200 in an allowed folder.
+- On Linux each added folder is searched for `.env` files at every command, as
+  the project is.
+
 Known limit (macOS): an allowed path that does not exist yet can be made as a
 link. Pion warns, and the link opens nothing while the rule is there. Remove such
 a link: once the rule is gone, a hidden one, or one among your tool folders,
@@ -1130,15 +1150,19 @@ agent's own write and edit tools are guarded either way.
 
 **Git hooks and git config of the project.** Hooks and config
 (`core.hooksPath`, `core.fsmonitor`, aliases, filters) run outside the
-sandbox the next time you use git. So the agent cannot write `.git/hooks` or
-`.git/config` (submodule and worktree git folders included), and cannot
+sandbox the next time you use git. So the agent cannot write `.git/hooks`,
+`.git/config` or `.git/commondir`, which sends git to another folder for the
+first two (submodule and worktree git folders included), and cannot
 rename or replace `.git` or the folders above it, from a command or from the
 write and edit tools. Ordinary git work (add, commit, branch, checkout) keeps
 working. What the agent cannot do: `git init` in the project root (macOS),
 and anything that writes git config, such as adding a remote, `git push -u`
-or `git config`. Do those yourself. Repositories the agent creates or clones
+or `git config`, and removing a linked worktree. Do those yourself. Repositories the agent creates or clones
 in subfolders are not protected, since cloning must keep working: review
-their hooks before you run git in them. On Linux a repository created after
+their hooks and config before you run git in them, **or in the project once the
+agent has added one to it as a submodule**: `git status` in the project also
+runs git in its submodules. On Linux a command can create a `commondir` that is
+not there yet, and a repository created after
 the sandbox started is protected from the next start, mode switch or grant.
 Project files that run code by design (`package.json` scripts, a `.husky/`
 folder, Makefiles) stay the agent's to edit: review them before you run them.
