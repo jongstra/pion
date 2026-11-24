@@ -3,7 +3,7 @@
 // content is everything that is not hidden.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { homeContentDenies, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
+import { blockedHomeReads, groupDenies, homeContentDenies, NOT_IN_A_PROFILE, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
 
 const home = '/home/dev';
 /** A fake home folder: path → entries; a name ending in `@` is a symlink.
@@ -75,14 +75,46 @@ test('the list is capped, and says so', () => {
   assert.match(notices[0], /more than 10/);
 });
 
-test('a folder on the way to the project that cannot be listed is left alone', () => {
-  const list = (/** @type {string} */ dir) => {
-    if (dir === `${home}/Projects`) throw new Error('EACCES');
+test('a folder that cannot be listed is never passed over in silence', () => {
+  const failing = (/** @type {string} */ at, /** @type {string} */ code) => (/** @type {string} */ dir) => {
+    if (dir === at) throw Object.assign(new Error(code), { code });
     return lister({ [home]: ['Documents', 'Projects'] })(dir);
   };
-  // The project lies below a folder Pion cannot list: its siblings cannot be
-  // named, so nothing below that folder is denied rather than everything.
-  assert.deepEqual(homeContentDenies({ home, keep: [`${home}/Projects/app`], list }).sort(), [`${home}/Documents`]);
+  /** @type {string[]} */ const notices = [];
+  const listed = (/** @type {string} */ at, /** @type {string} */ code) => homeContentDenies({ home, keep: [`${home}/Projects/app`], list: failing(at, code), onNotice: m => notices.push(m) }).sort();
+  // The project lies below a folder the user may not list: its siblings cannot
+  // be named, so nothing below that folder is denied rather than everything.
+  for (const code of ['EACCES', 'EPERM']) assert.deepEqual(listed(`${home}/Projects`, code), [`${home}/Documents`]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /Projects cannot be listed/);
+  // Gone by now: nothing to close. Anything else stops the command.
+  assert.deepEqual(listed(`${home}/Projects`, 'ENOENT'), [`${home}/Documents`]);
+  assert.deepEqual(listed(home, 'ENOENT'), []);
+  for (const [at, code] of [[`${home}/Projects`, 'EMFILE'], [home, 'EACCES'], [home, 'EMFILE'], [home, 'EIO']]) assert.throws(() => listed(at, code), /cannot be listed/);
+});
+
+test('a home folder that is the whole system is not closed, and Pion says so', () => {
+  /** @type {string[]} */ const notices = [];
+  assert.deepEqual(homeContentDenies({ home: '/', keep: ['/srv/app'], list: () => [{ name: 'usr', link: false }], onNotice: m => notices.push(m) }), []);
+  assert.equal(notices.length, 1);
+});
+
+test('names that a sandbox profile cannot spell are reported on macOS', () => {
+  const tree = { [home]: ['a\x01b', 'c\x1bd', 'e\tf', 'g\ufffdh'] };
+  /** @type {string[]} */ const notices = [];
+  const onNotice = (/** @type {string} */ m) => notices.push(m);
+  assert.deepEqual(denies(tree, [], { unwritable: NOT_IN_A_PROFILE, onNotice }), [`${home}/e\tf`]);
+  assert.equal(notices.length, 3);
+  assert.equal(denies(tree, [], { onNotice }).length, 3, 'on Linux any valid name can be a rule');
+});
+
+test('the trash is closed, unless the user allowed it or a folder in it', () => {
+  const trash = `${home}/.Trash`;
+  const tree = { [home]: ['.Trash', 'Documents'], [trash]: ['old', 'other'] };
+  assert.deepEqual(denies(tree, [], { also: [trash] }), [trash, `${home}/Documents`]);
+  assert.deepEqual(denies(tree, [trash], { also: [trash] }), [`${home}/Documents`]);
+  assert.deepEqual(denies(tree, [`${trash}/old`], { also: [trash] }), [`${trash}/other`, `${home}/Documents`]);
+  assert.deepEqual(denies(tree, [home], { also: [trash] }), []);
 });
 
 // What is on PATH is a tool by the user's own choice. A `bin` folder is the
@@ -117,4 +149,42 @@ test('the question is about the folder: the one named, or the one a named file l
   assert.equal(protectedTarget('/home/dev/notes.txt', denies, isFolder), '/home/dev/notes.txt');
   assert.equal(protectedTarget('/home/dev/.cargo/config', denies, isFolder), undefined);
   assert.equal(protectedTarget('/home/dev/Documents-other', denies, isFolder), undefined);
+});
+
+test('a program that could not open something in a closed folder leads to a question about that folder', () => {
+  const denies = ['/home/dev/Documents', '/home/dev/Projects/shared lib', '/home/dev/Projects/lib'];
+  const isFolder = (/** @type {string} */ path) => denies.includes(path);
+  const ask = (/** @type {string} */ output) => blockedHomeReads(output, home, '/home/dev/Projects/app', denies, path => path, isFolder);
+  assert.deepEqual(ask("PermissionError: [Errno 1] Operation not permitted: '../shared lib/m.py'"), ['/home/dev/Projects/shared lib']);
+  assert.deepEqual(ask("Error: Cannot find module '../lib'\nRequire stack:"), ['/home/dev/Projects/lib']);
+  assert.deepEqual(ask('ls: /home/dev/Documents: Operation not permitted'), ['/home/dev/Documents']);
+  assert.deepEqual(ask('cat: ~/Documents/a.txt: No such file or directory'), ['/home/dev/Documents']);
+  assert.deepEqual(ask("x.c:1:10: fatal error: '../lib/m.h' file not found"), ['/home/dev/Projects/lib']);
+  assert.deepEqual(ask("fatal: unable to access '/home/dev/Documents/gitconfig': Operation not permitted"), ['/home/dev/Documents'], 'git, for an included config');
+  assert.deepEqual(ask('/home/dev/Documents is mentioned, and nothing failed'), []);
+  assert.deepEqual(ask('cat: ./missing: No such file or directory'), [], 'a path in the project');
+  assert.deepEqual(ask('cat: /home/dev/.cargo/x: Permission denied'), [], 'a folder that is not closed');
+});
+
+// On macOS the time to start a command grows with the square of the number of
+// rules: 1,900 neighbours of a project made every command take ten seconds.
+test('closed entries that share a beginning become one rule, which never covers what stays readable', () => {
+  const group = (/** @type {string[]} */ names, /** @type {string[]} */ keep, /** @type {string[]} */ others = []) =>
+    groupDenies(names.map(name => `${home}/Projects/${name}`), keep.map(path => `${home}/Projects/${path}`), () => [...names, ...others].map(name => ({ name, link: false })))
+      .map(path => path.slice(`${home}/Projects/`.length)).sort();
+  assert.deepEqual(group(['bar', 'baz', 'other'], ['app']), ['b*', 'other'], 'one entry keeps its own name');
+  assert.deepEqual(group(['api', 'apple', 'apply', 'b1', 'b2'], ['app']), ['api', 'appl*', 'b*']);
+  assert.deepEqual(group(['a', 'ap'], ['app']), ['a', 'ap'], 'a name the project starts with has no beginning of its own');
+  assert.deepEqual(group(['APPLE', 'apply'], ['App']), ['APPLE', 'apply'], 'upper and lower case are the same name on macOS');
+  assert.deepEqual(group(['bar', 'baz'], ['app', 'bass/sub']), ['bar', 'baz'], 'a kept folder that does not exist yet');
+  assert.deepEqual(group(['bar', 'baz'], ['app'], ['ba-link']), ['bar', 'baz'], 'a link that is not denied');
+  assert.deepEqual(group(['eva', 'eve'], ['e\u0301cole', '\u00e9t\u00e9']), ['ev*'], 'accents');
+  assert.deepEqual(group(['eva', 'eve'], ['\u00e9']), ['ev*']);
+  assert.deepEqual(group(['.a1', '.a2', '(1', '(2', '\u00fcb1', '\u00fcb2'], ['app']), ['(*', '.*', '\u00fc*'], 'any character, or every command is slow');
+  assert.deepEqual(group(['u\u0308b1', 'u\u0308b2'], ['app']), ['u\u0308*'], 'a letter with its accent');
+  assert.deepEqual(group(['\u00e9a', '\u00e9b'], ['e\u0301cole']), ['\u00e9a', '\u00e9b'], 'one letter, two spellings');
+  assert.deepEqual(group(['\ud83d\ude00a', '\ud83d\ude00b'], ['\ud83d\ude01']), ['\ud83d\ude00*'], 'no half character');
+  assert.deepEqual(group(['a\t1', 'a\t2'], ['app']), ['a\t1', 'a\t2'], 'no control character');
+  const many = Array.from({ length: 1900 }, (_, i) => `neighbour-${i}`);
+  assert.equal(group(many, ['neighbour-x']).length, 10);
 });

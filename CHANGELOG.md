@@ -1,5 +1,57 @@
 # What changed
 
+## 0.3.5 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes
+a way to write outside the folders you allowed.
+
+- **Commands no longer read your whole home folder.** "Protect home content"
+  is on for everyone: a command reads the project, your tools and the folders
+  you allow, not your documents, downloads or other projects. Expect a few
+  questions in the first days; choose "Allow for all projects" for a folder
+  you use often. To end it for yourself: `/sandbox-allow read ~`, for all
+  projects. See [What commands may read](docs/reference.md#what-commands-may-read).
+- **Pion also asks after a command failed** on a closed folder it did not
+  name, such as a library in a neighbouring project.
+- **Linked dotfiles and tools work with it:** `~/.gitconfig` linked to
+  `~/dotfiles`, a tool linked into `~/.local/bin`, an active virtual environment.
+- **Ways around it are closed:** a project's `.git` file could name any folder
+  as readable, a home folder that is a git repository switched the protection
+  off, and a link in the project on the way to a folder on `PATH` opened what
+  it led to, also when a command swapped it at the right moment.
+- **An allowed folder could be replaced by a link** (on macOS the folder itself,
+  else one inside another allowed folder, also with a wildcard rule such as
+  `~/x*`). Commands could then write where it led, and the write tool too. A
+  command can no longer remove the folder itself, and a rule that is a link no
+  longer counts: Pion says so. If you made the link, allow the folder it leads
+  to; if not, remove it.
+- **Closed before the next command:** a folder made while Pion runs, and the trash.
+- **No slow commands** with many projects side by side (macOS): 1,900 of them
+  cost ten seconds per command.
+- **Scripts (`pion -p`) cannot be asked:** allow the folders they read
+  beforehand, in an interactive session.
+
+## 0.3.4 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. Please do: it protects
+the questions Pion asks you.
+
+- **A model can no longer draw over a question.** pi put the escape codes in a
+  model's text, a path or a command on your terminal as they were. They could
+  erase or rewrite a permission question, and set your clipboard or window
+  title. Pion now lets only colors, links and pi's own images through. The same
+  goes for `pion -p` on a terminal.
+- **A path cannot pose as part of a question.** Spaces show as `␣` and
+  invisible characters as `\u{…}`. A path or host that could disguise itself is
+  refused without a question.
+- **A pipe in the place of a file no longer freezes Pion** when the agent
+  writes to it.
+- **`pion @file` and the read tool** check the file that is really opened, also
+  under another spelling of its name (curly quotes, screenshot times).
+- A line break in a file name no longer hides it from rules such as `*.pem`.
+- An edit shows its difference when it is done, not before. The preview read
+  the file outside the sandbox.
+
 ## 0.3.3 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes

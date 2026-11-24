@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules } from '../lib/sandbox-policy.mjs';
-import { effectivePolicy } from '../lib/policy.mjs';
-import { loadOrgConfig } from '../lib/profiles.mjs';
-import { projectStatePath } from '../lib/paths.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, insideRoots, writeRoots } from '../lib/sandbox-policy.mjs';
+import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
+import { authorizeFile } from '../lib/authorize.mjs';
+import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
+import { leadsOut, projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -15,6 +17,9 @@ import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 process.env.PION_AGENT_DIR = mkdtempSync(join(tmpdir(), 'pion-policy-agent-'));
 process.on('exit', () => rmSync(String(process.env.PION_AGENT_DIR), { recursive: true, force: true }));
 
+/** The temp folder may be one that commands may write in anyway. */
+const mayWrite = (/** @type {{filesystem: {allowWrite: string[]}}} */ runtime, /** @type {string} */ path) =>
+  runtime.filesystem.allowWrite.some(root => path === root || path.startsWith(root + '/'));
 const TEMPLATES = (/** @type {string} */ root) => ['.env.example', '.env.sample', '.env.template'].map(name => `${root}/**/${name}`);
 
 test('allow rules resolve against the project, follow symlinks and preserve literal punctuation', () => {
@@ -37,7 +42,8 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     const runtime = buildRuntimeConfig(config, allowances, root);
     // The only read exceptions are the environment templates, which `.env.*` would otherwise hide.
     assert.deepEqual(runtime.filesystem.allowRead, TEMPLATES(root));
-    assert.ok(runtime.filesystem.allowWrite.includes(join(root, 'real')));
+    // What the project covers already gets no rule of its own.
+    assert.ok(mayWrite(runtime, root) && !runtime.filesystem.allowWrite.includes(join(root, 'real')));
     // A .env file is a secret at any depth, for reading and for writing.
     assert.ok(runtime.filesystem.denyWrite.includes(`${root}/**/.env`));
     assert.ok(runtime.filesystem.denyRead.includes(`${root}/**/.env`));
@@ -62,7 +68,7 @@ test('saved and session grants cannot re-expose read-denied paths to the OS sand
       domains: [], readPaths: [denied], writePaths: [denied, join(root, 'alias/new')],
     }, root);
     assert.deepEqual(runtime.filesystem.allowRead, TEMPLATES(root), 'no grant becomes a read exception');
-    assert.ok(runtime.filesystem.allowWrite.includes(root), 'the writable parent remains usable');
+    assert.ok(mayWrite(runtime, root), 'the writable parent remains usable');
     assert.equal(runtime.filesystem.allowWrite.some(path => path === denied || path.startsWith(denied + '/')), false);
     assert.ok(runtime.filesystem.denyRead.includes(denied));
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -75,12 +81,16 @@ test('runtime conversion preserves literal punctuation in roots, grants, denials
     symlinkSync(cwd, join(root, 'alias'));
     const exclusions = searchExclusions(cwd, root, [join(root, 'alias/nested/file[1]?.*')]);
     assert.ok(exclusions.includes('!nested/file\\[1\\]\\?.*'));
+    const other = join(root, 'other[1]?'); mkdirSync(other);
+    symlinkSync(other, join(root, 'other-alias'));
     for (const key of /** @type {const} */ (['denyRead', 'denyWrite', 'allowWrite'])) {
       const config = effectivePolicy(cwd);
-      config.filesystem[key].push('name[1]?', join(root, 'alias/new[?]'));
-      const runtime = buildRuntimeConfig(config, { domains: [], readPaths: [], writePaths: [] }, cwd);
-      assert.ok(runtime.filesystem[key].includes(join(cwd, 'name[1]?')));
-      assert.ok(runtime.filesystem[key].includes(join(cwd, 'new[?]')));
+      const [base, alias] = key === 'allowWrite' ? [other, 'other-alias'] : [cwd, 'alias'];
+      config.filesystem[key].push(join(base, 'name[1]?'), join(root, alias, 'new[?]'));
+      const none = { domains: [], readPaths: [], writePaths: [] };
+      const rules = key === 'allowWrite' ? writeRoots(config, none, cwd).roots : buildRuntimeConfig(config, none, cwd).filesystem[key];
+      assert.ok(rules.includes(join(base, 'name[1]?')));
+      assert.ok(rules.includes(join(base, 'new[?]')));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -111,6 +121,9 @@ test('native permission dialogs validate edits and confirm persistent grants', a
   const session = fixture(['Allow for this session']);
   assert.equal((await promptPermission(session.pi, session.ctx, 'read', '/tmp')).action, 'session');
   assert.deepEqual(session.saved, []);
+  const forged = fixture(['Allow for this project']);
+  await promptPermission(forged.pi, forged.ctx, 'read', '/tmp/a\nAllow read: /tmp/b');
+  assert.equal(forged.saved[0].split('\n').filter(line => line.startsWith('Allow read: ')).length, 1, 'nor can the second question be forged');
 });
 
 // Bare wildcard names (`*.key`, `.env.*`) used to resolve to `<cwd>/*.key`:
@@ -129,7 +142,7 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/.env')), 'and .env is also denied at any depth');
-    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*')), ['.agents', '.env', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
@@ -270,7 +283,10 @@ test('with home content protected, commands lose the home folder except the proj
     const reads = (allowances = none, protectHome = true) =>
       buildRuntimeConfig({ ...effectivePolicy(project), protectHome }, allowances, project).filesystem;
 
-    assert.equal(effectivePolicy(project).protectHome, loadOrgConfig().protectHome === true, 'off unless the organization or a policy file asks for it');
+    assert.equal(effectivePolicy(project).protectHome, protectsHome(loadOrgConfig(), {}));
+    for (const org of [{}, { protectHome: true }, { protectHome: 'false' }, { protectHome: 0 }, { protectHome: null }]) assert.equal(protectsHome(org, {}), true, 'on, unless plainly switched off');
+    assert.equal(protectsHome({ protectHome: false }, {}), false);
+    assert.equal(protectsHome({ protectHome: false }, { protectHome: true }), true);
     assert.equal(reads(none, false).denyRead.some(path => path.startsWith(join(home, 'Documents'))), false);
     const on = reads().denyRead;
     for (const path of ['Documents', 'notes.txt', 'Projects/other']) assert.ok(on.includes(join(home, path)), `${path} is hidden`);
@@ -283,6 +299,36 @@ test('with home content protected, commands lose the home folder except the proj
     for (const rule of ['.env', '**/.env', '**/.env.*']) assert.ok(granted.denyRead.includes(join(other, rule)), rule);
     assert.ok(granted.allowRead.includes(join(other, '**/.env.example')), 'its environment templates stay readable');
     assert.ok(granted.denyRead.includes(join(home, 'Documents')), 'the rest stays hidden');
+
+    // A rule with a wildcard stands for what it matches now.
+    const matching = reads({ ...none, readPaths: [join(home, 'Doc*')] }).denyRead;
+    assert.ok(!matching.includes(join(home, 'Documents')) && matching.includes(join(home, 'notes.txt')));
+    // Too many, and every command would be slow: then nothing, with a notice.
+    mkdirSync(join(home, 'many'));
+    for (let i = 0; i < 21; i++) mkdirSync(join(home, 'many', `m${i}`));
+    /** @type {string[]} */ const tooMany = [];
+    const wide = homeContentRules({ ...effectivePolicy(project), protectHome: true }, { ...none, readPaths: [join(home, 'many', 'm*')] }, project, { path: '', onNotice: m => tooMany.push(m) });
+    assert.ok(wide.denies.includes(join(home, 'many')) && wide.secretDenies.length === 0);
+    assert.equal(tooMany.length, 1);
+    rmSync(join(home, 'many'), { recursive: true });
+
+    // The trash is closed too. Neighbours become shared rules on macOS only.
+    mkdirSync(join(home, '.Trash'));
+    mkdirSync(join(home, '.local/share/Trash'), { recursive: true });
+    for (const name of ['n1', 'n2', 'n3']) mkdirSync(join(home, 'Projects', name));
+    const on2 = (/** @type {NodeJS.Platform} */ platform) => homeContentRules({ ...effectivePolicy(project), protectHome: true }, none, project, { path: '', platform }).rules;
+    for (const trash of ['.Trash', '.local/share/Trash']) assert.ok(on2('linux').includes(join(home, trash)) && on2('darwin').includes(join(home, trash)), trash);
+    const restored = homeContentRules({ ...effectivePolicy(project), protectHome: true }, { ...none, readPaths: [join(home, '.local/share/Trash')] }, project, { path: '' }).denies;
+    assert.ok(!restored.includes(join(home, '.local/share/Trash')), 'the user may allow it');
+    assert.ok(on2('darwin').includes(join(home, 'Projects', 'n*')));
+    assert.ok(!on2('linux').some(path => path.includes('*')) && on2('linux').includes(join(home, 'Projects', 'n2')));
+
+    // A name that macOS cannot close is reported.
+    /** @type {string[]} */ const notices = [];
+    writeFileSync(join(home, 'a\x01b'), 'x');
+    homeContentRules({ ...effectivePolicy(project), protectHome: true }, none, project, { path: '', platform: 'darwin', onNotice: m => notices.push(m) });
+    assert.equal(notices.length, 1);
+    rmSync(join(home, 'a\x01b'));
 
     // A tool on PATH stays readable, with the installation around its bin folder.
     for (const dir of ['dev/flutter/bin', 'dev/notes', 'Apps/Support/other']) mkdirSync(join(home, dir), { recursive: true });
@@ -308,4 +354,276 @@ test('with home content protected, commands lose the home folder except the proj
     writeFileSync(join(project, '.pi', 'policy.json'), '{"protectHome": true}');
     assert.equal(effectivePolicy(project).protectHome, true);
   } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
+});
+
+// A command may write the project's `.git` file. It opens nothing outside the
+// project unless the git directory it names belongs to this checkout.
+test('a .git file cannot make a folder of the user readable; real worktrees and submodules keep working', { skip: noClosedHome() }, () => {
+  const priorHome = process.env.HOME;
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
+  try {
+    process.env.HOME = home;
+    const project = join(home, 'Projects', 'app');
+    for (const dir of ['Documents/worktrees/x', 'Projects/app/fake', 'Projects/other']) mkdirSync(join(home, dir), { recursive: true });
+    const none = { domains: [], readPaths: [], writePaths: [] };
+    const denied = (/** @type {string} */ cwd) => homeContentRules({ ...effectivePolicy(cwd), protectHome: true }, none, cwd, { path: '' }).denies;
+    const dotGit = join(project, '.git');
+    writeFileSync(join(project, 'fake', 'commondir'), `${home}/Documents\n`);
+    for (const target of [`${home}/Documents`, home, '/', '../..', 'fake', `${home}/Documents/worktrees/x`]) {
+      writeFileSync(dotGit, `gitdir: ${target}\n`);
+      for (const path of ['Documents', 'Projects/other']) assert.ok(denied(project).includes(join(home, path)), `${path} stays closed with gitdir: ${target}`);
+    }
+    rmSync(dotGit);
+
+    const isAbove = (/** @type {string} */ root, /** @type {string} */ path) => path === root || path.startsWith(root + '/');
+    const git = (/** @type {string} */ cwd, /** @type {string[]} */ ...args) => {
+      const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'protocol.file.allow=always', ...args], { cwd, encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+    };
+    const main = join(home, 'Projects', 'main'), lib = join(home, 'Projects', 'lib');
+    for (const repo of [main, lib]) { mkdirSync(repo); git(repo, 'init', '-q'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'x'); }
+    git(main, 'worktree', 'add', '-q', join(home, 'Projects', 'tree'));
+    git(main, 'submodule', 'add', '-q', lib, 'sub');
+    const tree = denied(join(home, 'Projects', 'tree'));
+    assert.ok(!tree.some(path => isAbove(path, join(main, '.git')) || isAbove(join(main, '.git'), path)), 'the main git directory of a worktree');
+    assert.ok(tree.includes(join(main, 'sub')), 'but not the main checkout');
+    const gitdir = join(main, '.git', 'modules', 'sub');
+    assert.ok(!denied(join(main, 'sub')).some(path => isAbove(path, gitdir) || isAbove(gitdir, path)), 'the git directory of a submodule');
+
+    // Nor does a `.git` file, or a link to one, that names the git directory of
+    // somebody else's checkout.
+    rmSync(dotGit, { recursive: true, force: true });
+    const closedGit = (/** @type {string} */ how) => assert.ok(denied(project).some(path => isAbove(path, join(main, '.git'))), how);
+    for (const target of [join(main, '.git', 'worktrees', 'tree'), gitdir, join(main, '.git')]) {
+      writeFileSync(dotGit, `gitdir: ${target}\n`);
+      closedGit(target);
+      rmSync(dotGit);
+    }
+    for (const other of [join(home, 'Projects', 'tree', '.git'), join(main, 'sub', '.git')]) {
+      symlinkSync(other, dotGit);
+      closedGit(`a link to ${other}`);
+      rmSync(dotGit);
+    }
+    // The folders around it must be a repository, also when it names this checkout.
+    for (const [path, text] of [['worktrees/y/gitdir', `${dotGit}\n`], ['worktrees/y/config', `[core]\n\tworktree = ${project}\n`]]) {
+      mkdirSync(join(home, 'Documents/worktrees/y'), { recursive: true });
+      writeFileSync(join(home, 'Documents', path), text);
+    }
+    writeFileSync(dotGit, `gitdir: ${home}/Documents/worktrees/y\n`);
+    assert.ok(denied(project).includes(join(home, 'Documents')));
+    rmSync(dotGit);
+    // Nor a link in a writable place that carries the name of a checkout that is gone.
+    const gone = join(home, 'Projects', 'gone');
+    git(main, 'worktree', 'add', '-q', gone);
+    rmSync(gone, { recursive: true });
+    mkdirSync(gone);
+    symlinkSync(dotGit, join(gone, '.git'));
+    writeFileSync(dotGit, `gitdir: ${join(main, '.git', 'worktrees', 'gone')}\n`);
+    closedGit('a link that leads to this checkout');
+    rmSync(dotGit);
+    // Nor a git directory inside the checkout itself, whatever the folders are called.
+    const named = join(home, 'Documents', 'worktrees');
+    mkdirSync(join(named, 'z'));
+    mkdirSync(join(home, 'Documents', 'objects'));
+    for (const [path, text] of [['HEAD', 'x'], ['worktrees/.git', 'gitdir: z\n'], ['worktrees/z/gitdir', join(named, '.git')]]) writeFileSync(join(home, 'Documents', path), text);
+    assert.ok(denied(named).includes(join(home, 'Documents', 'objects')));
+    rmSync(join(named, '.git'));
+    // A submodule may have a name that looks like a worktree's.
+    git(main, 'submodule', 'add', '-q', '--name', 'worktrees/odd', lib, 'odd');
+    const odd = join(main, '.git/modules/worktrees/odd');
+    assert.ok(!denied(join(main, 'odd')).some(path => isAbove(path, odd) || isAbove(odd, path)));
+    // A pipe where git keeps a file does not keep Pion waiting.
+    for (const name of ['commondir', 'gitdir']) {
+      const pipe = join(home, 'Documents/worktrees/x', name);
+      assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+    }
+    writeFileSync(dotGit, `gitdir: ${home}/Documents/worktrees/x\n`);
+    assert.ok(denied(project).includes(join(home, 'Documents')));
+    assert.ok(gitProtections(project, 'linux').includes(dotGit));
+    rmSync(dotGit);
+
+    // Dotfiles kept in a repository over the whole home folder open nothing.
+    git(home, 'init', '-q');
+    assert.ok(denied(project).includes(join(home, 'Documents')));
+  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
+});
+
+// A command may replace a folder in a place it may write to by a link.
+test('a write rule inside another one that was replaced by a link opens nothing', { skip: noClosedHome() }, () => {
+  const priorHome = process.env.HOME;
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
+  try {
+    process.env.HOME = home;
+    const project = join(home, 'Projects', 'app'), cache = join(home, '.cache'), documents = join(home, 'Documents');
+    for (const dir of ['Documents/x', 'Projects/app', '.cache/uv', '.cache/pip']) mkdirSync(join(home, dir), { recursive: true });
+    const allowances = { domains: [], readPaths: [join(cache, 'uv')], writePaths: [join(cache, 'uv'), cache, join(cache, 'pip')] };
+    /** @type {string[]} */ let notices = [];
+    const config = { ...effectivePolicy(project), protectHome: true };
+    const open = (/** @type {NodeJS.Platform} */ platform = process.platform) => {
+      notices = [];
+      const { filesystem } = buildRuntimeConfig(config, allowances, project, { platform, onNotice: m => notices.push(m) });
+      return { writes: filesystem.allowWrite, closed: homeContentRules(config, allowances, project, { path: '' }).denies.includes(documents) };
+    };
+    assert.deepEqual(open().writes.filter(path => path.startsWith(home)).sort(), [cache, project], 'one rule for what another covers');
+    assert.ok(writeRoots(config, allowances, project).roots.includes(join(cache, 'uv')));
+    const write = (/** @type {string} */ path) => authorizeFile('write', path, project, config, allowances, 'prompt').verdict;
+    assert.equal(write(join(cache, 'uv', 'a')), 'allow');
+
+    const replace = (/** @type {string} */ name, /** @type {string} */ target) => { rmSync(join(cache, name), { recursive: true }); symlinkSync(target, join(cache, name)); };
+    for (const [uv, pip] of [[documents, join(documents, 'x')], [home, documents], [join(home, 'Projects'), home], ['/', documents], [join(home, 'nowhere'), documents]]) {
+      replace('uv', uv); replace('pip', pip);
+      assert.deepEqual(open().writes.filter(path => path.startsWith(home) || path === '/').sort(), [cache, project], `${uv} ${pip}`);
+      assert.equal(open('linux').closed, true);
+      assert.equal(notices.length, 2, notices.join('\n'));
+      assert.notEqual(write(join(documents, 'a')), 'allow');
+    }
+    // The roots are compared as they are, not looked up again.
+    assert.equal(insideRoots(join(documents, 'a'), [join(cache, 'uv')]), false);
+    assert.equal(insideRoots(join(cache, 'uv', 'a'), [join(cache, 'uv')]), true);
+    assert.equal(insideRoots(join(cache, 'uvx'), [join(cache, 'uv')]), false);
+    assert.equal(insideRoots(join(cache, 'uvx'), [join(cache, 'u*')]), true);
+    // The profile is saved as it was granted.
+    replace('uv', documents);
+    const profile = { ...baseProfile('closed'), filesystem: { ...baseProfile('closed').filesystem, allowWrite: [join(cache, 'uv')], allowRead: [join(cache, 'pip')] } };
+    assert.deepEqual(resolveProfileSymlinks(profile, { platform: 'linux' }).filesystem.allowWrite, [join(cache, 'uv')]);
+    assert.deepEqual(resolveProfileSymlinks(profile, { platform: 'linux' }).filesystem.allowRead, [join(cache, 'pip')]);
+
+    // A rule with a wildcard covers what it matches, not the folder it starts in.
+    for (const wildcard of [join(home, '.ca*'), join(home, '.c*e/**'), join(home, '**/uv'), join(home, '*/uv')]) {
+      rmSync(join(cache, 'uv'), { recursive: true, force: true });
+      mkdirSync(join(cache, 'uv'));
+      allowances.writePaths = [wildcard, join(cache, 'uv')];
+      assert.ok(writeRoots(config, allowances, project).roots.includes(join(cache, 'uv')), `${wildcard}: in its own place`);
+      for (const target of [documents, home]) {
+        replace('uv', target);
+        assert.ok(!open().writes.some(path => path === target), `${wildcard} ${target}`);
+        assert.equal(open('linux').closed, true, `${wildcard} ${target}`);
+        assert.notEqual(write(join(documents, 'a')), 'allow', `${wildcard} ${target}`);
+      }
+    }
+
+    // The allowed folder itself (macOS): pinned while it exists; a link in its place opens nothing.
+    const pins = (/** @type {NodeJS.Platform} */ platform) => buildRuntimeConfig(config, allowances, project, { platform }).filesystem.denyWrite.filter(path => path.endsWith('.pion-pin') && path.startsWith(cache));
+    rmSync(join(cache, 'uv'));
+    allowances.writePaths = [join(cache, 'uv')];
+    assert.deepEqual(pins('darwin'), [], 'a folder that is not there can still be made');
+    mkdirSync(join(cache, 'uv'));
+    assert.deepEqual(pins('darwin'), [join(cache, 'uv', '.pion-pin')]);
+    assert.deepEqual(pins('linux'), []);
+    for (const target of [documents, home, '/', join(home, 'nowhere'), join(cache, 'pip')]) {
+      replace('uv', target);
+      rmSync(join(cache, 'pip'), { recursive: true });
+      symlinkSync(documents, join(cache, 'pip'));
+      // A read rule for the same folder is not the user's word either, nor is a write rule behind it.
+      allowances.writePaths = [join(cache, 'uv'), join(cache, 'uv', 'x')];
+      assert.deepEqual(open().writes.filter(path => path.startsWith(home) || path === '/'), [project], target);
+      assert.ok(notices.length >= 1 && notices.every(notice => notice.includes('may not write')), notices.join('\n'));
+      assert.equal(open('linux').closed, true, target);
+      for (const path of [documents, join(documents, 'x'), join(cache, 'uv', 'x')]) assert.notEqual(write(join(path, 'a')), 'allow', target);
+    }
+    replace('uv', join(home, 'nowhere'));
+    assert.ok(writeRoots(config, allowances, project).places.includes(join(cache, 'uv')), 'also one that leads nowhere now');
+    allowances.writePaths = [join(home, '.c*/**'), cache];
+    assert.ok(writeRoots(config, allowances, project).roots.includes(cache), 'called by its own name');
+    // The way to it may be the user's link; the system's own is followed (macOS: /tmp).
+    symlinkSync(cache, join(home, '.linked'));
+    rmSync(join(cache, 'uv'));
+    mkdirSync(join(cache, 'uv'));
+    allowances.writePaths = [join(home, '.linked', 'uv'), '/tmp'];
+    const { roots } = writeRoots(config, allowances, project);
+    for (const path of [join(cache, 'uv'), realpathSync('/tmp')]) assert.ok(roots.includes(path), path);
+
+    // The project itself, in a folder that commands may write.
+    allowances.writePaths = [join(home, 'Projects')];
+    open();
+    rmSync(project, { recursive: true });
+    symlinkSync(documents, project);
+    assert.throws(() => open(), /replaced by a link/);
+    assert.throws(() => homeContentRules(config, allowances, project), /replaced by a link/);
+  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
+});
+
+// What the user linked themselves keeps working; what a command could have
+// linked opens nothing.
+test('linked dotfiles and tools stay readable; a link in a writable place opens nothing', { skip: noClosedHome() }, () => {
+  const prior = { HOME: process.env.HOME, VIRTUAL_ENV: process.env.VIRTUAL_ENV };
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
+  try {
+    process.env.HOME = home;
+    delete process.env.VIRTUAL_ENV;
+    const project = join(home, 'Projects', 'app');
+    for (const dir of ['Documents', 'dotfiles/git', 'Projects/app', 'Projects/tool', '.config', '.local/bin', 'envs/py/bin']) mkdirSync(join(home, dir), { recursive: true });
+    for (const file of ['dotfiles/gitconfig', 'dotfiles/private.txt', 'Projects/tool/run', 'Projects/tool/data.txt']) writeFileSync(join(home, file), 'x');
+    const link = (/** @type {string} */ from, /** @type {string} */ to) => symlinkSync(join(home, to), join(home, from));
+    link('.gitconfig', 'dotfiles/gitconfig');
+    link('.config/git', 'dotfiles/git');
+    link('.local/bin/run', 'Projects/tool/run');
+    link('.everything', '.');
+    const denied = (/** @type {string[]} */ path, writePaths = /** @type {string[]} */ ([])) =>
+      homeContentRules({ ...effectivePolicy(project), protectHome: true }, { domains: [], readPaths: [], writePaths }, project, { path: path.map(dir => join(home, dir)).join(':') }).denies;
+    const on = denied(['.local/bin']);
+    for (const path of ['dotfiles/gitconfig', 'dotfiles/git', 'dotfiles', 'Projects/tool/run', 'Projects/tool']) assert.ok(!on.includes(join(home, path)), `${path} stays readable`);
+    for (const path of ['Documents', 'dotfiles/private.txt', 'Projects/tool/data.txt']) assert.ok(on.includes(join(home, path)), `${path} stays closed`);
+    assert.ok(denied([]).includes(join(home, 'Projects/tool')), 'a tool link counts only in a folder on PATH');
+
+    // The project is writable: a PATH folder there, a link in it, or a link
+    // that passes through it is not the user's word.
+    mkdirSync(join(project, 'bin'));
+    link('Projects/app/bin/docs', 'Documents');
+    link('Projects/app/more', 'Documents');
+    link('.hop', 'Projects/app/more');
+    assert.ok(denied(['Projects/app/bin', 'Projects/app/more']).includes(join(home, 'Documents')));
+    if (process.platform === 'darwin') for (const spelled of [join(project, 'more').toUpperCase(), '/System/Volumes/Data' + join(project, 'more')]) {
+      assert.equal(leadsOut(spelled, join(home, 'Documents'), [project], project), true, spelled);
+    }
+    assert.equal(leadsOut(join(project, 'bin'), join(project, 'bin'), [project], project), false);
+    // What was resolved counts, not what the path leads to by now: a command
+    // that keeps running can swap a folder for a link between two looks.
+    assert.equal(leadsOut(join(project, 'bin'), join(home, 'Documents'), [project], project), true);
+    let loop = project;
+    for (let i = 0; i < 50; i++) { symlinkSync(loop, join(project, `hop${i}`)); loop = join(project, `hop${i}`); }
+    assert.equal(leadsOut(loop, project, [project], project), true, 'more links than anyone needs');
+    // The same for a folder the user allowed writing to.
+    link('.local/bin/docs', 'Documents');
+    assert.ok(denied(['.local/bin'], [join(home, '.local')]).includes(join(home, 'Documents')));
+    assert.ok(denied(['.local/bin'], [join(home, '.local/bin/**/docs')]).includes(join(home, 'Documents')), 'a `**/` may stand for nothing');
+    assert.ok(!denied(['.local/bin']).includes(join(home, 'Documents')), 'the user linked it');
+    // A rule with a wildcard opens what it matches, and the user's own links keep working.
+    link('Projects/app/.wild', 'Documents');
+    process.env.VIRTUAL_ENV = join(project, '.wild');
+    for (const wildcard of ['x*', '*x/**', '.local/b*', '**/bin', 'Docu*/**', 'Docu*/*']) {
+      const closed = denied(['.local/bin'], [join(home, wildcard), join(home, '.local/bin')]);
+      assert.ok(closed.includes(join(home, 'Documents')), wildcard);
+      assert.ok(!closed.includes(join(home, 'dotfiles/git')), wildcard);
+    }
+    delete process.env.VIRTUAL_ENV;
+    rmSync(join(project, '.wild'));
+    rmSync(join(home, '.local/bin/docs'));
+    // Only the writable folder itself, not what is around one called `bin`.
+    for (const dir of ['deep/own/bin', 'Projects/app/.venv']) mkdirSync(join(home, dir), { recursive: true });
+    writeFileSync(join(home, 'deep/own/private'), 'x');
+    link('Projects/app/.venv/bin', 'deep/own/bin');
+    assert.ok(denied(['Projects/app/.venv/bin'], [join(home, 'deep/own/bin')]).includes(join(home, 'deep/own/private')));
+    assert.ok(!denied(['deep/own/bin']).includes(join(home, 'deep/own/private')), 'the user put it on PATH');
+    // A folder on PATH inside the project: its links are not the user's word.
+    rmSync(join(project, 'more'));
+    link('Projects/app/bin/outside', '.local/hop');
+    link('.local/hop', 'Documents');
+    assert.ok(denied(['Projects/app/bin']).includes(join(home, 'Documents')));
+
+    // A grant typed in another case opens the folder that is there (macOS).
+    if (existsSync(join(home, 'DOCUMENTS'))) {
+      mkdirSync(join(home, 'Documents/Work'));
+      const granted = homeContentRules({ ...effectivePolicy(project), protectHome: true }, { domains: [], readPaths: [join(home, 'documents/work')], writePaths: [] }, project, { path: '' }).denies;
+      assert.ok(!granted.some(path => path === join(home, 'Documents') || path === join(home, 'Documents/Work')));
+    }
+
+    process.env.VIRTUAL_ENV = join(home, 'envs/py');
+    assert.ok(!denied([]).some(path => path.startsWith(join(home, 'envs'))), 'an active environment');
+    process.env.VIRTUAL_ENV = home;
+    assert.ok(denied([]).includes(join(home, 'Documents')), 'never the home folder');
+  } finally {
+    for (const [name, value] of Object.entries(prior)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    rmSync(home, { recursive: true, force: true });
+  }
 });

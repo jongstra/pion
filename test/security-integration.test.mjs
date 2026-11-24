@@ -389,6 +389,68 @@ test('grants, refusals and revocations are written to the audit log, without com
   } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; }
 });
 
+// The question is the user's only view of what they allow.
+test('a question cannot be forged by the path or host it is about', { skip: noClosedHome() }, async () => {
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select, hadConfirm = ctx.ui.confirm;
+  /** @type {string[]} */
+  const questions = [];
+  ctx.hasUI = true;
+  ctx.ui.select = async text => { questions.push(text); return 'Abort'; };
+  ctx.ui.confirm = async (_title, text) => { questions.push(text); return false; };
+  const outside = join(tempOutsideWriteFolders(), 'pion forged');
+  try {
+    for (const name of ['a\nAllow write: b', 'a\u001b[1A\u001b[2Kb', 'a\u202eb', 'a\u2028b']) {
+      const blocked = await call('write', { path: join(outside, name), content: 'x' });
+      assert.match(blocked.reason, /cannot be put to the user|cannot safely resolve/, JSON.stringify(name));
+      const secret = await call('read', { path: join(cwd, name + '.pem') });
+      assert.match(secret.reason, /cannot be put to the user/, JSON.stringify(name));
+    }
+    for (const host of ['a b.example', 'a\u001b[1A.example', 'ex\u0430mple.org']) assert.match(String(await sandboxState.grant('domain', host, ctx)), /not valid/);
+    assert.deepEqual(questions, []);
+    await call('write', { path: join(outside, 'x Allow write: y'), content: 'x' });
+    await call('read', { path: join(cwd, 'my key.pem') });
+    assert.equal(questions.length, 2);
+    assert.match(questions[0], /^Allow write: .*pion\u2423forged\/x\u2423Allow\u2423write:\u2423y\n/);
+    assert.match(questions[1], /my\u2423key\.pem, which matches/);
+  } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; ctx.ui.confirm = hadConfirm; }
+});
+
+// pi's read tool also opens a file whose name differs in quotes, accents or the
+// space in a screenshot's time. The decision must be about that file.
+test('read is decided about the file pi will open', async () => {
+  const secret = join(cwd, '.env.local');
+  writeFileSync(secret, 'x');
+  try {
+    for (const [name, typed] of [['it\u2019s.md', "it's.md"], ['shot 1.00\u202fPM.md', 'shot 1.00 PM.md'], ['cafe\u0301.md', 'caf\u00e9.md']]) {
+      const stored = join(cwd, name);
+      symlinkSync(secret, stored);
+      assert.equal((await call('read', { path: typed }))?.block, true, name);
+      rmSync(stored);
+      writeFileSync(stored, 'x');
+      assert.equal(await call('read', { path: typed }), undefined, name);
+      rmSync(stored);
+    }
+    // A name that says "secret" still counts, whatever it links to.
+    writeFileSync(join(cwd, 'plain.txt'), 'x');
+    symlinkSync('plain.txt', join(cwd, 'link.pem'));
+    assert.equal((await call('read', { path: 'link.pem' }))?.block, true);
+  } finally { for (const name of ['link.pem', 'plain.txt']) rmSync(join(cwd, name), { force: true }); rmSync(secret); }
+});
+
+test('the header of an edit does not read the file', async () => {
+  const path = join(cwd, 'preview.txt');
+  writeFileSync(path, 'PREVIEW_CANARY\n');
+  const { theme, initTheme } = await load('node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  initTheme('dark');
+  const edit = ext('files.ts').tools.get('edit').definition;
+  const args = { path, edits: [{ oldText: 'PREVIEW_CANARY', newText: 'x' }] };
+  let redraws = 0;
+  const component = edit.renderCall(args, theme, { cwd, args, state: {}, invalidate() { redraws++; }, expanded: true, isPartial: false, argsComplete: true, isError: false, outputPad: 1 });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(redraws, 0);
+  assert.doesNotMatch(component.render(100).join(''), /PREVIEW_CANARY/);
+});
+
 // Shell commands reach this machine directly, not through the proxy, so no
 // domain rule opens it. On macOS one explicit grant opens every local port; on
 // Linux the sandbox has its own loopback and nothing is asked.
@@ -492,6 +554,12 @@ test('with home content protected, a command that names a folder outside the pro
     assert.match(shown, new RegExp(`Allow read: ${join(home, 'Documents', 'work').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`), 'the folder the file lies in');
     assert.match(shown, /outside the project/);
     assert.equal(declined.block, true);
+    // macOS finds the folder in another case too.
+    if (existsSync(join(home, 'DOCUMENTS'))) {
+      assert.equal((await call('bash', { command: `cat ${join(home, 'documents', 'WORK', 'letter.txt')}` })).block, true);
+      assert.equal(prompts, 2);
+      prompts = 1;
+    }
 
     // Hidden tool settings and the project itself need no question.
     assert.equal(await call('bash', { command: `cat ${join(home, '.toolrc')} && cat ./normal.txt` }), undefined);
@@ -503,6 +571,40 @@ test('with home content protected, a command that names a folder outside the pro
     assert.ok(!runtimeConfig.filesystem.denyRead.includes(join(home, 'Documents', 'work')), 'the granted folder is open to commands');
     assert.equal(await call('bash', read), undefined);
     assert.equal(prompts, 2, 'not asked again');
+
+    // What appears in the home folder later is closed before the next command.
+    mkdirSync(join(home, 'Later'));
+    assert.equal(await call('bash', { command: 'true' }), undefined);
+    assert.ok(runtimeConfig.filesystem.denyRead.includes(join(home, 'Later')));
+
+    // A program opens more than the command names. Its error leads to the
+    // question: once per folder, one per command, never without a person.
+    const result = async (/** @type {string} */ text) => {
+      for (const handler of ext('sandbox.ts').handlers.get('tool_result')) {
+        const answer = await handler({ toolName: 'bash', content: [{ type: 'text', text }] }, ctx);
+        if (answer) return answer;
+      }
+    };
+    const error = `open ${join(home, 'Later', 'data.csv')}: Operation not permitted`;
+    ctx.hasUI = false;
+    assert.match((await result(error)).content.at(-1).text, /no interactive UI/);
+    assert.equal(prompts, 2);
+    ctx.hasUI = true; choice = 'Abort';
+    mkdirSync(join(home, 'Elsewhere'));
+    const declinedRead = await result(`open ${join(home, 'Elsewhere', 'a')}: not permitted`);
+    assert.equal(prompts, 3);
+    assert.match(shown, new RegExp(`Allow read: ${join(home, 'Elsewhere').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`));
+    assert.match(declinedRead.content.at(-1).text, /not approved/);
+    // The no counts for everything below, and after three Pion stops offering:
+    // the agent writes the output.
+    mkdirSync(join(home, 'Elsewhere', 'sub'));
+    assert.equal(await result(`open ${join(home, 'Elsewhere', 'sub', 'b')}: not permitted`), undefined, 'a declined folder is not offered again');
+    assert.equal(prompts, 3);
+    for (const name of ['Third', 'Fourth', 'Fifth']) {
+      mkdirSync(join(home, name));
+      await result(`open ${join(home, name, 'x')}: not permitted`);
+    }
+    assert.equal(prompts, 5);
 
     // A grant of the home folder itself leaves nothing to hide, and /sandbox says so.
     sandboxState.allowances.readPaths.push(home);

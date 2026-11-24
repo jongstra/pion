@@ -62,6 +62,8 @@ Authorization
   opening. Never go back to pi's own file operations.
 - What pi loads by itself (`AGENTS.md`, `CLAUDE.md`, `@file`) is checked where a
   link really leads (`lib/context-files.mjs`, the runtime preload).
+- Everything pi draws passes the terminal filter (`lib/terminal-output.mjs`). A
+  path or host in a question goes through `shown()` (`lib/display.mjs`).
 - `lib/sandbox-exec.mjs` is the only agent subprocess entry point.
   `lib/sandbox-state.mjs` owns the manager, readiness and all session
   allowances; never set ready just to run the startup probe.
@@ -88,9 +90,12 @@ Profiles
   home folder. A cache folder is a grant, offered after a command fails on
   one (`lib/cache-offer.mjs`): one folder below the cache root, never a file.
 - Protect home content (`protectHome`, `lib/home-content.mjs`): plain read
-  denies for the home entries that are not hidden, listed at every refresh;
-  never a read exception. Off by default; a policy file switches it on, never
-  off. Tool folders count only where they exist.
+  denies for the home entries that are not hidden, listed before every tool
+  call; never a read exception. On unless `org-config.json` says `false`; a
+  policy file switches it on, never off. Tool folders count only where they
+  exist. What a command can write (a link, a `.git` file) never makes
+  anything readable (`leadsOut`, `gitReadRoots`); resolve a path once and judge
+  what you use. Write rules come from `writeRoots` only.
 
 Network
 - Open mode's `*` means public hosts only (`lib/address.mjs`). Never pass `*`

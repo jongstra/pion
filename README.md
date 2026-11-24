@@ -187,15 +187,9 @@ prompt templates are ignored, and Pion never creates a `.pi/` folder. The
 project's `AGENTS.md` is still read. Skills of your own go in
 `~/.agents/skills`.
 
-**Optional: keep commands out of your own files.** By default a command the
-agent runs can read most of your home folder, except passwords and keys. With
-"protect home content" on, it reads only the project, your tools and the
-folders you allow, and Pion asks before a command reads anything else:
-
-```bash
-echo '{"protectHome": true}' > ~/.pion/agent/policy.json
-```
-
+**Commands stay out of your own files.** In your home folder a command reads
+only the project, your tools and the folders you allow. Pion asks when a
+command, or its error, names another folder.
 Details: [what commands may read](docs/reference.md#what-commands-may-read).
 
 **Sessions:** `pion -c` continues your last conversation in this project,

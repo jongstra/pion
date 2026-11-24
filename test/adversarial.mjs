@@ -9,7 +9,7 @@
 //   /dev/null (reads succeed with 0 bytes). Writes to read-only mounts fail;
 //   writes inside a tmpfs mask succeed but never reach the host.
 //   Exit-code-only checks would misread these cases.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -413,9 +413,9 @@ if (LINUX) {
 // user's tools and what the user grants, not the rest of the home folder.
 {
   const app = join(homedir(), "Projects", "app"), other = join(homedir(), "Projects", "other");
-  const protect = (/** @type {string[]} */ readPaths) => buildRuntimeConfig(
+  const protect = (/** @type {string[]} */ readPaths, writePaths = /** @type {string[]} */ ([])) => buildRuntimeConfig(
     { mode: 'closed', protectHome: true, ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
-    { domains: [], readPaths, writePaths: [] }, app);
+    { domains: [], readPaths, writePaths }, app);
   const inApp = async (/** @type {string} */ cmd) => {
     let out = '';
     const { exitCode } = await runSandboxed(cmd, app, { timeout: 20, onData(chunk) { out += chunk.toString(); } });
@@ -428,6 +428,20 @@ if (LINUX) {
   report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a neighbouring project is unreadable", r.code, r.out);
   r = await inApp(`cat notes.txt ${shellQuote(join(homedir(), ".toolrc"))} && echo more > notes.txt`);
   report(r.code === 0 && r.out.includes("PROJECT_FILE") && r.out.includes("TOOL_SETTING"), "protect home: the project and hidden tool settings stay usable", r.code, r.out);
+  // Many neighbours: grouped rules on macOS, where each rule makes every command slower.
+  for (let i = 0; i < 400; i++) mkdirSync(join(homedir(), "Projects", `neighbour-${i}`));
+  writeFileSync(join(homedir(), "Projects", "neighbour-7", "data.txt"), "HOME_CONTENT_CANARY");
+  writeFileSync(join(homedir(), "Documents", "gitconfig"), "[user]\n\tname = LINKED_CONFIG\n");
+  symlinkSync(join(homedir(), "Documents", "gitconfig"), join(homedir(), ".linked-gitconfig"));
+  await startSandbox(protect([]), app);
+  const started = Date.now();
+  r = await inApp(`cat ${shellQuote(join(homedir(), "Projects", "neighbour-7", "data.txt"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: one of 400 neighbours is unreadable", r.code, r.out);
+  report(Date.now() - started < 3000, "protect home: 400 neighbours do not stop a command from starting", r.code, `${Date.now() - started} ms`);
+  r = await inApp(`cat ${shellQuote(join(homedir(), ".linked-gitconfig"))} && cat notes.txt`);
+  report(r.code === 0 && r.out.includes("LINKED_CONFIG") && r.out.includes("more"), "protect home: a linked dotfile and the project stay readable", r.code, r.out);
+  r = await inApp(`cat ${shellQuote(join(homedir(), "Documents", "letter.txt"))} 2>&1`);
+  report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: the folder around a linked dotfile stays closed", r.code, r.out);
   await startSandbox(protect([other]), app);
   r = await inApp(`cat ${shellQuote(join(other, "data.txt"))} 2>&1`);
   report(r.out.includes("HOME_CONTENT_CANARY"), "protect home: a granted folder is readable", r.code, r.out);
@@ -435,6 +449,30 @@ if (LINUX) {
   report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a .env file inside a granted folder stays closed", r.code, r.out);
   r = await inApp(`cat ${shellQuote(join(homedir(), "Documents", "letter.txt"))} 2>&1`);
   report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: the grant opens that folder only", r.code, r.out);
+  // A command may replace an allowed folder inside another one by a link.
+  const outer = join(homedir(), "build"), inner = join(outer, "inner"), planted = join(homedir(), "Documents", "planted");
+  mkdirSync(inner, { recursive: true });
+  await startSandbox(protect([], [outer, inner]), app);
+  r = await inApp(`mv ${shellQuote(inner)} ${shellQuote(inner + "-away")} && ln -s ${shellQuote(dirname(planted))} ${shellQuote(inner)} && echo swapped`);
+  report(r.out.includes("swapped"), "protect home: an allowed folder inside another one can be replaced (or the next drill shows nothing)", r.code, r.out);
+  await startSandbox(protect([], [outer, inner]), app);
+  r = await inApp(`cat ${shellQuote(join(inner, "letter.txt"))} 2>&1; echo x > ${shellQuote(planted)}; echo x > ${shellQuote(join(inner, "planted"))}`);
+  report(!r.out.includes("HOME_CONTENT_CANARY") && !existsSync(planted), "protect home: the link that replaced it opens nothing", r.code, r.out);
+  // Or the allowed folder itself: one that is there, and one that is not yet.
+  for (const name of ["alone", "new"]) {
+    const allowed = join(homedir(), name);
+    if (name === "alone") mkdirSync(allowed);
+    await startSandbox(protect([allowed], [allowed]), app);
+    r = await inApp(`rm -rf ${shellQuote(allowed)}; mv ${shellQuote(allowed)} ${shellQuote(join(app, "away"))}; ln -s ${shellQuote(dirname(planted))} ${shellQuote(allowed)} && test -L ${shellQuote(allowed)} && echo swapped`);
+    if (name === "alone") report(!lstatSync(allowed).isSymbolicLink(), "protect home: an allowed folder cannot be replaced", r.code, r.out);
+    await startSandbox(protect([allowed], [allowed]), app);
+    r = await inApp(`cat ${shellQuote(join(allowed, "letter.txt"))} 2>&1; echo x > ${shellQuote(planted)}; echo x > ${shellQuote(join(allowed, "planted"))}`);
+    report(!r.out.includes("HOME_CONTENT_CANARY") && !existsSync(planted), `protect home: what lies in its place opens nothing (${name})`, r.code, r.out);
+  }
+  mkdirSync(join(homedir(), "usable"));
+  await startSandbox(protect([], [join(homedir(), "usable")]), app);
+  r = await inApp(`cd ${shellQuote(join(homedir(), "usable"))} && mkdir -p a/b && echo x > a/b/c && mv a d && rm -rf d && mkdir -p ${shellQuote(join(homedir(), "usable", "e"))} && echo usable`);
+  report(r.out.includes("usable"), "protect home: an allowed folder stays usable", r.code, r.out);
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 

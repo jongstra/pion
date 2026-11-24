@@ -549,40 +549,40 @@ entirely, so an approved endpoint cannot forward a prompt elsewhere.
 ### What commands may read
 
 The file tools ask before they read outside the project. A shell command
-cannot ask while it runs, so by default it may read the whole disk except the
-denied paths: `.env` files and the credential stores listed under
-[Known gaps](#known-gaps-and-limitations).
-
-**Protect home content** is a setting that narrows this. With it on, a command
-reads in your home folder only:
+cannot ask while it runs, so Pion decides before it starts. **Protect home
+content** is on by default. A command then reads in your home folder only:
 
 - the project, and the rest of its git repository;
 - your tools: hidden folders such as `~/.cargo` and `~/.config` (the
   credential stores stay closed), the folders on your `PATH`, and a short list
   of known tool folders (`~/go`, conda, on macOS `~/Library/Caches` and
   `~/Library/Developer`, among others);
+- what your own links lead to: hidden ones in the home folder, those in
+  `~/.config`, and tools linked into a folder on your `PATH`. So dotfiles kept
+  elsewhere (`~/.gitconfig -> ~/dotfiles/gitconfig`) work;
 - the folders you granted.
 
-Everything else in the home folder is closed to commands: documents,
-downloads, the desktop, other projects, and on macOS the app data in
-`~/Library` (mail, messages, browser profiles). There a command gets
+Never the `.env` files and credential stores listed under
+[Known gaps](#known-gaps-and-limitations). Everything else in the home folder
+is closed to commands: documents, downloads, the desktop, other projects, and
+on macOS the app data in `~/Library` (mail, messages, browser profiles). There a command gets
 "Operation not permitted" on macOS; on Linux the folder looks empty.
 
-It is off by default. Switch it on in one of these places:
+Outside the home folder commands read everything except the denied paths.
+
+An organization can switch it off for everyone with `"protectHome": false` in
+`org-config.json`. These then switch it on again:
 
 | Where | Applies to |
 |-------|------------|
 | `{"protectHome": true}` in `~/.pion/agent/policy.json` | all your projects |
 | `{"protectHome": true}` in a project's `.pi/policy.json` | that project, for everyone who works in it |
 | `{"protectHome": true}` in `/etc/pion/policy.json` | every user and project on that machine |
-| `"protectHome": true` in `org-config.json` | everyone, from their next install |
 
-To try it yourself:
-
-    echo '{"protectHome": true}' > ~/.pion/agent/policy.json
-
-and start Pion again. A policy file can switch it on, never off: remove the
-line to switch it off. `/sandbox` shows whether it is on.
+A policy file can switch it on, never off. `/sandbox` shows whether it is on.
+If it is in your way, grant a folder for all projects. Granting `~` ends the
+protection for you: commands and file tools then read your whole home folder,
+except the denied paths.
 
 **Reading another folder.** When a command names a folder it may not read
 (`cat ~/Documents/spec.pdf`, `ls ../other-project`), Pion asks before the
@@ -596,32 +596,65 @@ allow a folder yourself: `/sandbox-allow read ~/Documents/specs`. With the
 setting on, a read grant counts for commands as well as for the file tools.
 `.env` files inside a granted folder stay closed.
 
+A program also opens folders its command line does not name, such as a library
+in a neighbouring project. When its error names the closed folder, Pion asks
+afterwards and the agent runs the command again. An error that does not name
+it raises no question, and after three refusals Pion stops offering: grant the
+folder by hand. On Linux a program may see an empty file and report nothing.
+A git config that includes a file from a closed folder is then read without it.
+
 Limits:
 
-- Pion sees only the paths written in the command. A program that opens a
-  closed folder by itself is refused without a question: grant the folder and
-  run it again.
 - A tool that lives in a folder that is not hidden, not on `PATH` and not on
   the list needs a grant. Choose "all projects" once, or have the
   organization add the folder to `homeToolFolders` in `org-config.json`.
-- Only the home folder is covered. Other disks and, on WSL, `/mnt/c` stay as
-  readable as before, and so do hidden folders outside the credential list.
-- Pion lists the home folder when the sandbox starts and after every grant. A
-  folder that appears later is closed from the next start or grant on.
+- Only the home folder is covered. Other disks, `/Users/Shared` and, on WSL,
+  `/mnt/c` (your Windows documents) stay readable, and so do hidden folders
+  outside the credential list. The trash is closed.
+- Pion lists the home folder before each command. What appears while a
+  command runs is closed to the next one.
+- A `.git` file that points to a git directory elsewhere (a worktree, a
+  submodule) opens that directory only when it names this checkout in return.
+  One made with `git init --separate-git-dir` needs a read grant, and so does a
+  submodule whose path git writes in quotes. After moving a repository that has
+  worktrees, run `git worktree repair`.
+- On Linux at most 2,000 entries are closed, on macOS 20,000. Pion says so when
+  there are more.
+- Without a person at the keyboard (`pion -p`) there is no question: allow the
+  folders beforehand.
 - Names stay visible. A command can list your home folder and see what a
   closed folder or file is called; it cannot open it.
 - A link in the home folder is not closed itself; what it points to is judged
-  where it lies. A grant with a wildcard does not count for commands.
+  where it lies.
+- A read grant with a wildcard (`~/Doc*`) opens what it matches in that one
+  folder, up to 20 entries; with more it opens nothing, and Pion says so. A wildcard earlier in the path (`~/*/docs`) opens nothing for
+  commands and file tools.
+- A name with a `*` in it, on macOS also one with a control character, and on
+  Linux one that is not valid text, cannot be closed. Pion says so, as it does
+  for a folder on the way to the project that you may not list.
+- When the home folder itself cannot be listed, commands do not run. When it
+  is `/` (a container without one), nothing is closed, and Pion says so.
 - Started in the home folder itself, or with a grant for it, Pion has nothing
   left to close. `/sandbox` says so.
-- Every closed entry costs a little on each command: about 35 ms in total for
-  a home folder with 150 of them, measured on macOS.
+- It costs a little on each command: about 10 ms on macOS, also with 1,900
+  neighbours of the project.
 
 ### Where commands may write
 
 By default a command can write in the project folder and the temp folders
 (`/tmp`), and nowhere else. Anything more is a grant: Pion asks when a file
-tool needs one, and `/sandbox-allow write <folder>` adds one by hand.
+tool needs one, and `/sandbox-allow write <folder>` adds one by hand. A command
+may change everything in an allowed folder but not remove or replace the folder
+itself, or an allowed file: a tool that deletes its whole cache folder empties it
+and then reports an error. A grant stops counting when its folder is replaced by
+a link, or when it lies inside another one and leads out of it, and Pion says
+so. When that happens to the project folder, commands stop. `/sandbox-allow` saves where your own links
+lead; in a rule you write by hand, name that place, not the link.
+
+Known limit (macOS): an allowed path that does not exist yet can be made as a
+link. Pion warns, and the link opens nothing while the rule is there. Remove such
+a link: once the rule is gone, a hidden one, or one among your tool folders,
+counts as your own, and commands may read what it leads to.
 
 Every session has a temp folder of its own, which commands find in
 `$TMPDIR`: a folder under `/tmp` that Pion makes, that only you can read, and
@@ -969,12 +1002,21 @@ secrets (`.env` files, keys and credential stores are closed or ask first).
 write, edit and search tools open files inside the sandbox, after one check in
 front of every file tool. Two exceptions: `.env.example` and its like are
 written, and `AGENTS.md` and `CLAUDE.md` are read at start, outside it, without
-following links. The model connection and everything else
+following links. Before a `write`, Pion also compares the file with what the
+model saw, outside it and without showing anything. The model connection and everything else
 in pi run with your rights, like any program you start. Pion's own code guards
 them: pinned versions, and no extensions, MCP servers or repository settings
 from outside. So a bug in pi is not caught by the operating system. Most coding agents work this way, Claude Code and Codex included.
 A sandbox around pi is worth it once pi runs unpinned code, such as MCP
 servers.
+
+**A question is yours to trust.** What the model, a project or a command wrote
+cannot move the cursor, erase a line, set your clipboard or draw an image over a
+question: Pion lets only colors, links and images the read tool opened reach
+the terminal. In a question a space in a path shows as `␣` and an invisible
+character as `\u{…}`; a path or host that could disguise itself is refused
+without a question. Output that you send to a file or another program is not
+changed.
 
 **It does not stop:**
 
@@ -1010,8 +1052,9 @@ uses now has neither option; the profile still forces them off.)
 
 ### Known gaps and limitations
 
-**Commands read everything outside the denied paths**, unless you switch on
-[protect home content](#what-commands-may-read). The denied paths are `.env`
+**Outside the home folder commands read everything but the denied paths**; in
+it, [the project, tools and granted folders](#what-commands-may-read). The
+denied paths are `.env`
 and `.env.*` files, and these credential stores:
 
 | Kind | Paths |

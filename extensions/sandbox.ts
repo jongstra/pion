@@ -2,26 +2,32 @@ import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } fr
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/policy.mjs';
-import { resolveToolPath } from '../lib/paths.mjs';
+import { onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, matchesPattern } from '../lib/sandbox-policy.mjs';
-import { pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
-import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON } from '../lib/permissions.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
+import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
+import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
+import { cannotBeShown, isHostSyntax, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
 import { homedir } from 'node:os';
 import { statSync } from 'node:fs';
 
+const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
   const refresh = async (ctx: ExtensionContext) => {
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
-      const runtime = buildRuntimeConfig(effectivePolicy(ctx.cwd), allowances, ctx.cwd,
-        { onNotice: (message: string) => ctx.ui.notify(message, 'warning') });
+      // Before the rules are built: what appears in between is seen next time.
+      const config = effectivePolicy(ctx.cwd);
+      closedHome = homeContentRules(config, allowances, ctx.cwd).rules.join('\0');
+      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd,
+        { onNotice: (message: string) => ctx.ui.notify(visible(message), 'warning') });
       await startSandbox(runtime, ctx.cwd);
       ctx.ui.setStatus('sandbox', 'sandbox on');
     } catch (error) {
@@ -35,12 +41,15 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
+  let closedHome = '';
+  const refusedReads = new Set<string>();
   const refusedHosts = new Set<string>();
   // The session a running command belongs to: where a question about it goes.
   let live: ExtensionContext | undefined;
   pi.on('session_start', async (_event, ctx) => {
     live = ctx;
     refusedCaches.clear();
+    refusedReads.clear();
     refusedHosts.clear();
     await refresh(ctx);
   });
@@ -54,6 +63,11 @@ export default function (pi: ExtensionAPI) {
 
   // A failure returns an actionable reason; a successful grant reports its scope.
   async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext, reason?: string) {
+    // What a question cannot show is not asked: the user would not see what they allow.
+    if (kind === 'domain' ? !isHostSyntax(target) : cannotBeShown(target)) {
+      return kind === 'domain' ? 'This host name is not valid; only plain host names and addresses can be allowed.'
+        : 'This path holds control or text-direction characters, so it cannot be put to the user. Rename it, or work with it inside the project.';
+    }
     const config = effectivePolicy(ctx.cwd);
     const denied = kind === 'domain'
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
@@ -79,7 +93,7 @@ export default function (pi: ExtensionAPI) {
     if (choice.action === 'session' && !entries.includes(value)) entries.push(value);
     audit(ctx.cwd, 'grant', { kind, target: value, scope: choice.action });
     await refresh(ctx);
-    ctx.ui.notify(`Allowed ${kind}: ${value}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
+    ctx.ui.notify(`Allowed ${kind}: ${visible(value)}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
   }
 
   // Local ports are one yes-or-no for the whole machine, not a rule per host.
@@ -144,6 +158,11 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
       const config = effectivePolicy(ctx.cwd);
+      // What appeared in the home folder since the last listing is closed too.
+      if (homeContentRules(config, allowances, ctx.cwd).rules.join('\0') !== closedHome) {
+        await refresh(ctx);
+        requireSandbox();
+      }
       if (event.toolName === 'bash') {
         for (const domain of extractDomainsFromCommand(String(event.input.command))) {
           if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error(policyDenial('domain', domain));
@@ -176,11 +195,10 @@ export default function (pi: ExtensionAPI) {
         // a refusal on macOS and, on Linux, a folder that looks empty.
         if (config.protectHome) {
           const denies = homeContentRules(config, allowances, ctx.cwd).denies;
-          const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
           const granted: string[] = [];
           for (const named of pathsInCommand(String(event.input.command), homedir(), ctx.cwd)) {
             let target: string | undefined;
-            try { target = protectedTarget(resolveToolPath(named, ctx.cwd), denies, isFolder); } catch { continue; }
+            try { target = protectedTarget(onDisk(resolveToolPath(named, ctx.cwd)), denies, isFolder); } catch { continue; }
             if (!target || granted.some(folder => target === folder || target!.startsWith(folder + '/'))) continue;
             const failure = await grant('read', target, ctx, HOME_CONTENT_REASON);
             if (failure) throw new Error(failure);
@@ -195,6 +213,31 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason: message.startsWith('Pion:') ? message : `Pion: ${message}` };
     }
   });
+  // A program opens more than its command line names. When the output of a
+  // command says it could not open something in a closed part of the home
+  // folder, offer that folder, once, and tell the agent what the user decided.
+  pi.on('tool_result', async (event, ctx) => {
+    if (event.toolName !== 'bash') return;
+    try {
+      const config = effectivePolicy(ctx.cwd);
+      if (!config.protectHome) return;
+      const output = event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+      const denies = homeContentRules(config, allowances, ctx.cwd).denies;
+      const real = (path: string) => { try { return onDisk(resolveToolPath(path, ctx.cwd)); } catch { return undefined; } };
+      // One question per command: the next run shows what is still missing. A
+      // no counts for the whole closed entry, and after three Pion stops
+      // offering: the output is the agent's to write.
+      const entry = (folder: string) => denies.find(denied => folder === denied || folder.startsWith(denied + '/')) ?? folder;
+      if (refusedReads.size >= 3) return;
+      const target = blockedHomeReads(output, homedir(), ctx.cwd, denies, real, isFolder).find(folder => !refusedReads.has(entry(folder)));
+      if (!target) return;
+      const failure = await grant('read', target, ctx, HOME_CONTENT_OUTPUT_REASON);
+      // Only a person's no is remembered.
+      if (failure && ctx.hasUI) refusedReads.add(entry(target));
+      const text = failure ?? `the user allowed reading ${visible(target)}. Run the command again.`;
+      return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
+    } catch { /* an offer is a convenience: never change a result because it failed */ }
+  });
   // A cache folder is a write grant like any other, but a command cannot ask
   // while it runs. When its output shows that a cache folder refused a write,
   // offer that one folder and tell the agent what the user decided.
@@ -205,10 +248,11 @@ export default function (pi: ExtensionAPI) {
       const blocked = blockedCacheWrite(output, homedir(), process.platform);
       if (!blocked || refusedCaches.has(blocked.folder)) return;
       const note = (text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
-      const { filesystem } = effectivePolicy(ctx.cwd);
+      const config = effectivePolicy(ctx.cwd);
+      const { filesystem } = config;
       // A deny rule explains the refusal: there is nothing to offer.
       if (matchesDeniedPath(blocked.path, ctx.cwd, writeDenies(filesystem))) return;
-      if (matchesPattern(blocked.folder, [...filesystem.allowWrite, ...allowances.writePaths], ctx.cwd)) {
+      if (insideRoots(resolveToolPath(blocked.folder, ctx.cwd), writeRoots(config, allowances, ctx.cwd).roots)) {
         return prepareCacheFolder(blocked.folder) ? note(`${blocked.folder} is allowed and now exists. Run the command again.`) : undefined;
       }
       const failure = await grant('write', blocked.folder, ctx, CACHE_FOLDER_REASON);

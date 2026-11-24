@@ -117,6 +117,25 @@ test('mandatory runtime preload refuses any entry but the modular pi CLI', () =>
   assert.equal(ok.status, 0, ok.stderr);
 });
 
+// What pi draws, and what it prints to a terminal, is filtered by the same preload.
+test('mandatory runtime preload filters what pi draws and prints', () => {
+  const agent = join(dir, 'preload-terminal'); mkdirSync(agent);
+  writeFileSync(join(agent, 'models.json'), '{"providers":{"local":{"baseUrl":"http://localhost:1234/v1"}}}');
+  writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["local/**"]}');
+  const before = join(dir, 'terminal.mjs'), after = join(dir, 'drawn.mjs');
+  writeFileSync(before, 'process.stdout.isTTY = true;');
+  writeFileSync(after, `import { TuiBase } from ${JSON.stringify(join(root, 'node_modules/@earendil-works/pi-tui/dist/tui.js'))};
+    const attack = 'x\\x1b]52;c;YQ==\\x07y';
+    process.stderr.write(JSON.stringify(TuiBase.prototype.applyLineResets.call(Object.create(TuiBase.prototype), [attack])));
+    process.stdout.write('<' + attack + '>');`);
+  const run = spawnSync(process.execPath, ['--import', before, '--import', join(root, 'lib/runtime.mjs'), '--import', after, PI_CLI, '--version'],
+    { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.includes('<xy>'), JSON.stringify(run.stdout));
+  assert.match(run.stderr, /xy/);
+  assert.doesNotMatch(run.stderr, /\]52;/);
+});
+
 // The preload is what makes the security extensions mandatory. A manifest that
 // drops one, or loads the sandbox before the mode it reads, must stop pi.
 test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', () => {

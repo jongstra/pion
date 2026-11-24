@@ -7,8 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 
-// What the kernel offers depends on the real platform, also where as-linux reports another.
-const HOST = existsSync('/proc/self/fd') ? 'linux' : 'darwin';
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-files-')));
 const cwd = join(temp, 'repo'), agent = join(temp, 'agent');
 mkdirSync(cwd); mkdirSync(agent);
@@ -74,18 +72,36 @@ test('an .env template is written without following a link, in the file or on th
   // The sandbox wrapper is not involved: macOS and Linux each use their own check.
   const real = join(cwd, 'tpl'), other = join(temp, 'elsewhere');
   mkdirSync(real); mkdirSync(other);
-  writeTemplate(join(real, '.env.example'), 'long content\n', HOST);
-  writeTemplate(join(real, '.env.example'), 'A=1\n', HOST);
+  writeTemplate(join(real, '.env.example'), 'long content\n');
+  writeTemplate(join(real, '.env.example'), 'A=1\n');
   assert.equal(readFileSync(join(real, '.env.example'), 'utf8'), 'A=1\n');
   rmSync(real, { recursive: true });
   symlinkSync(other, real);
-  assert.throws(() => writeTemplate(join(real, '.env.example'), 'ESCAPED', HOST));
+  assert.throws(() => writeTemplate(join(real, '.env.example'), 'ESCAPED'));
   rmSync(real);
   mkdirSync(real);
   writeFileSync(join(other, 'target'), 'kept');
   symlinkSync(join(other, 'target'), join(real, '.env.example'));
-  assert.throws(() => writeTemplate(join(real, '.env.example'), 'ESCAPED', HOST));
+  assert.throws(() => writeTemplate(join(real, '.env.example'), 'ESCAPED'));
   assert.equal(readFileSync(join(other, 'target'), 'utf8'), 'kept');
+});
+
+test('an .env template is only written where commands may write by now', { skip: noClosedHome() }, async () => {
+  const granted = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-tpl-'))), path = join(granted, '.env.example');
+  try {
+    sandboxState.allowances.writePaths.push(granted);
+    await writeInSandbox(path, 'A=1\n', cwd);
+    assert.equal(readFileSync(path, 'utf8'), 'A=1\n');
+    // The grant is gone, or its folder leads elsewhere, when the file is opened.
+    const { writePaths } = sandboxState.allowances;
+    rewrite = command => { writePaths.length = 0; return command; };
+    await assert.rejects(() => writeInSandbox(path, 'ESCAPED', cwd), /no longer/);
+    assert.equal(readFileSync(path, 'utf8'), 'A=1\n');
+  } finally {
+    rewrite = command => command;
+    sandboxState.allowances.writePaths.length = 0;
+    rmSync(granted, { recursive: true, force: true });
+  }
 });
 
 test('failures carry the usual codes', async () => {

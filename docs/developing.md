@@ -280,7 +280,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      sandbox-runtime's existsSync precheck follows the symlink so it doesn't
      skip the entry (upstream bug, worth reporting). Pion's fix:
      `resolveProfileSymlinks` (profiles.mjs) rewrites concrete symlinked
-     entries to their realpath at every materialization point (applyMode,
+     deny entries to their realpath at every materialization point (applyMode,
      launcher reconcile, adversarial suite) — mounting on the realpath works
      and masks both routes (same inode). Tool-layer SECRET_PATTERNS matching
      stays lexical on the as-typed `~/…` form, so it is unaffected.
@@ -460,6 +460,35 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
     (`linkRefusal`). Not in the launcher: that one must start, and report
     missing packages, without loading the sandbox runtime.
   - `test/launcher-acceptance.mjs` shows both with the real pi.
+- **What reaches the terminal** (`lib/terminal-output.mjs`, installed by the
+  preload). pi draws assistant text, tool headers and dialog titles with their
+  escape sequences intact (tool results it strips). A model could redraw a
+  question, set the clipboard (OSC 52) or the title. Every line both of pi's
+  screens draw passes `TuiBase.prototype.applyLineResets`, so that is the one
+  place filtered. An allow list: colors, OSC 8 links and
+  images. pi has used its own cursor marks by then.
+  - A sequence goes as a whole, as `extractAnsiCode` spans it: pi measured the
+    line that way, and a line wider than the screen stops pi.
+  - Images pass only when pi's `Image` component rendered them: a Kitty image by
+    its random number, an iTerm2 image by its bytes.
+  - Cost: a plain or colored line is one regular expression test. Image lines are
+    megabytes and drawn at every key, so the latest ones are known by the string.
+    A search for the end of a sequence that failed is not repeated.
+  - Print mode writes directly; on a terminal its output is filtered too.
+- **Values in a question** (`lib/display.mjs`): `shown()` for a path or host in a
+  question, `visible()` for notices. Spaces are marked because a long value
+  wraps at them, and the next screen line could then read like the question.
+  `grant` refuses what `cannotBeShown`, and hosts that are not `isHostSyntax`:
+  a command chooses the host it asks the proxy for.
+- **The write guard reads on the host** (`readRealFile`), outside the sandbox: a
+  regular file only, of exactly the size the model supplied or saw, never
+  waiting and never following a link.
+- `openRealPath` picks its flags by the kernel (`os.type()`), not by
+  `process.platform`, which `test:as-linux` changes.
+- **No edit preview:** pi's preview reads the file on the host while it draws the
+  header, before the check. `files.ts` passes `argsComplete: false`.
+- `guard.ts` resolves the read tool's path with pi's `resolveReadPath`, which
+  also finds other spellings of a name, so check and opening mean one file.
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
   Restricted mode offers DDG search; web_fetch requires open mode.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for
@@ -479,6 +508,25 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   while a user's own grant survives because grants are saved as absolute
   paths. Known rest: on Linux a profile in which `~/.cache` was a symlink
   holds its target instead, which is kept; `/sandbox` lists it.
+- **An allowed folder can be swapped for a link** by a command that may write
+  around it, and on macOS the folder itself by any command: `subpath` covers
+  the folder, so it could be removed and a link to `~/Documents` put there.
+  The next rules followed it. A write deny for a name in it (`.pion-pin`)
+  makes the runtime refuse that; only where the folder exists, because the
+  same rule stops making it. Linux refuses by itself (a mount). And
+  `writeRoots` (`lib/sandbox-policy.mjs`) resolves every rule once and leaves
+  out one that leads out of its own place (`ownPlace`) or of another one's;
+  for the project that is an error. A left-out rule's place still counts as a
+  command's (`places`): a read rule for it opens nothing. The sandbox rules,
+  `authorizeFile`, `prepareGrantedTarget` and the cache offer use it, and
+  compare with `insideRoots`, which looks nothing up again: the host writes
+  `.env.example` files itself, so a second look was a write anywhere. It
+  checks the roots once more right before that write. A rule with a `*` counts
+  as what it matches (`leadsOut`): as the folder it starts in, `~/x*` made
+  every link into the home folder stay inside. Rules that another one covers
+  are not handed to the runtime, which looks them up again at each command. A
+  profile keeps allowed paths as they were granted (`resolveProfileSymlinks`
+  rewrites denies only), because the result is saved.
 - **Commands get a temp folder that Pion makes** (`commandTempFolder` in
   `lib/sandbox-state.mjs`). The runtime sets `TMPDIR=/tmp/claude` for every
   command and never creates that folder; it exists only where Claude Code
@@ -504,28 +552,50 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   cache folder is created (`prepareCacheFolder`); macOS needs nothing.
 - **Protect home content is an allow list made of plain denies**
   (`lib/home-content.mjs`, `homeContentRules` in `lib/sandbox-policy.mjs`).
-  With `protectHome` on, every entry of the home folder that is not hidden is
+  Unless `org-config.json` says `"protectHome": false`, every entry of the home folder that is not hidden is
   read-denied for commands, except what must stay readable: the project and
   its git roots, the profile's read and write roots, the user's grants, and
   tool folders (`HOME_TOOL_FOLDERS`, the organization's `homeToolFolders`,
   the folders on `PATH`). Where a kept folder lies deeper, its ancestors are
   listed and its siblings denied instead. The rules:
-  - Plain paths, listed at every refresh. Never a read exception
+  - Plain paths, listed at every refresh, and compared before every tool
+    call: a change refreshes the sandbox. Never a read exception
     (`allowRead`): that would reopen the secret-file denies inside the
     folder. A granted folder outside the project gets its own `.env` denies.
   - Hidden top-level entries are never listed. Tools and their settings live
     there, and the credential list covers the secrets among them.
   - A tool folder counts only where it exists. A missing one would have its
-    parent listed entry by entry, and every deny costs time on each command
-    (macOS: about 35 ms for 150 of them). Grants and write roots always
+    parent listed entry by entry. Grants and write roots always
     count: a granted folder may be created later.
   - A `bin` folder on `PATH` keeps the folder around it (an SDK needs more
     than its `bin`), unless that folder sits directly in the home folder:
     `~/Projects/bin` must not open every project.
-  - Off by default. `org-config.json` or a policy file switches it on; a
-    policy file can never switch it off (`readPolicy`).
-  - The question before a command (`pathsInCommand`, `protectedTarget`) is a
-    convenience, like the check of URLs. The denies are the control.
+  - On unless the organization says a plain `false`: a missing or wrong value
+    means on. A policy file switches it on, never off (`readPolicy`). A user's
+    way out is a read grant for `~`.
+  - macOS: Seatbelt's start-up time grows with the square of the number of
+    rules (600 neighbours: a second per command, 1,900: ten). `groupDenies`
+    turns entries with a beginning of their own into one `prefix*` rule.
+    Questions use the plain list. Linux keeps plain paths, because the runtime
+    searches for every wildcard at each command.
+  - The targets of the user's own links stay readable (`linkedTools`): git
+    refuses every command when `~/.gitconfig` links into a closed folder.
+  - Nothing a command can write widens what is readable. A path that passes
+    through a writable place and leads out of it does not count (`leadsOut`).
+    A path is resolved once, and what was judged is what is used: a command
+    that keeps running swapped a folder for a link between two looks, and one
+    in five tool calls read the target. A `.git` file counts only when the git directory outside the
+    project names the checkout in return, as written (`gitReadRoots`), and a repository
+    over the whole home folder does not open it.
+  - The questions before a command (`pathsInCommand`, `protectedTarget`) and
+    after a failed one (`blockedHomeReads`) are a convenience, like the check
+    of URLs. The denies are the control. The output is the agent's to write,
+    so: one question per command, only a person's no is remembered, and
+    whether a path exists plays no part.
+  - Files a command may have made are read with `readRealFile`: a pipe in
+    place of `.git` or `gitdir` would keep the host waiting.
+  - A listing that fails stops the command. Only a folder on the way that the
+    user may not list is passed over, with a notice.
   - Linux: a denied folder is a mask and a denied file reads as empty, so
     assert host bytes. Links are skipped: bwrap cannot mount on one.
 

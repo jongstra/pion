@@ -1,11 +1,14 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readRealFile } from '../lib/paths.mjs';
 import { writeKey, writeRefusal } from '../lib/write-guard.mjs';
 
 export default function (pi: ExtensionAPI) {
-  const seen = new Map<string, string>();
-  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const seen = new Map<string, { size: number, hash: string }>();
+  const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  // These reads are outside the sandbox, of a path the model chose, and only
+  // ever of as many bytes as the model already has.
   const pathOf = (input: unknown) => {
     const i = (input ?? {}) as { path?: unknown; file_path?: unknown };
     return typeof i.path === 'string' ? i.path : typeof i.file_path === 'string' ? i.file_path : undefined;
@@ -22,14 +25,12 @@ export default function (pi: ExtensionAPI) {
     const input = event.input as { offset?: number; limit?: number; content?: string };
     if (event.toolName === 'edit' || input.offset !== undefined || input.limit !== undefined) return;
     try {
-      // Read results are limited to 50 KiB by Pi; never read a huge file just
-      // to establish visibility. Own successful writes may be larger.
-      if (event.toolName === 'read' && statSync(key).size > 51200) return;
-      const actual = readFileSync(key, 'utf8');
       const shown = event.toolName === 'write' ? input.content :
         event.content.every(c => c.type === 'text') ? event.content.map(c => c.type === 'text' ? c.text : '').join('') : undefined;
+      if (shown === undefined) return;
+      const expected = Buffer.from(shown);
       // Exact equality rejects both upstream truncation and Pion's budget trim.
-      if (shown === actual) seen.set(key, hash(actual));
+      if (readRealFile(key, { size: expected.length })?.equals(expected)) seen.set(key, { size: expected.length, hash: hash(expected) });
     } catch { /* unreadable/changed file remains unapproved */ }
   });
   pi.on('tool_call', async (event, ctx) => {
@@ -39,7 +40,9 @@ export default function (pi: ExtensionAPI) {
     const key = writeKey(path, ctx.cwd);
     if (!existsSync(key)) return;
     try {
-      if (seen.has(key) && seen.get(key) === hash(readFileSync(key, 'utf8'))) return;
+      const known = seen.get(key);
+      const bytes = known && readRealFile(key, { size: known.size });
+      if (bytes && hash(bytes) === known.hash) return;
     } catch { /* fail closed */ }
     return { block: true, reason: writeRefusal(path) };
   });
