@@ -14,7 +14,7 @@ Each rule below is one line. **Its reason and details are in
   internet, web search and fetch). Unknown modes mean closed.
 - **Project state lives outside the repository**, in
   `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath`): mode, grants,
-  restart marker. Never read `pion.json` or `sandbox.json` from a project;
+  added folders, restart marker. Never read `pion.json` or `sandbox.json` from a project;
   nothing in a repository may widen what the agent can do.
 - **Policy files only tighten:** a project's `.pi/policy.json`, the user's
   `~/.pion/agent/policy.json` and `/etc/pion/policy.json` (`readPolicy`); the

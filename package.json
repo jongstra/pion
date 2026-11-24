@@ -1,6 +1,6 @@
 {
   "name": "pion",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Pion — org-internal Pi coding agent distribution (sandboxed, closed-by-default)",
   "type": "module",
   "keywords": [

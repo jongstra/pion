@@ -1,0 +1,204 @@
+// @ts-nocheck -- real pinned extension loading with fake OS initialization.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+
+const root = join(import.meta.dirname, '..');
+const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-folders-')));
+const cwd = join(home, 'Projects/app'), other = join(home, 'Projects/other'), docs = join(home, 'Projects/my docs');
+const agent = join(home, '.pion/agent');
+for (const dir of [cwd, other, docs, agent, join(home, '.ssh'), join(cwd, 'sub')]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(home, 'notes.txt'), 'x');
+const prior = { cwd: process.cwd(), home: process.env.HOME, agent: process.env.PI_CODING_AGENT_DIR };
+process.chdir(cwd);
+process.env.HOME = home;
+process.env.PI_CODING_AGENT_DIR = agent;
+process.env.PI_OFFLINE = '1';
+const load = p => import(pathToFileURL(join(root, p)).href);
+const { sandboxManager: manager, sandboxState } = await load('lib/sandbox-state.mjs');
+const originals = { ...['initialize', 'reset', 'updateConfig', 'wrapWithSandboxArgv', 'cleanupAfterCommand'].reduce((all, name) => ({ ...all, [name]: manager[name] }), {}) };
+let runtime;
+manager.initialize = async config => { runtime = config; };
+manager.reset = async () => {};
+manager.updateConfig = config => { runtime = config; };
+manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
+manager.cleanupAfterCommand = () => {};
+const { applyMode } = await load('lib/mode.mjs');
+const { projectStatePath } = await load('lib/paths.mjs');
+const { baseProfile } = await load('lib/profiles.mjs');
+const { saveGrant } = await load('lib/policy.mjs');
+const { projectFolders, folderNote } = await load('lib/project-folders.mjs');
+const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js');
+const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
+writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
+applyMode(cwd, 'restricted');
+const loaded = await discoverAndLoadExtensions([root], cwd, agent);
+assert.deepEqual(loaded.errors, []);
+const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
+const notices = [], asked = [];
+let answer = true, meanwhile = () => {};
+const ctx = { cwd, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s },
+  confirm: async (title, message) => { asked.push(`${title}\n${message}`); meanwhile(); return answer; } } };
+for (const handler of extension.handlers.get('session_start')) await handler({}, ctx);
+const run = async (name, args = '') => { notices.length = 0; asked.length = 0; await extension.commands.get(name).handler(args, ctx); return notices.join('\n'); };
+const saved = () => JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8')).filesystem;
+const list = () => projectFolders(cwd, sandboxState.allowances);
+const prompt = async () => {
+  const systemPromptOptions = normalizeBuildSystemPromptOptions({ cwd });
+  for (const handler of extension.handlers.get('before_agent_start') ?? []) await handler({ type: 'before_agent_start', systemPromptOptions }, ctx);
+  return buildSystemPrompt(systemPromptOptions);
+};
+after(() => {
+  Object.assign(manager, originals);
+  process.chdir(prior.cwd);
+  for (const [key, value] of [['HOME', prior.home], ['PI_CODING_AGENT_DIR', prior.agent]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  rmSync(home, { recursive: true, force: true });
+});
+const skip = noClosedHome();
+
+test('/project-add asks once, saves for this project only and /project-remove takes it back', { skip }, async () => {
+  assert.doesNotMatch(await prompt(), /Projects\/other/);
+  assert.match(await run('project-add'), /No folders added/);
+  answer = false;
+  assert.match(await run('project-add', '~/Projects/other'), /Nothing was changed/);
+  assert.equal(asked.length, 1);
+  assert.ok(!saved().allowWrite.includes(other) && list().length === 0);
+
+  answer = true;
+  assert.match(await run('project-add', '../other/'), /Added/);
+  assert.equal(asked.length, 1, 'one question');
+  assert.match(asked[0], /read and change/);
+  assert.ok(asked[0].includes(other), 'the question names the real folder');
+  assert.ok(saved().allowWrite.includes(other));
+  assert.ok(!JSON.parse(readFileSync(join(agent, 'sandbox.json'), 'utf8')).filesystem.allowWrite.includes(other), 'not for other projects');
+  assert.ok(runtime.filesystem.allowWrite.includes(other), 'in force at once');
+  assert.deepEqual(list(), [{ path: other, access: 'write' }]);
+  assert.match(await run('project-add'), /other.*read and change/);
+  assert.equal(asked.length, 0, 'without a folder it only lists');
+  assert.match(await run('sandbox'), /Added folders:.*\n.*other \(read and change\)/);
+  assert.equal(extension.commands.has('projects'), false);
+  assert.ok(!existsSync(join(cwd, '.pi')), 'nothing in the repository');
+
+  // The agent hears of it, and of the folder's own instructions without getting them.
+  writeFileSync(join(other, 'AGENTS.md'), 'CANARY_INSTRUCTIONS');
+  const told = await prompt();
+  assert.ok(told.includes(JSON.stringify(other)));
+  assert.match(told, /read its AGENTS\.md or CLAUDE\.md/);
+  assert.match(told, /that folder only/);
+  assert.doesNotMatch(told, /CANARY_INSTRUCTIONS/);
+
+  assert.match(await run('project-add', '~/Projects/other'), /already/);
+  assert.equal(asked.length, 0);
+  assert.deepEqual(extension.commands.get('project-remove').getArgumentCompletions('').map(item => item.value), [other]);
+  assert.match(await run('project-remove', '~/Projects/other'), /Removed/);
+  assert.ok(!saved().allowWrite.includes(other) && !runtime.filesystem.allowWrite.includes(other));
+  assert.doesNotMatch(await prompt(), /Projects\/other/);
+  assert.match(await run('project-remove', '~/Projects/other'), /not an added folder/);
+  assert.match(await run('project-add', '--write ../other'), /Added/, '--write is the default, spelled out');
+  assert.deepEqual(list(), [{ path: other, access: 'write' }]);
+  await run('project-remove', other);
+  // Allowed again later, for another reason: removed stays removed.
+  saveGrant(cwd, 'project', 'read', other);
+  assert.deepEqual(list(), []);
+  await run('sandbox-revoke', `project read ${other}`);
+});
+
+test('/project-add --read gives reading only, and changes between the two', { skip }, async () => {
+  assert.match(await run('project-add', `--read "${docs}"`), /Added/);
+  assert.match(asked[0], /read everything/);
+  assert.ok(saved().allowRead.includes(docs) && !saved().allowWrite.includes(docs));
+  assert.deepEqual(list(), [{ path: docs, access: 'read' }]);
+  assert.match(await prompt(), /read only/);
+  await run('project-add', docs);
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
+  assert.ok(!saved().allowRead.includes(docs), 'one grant per folder');
+  await run('project-add', `--read ${docs}`);
+  assert.deepEqual(list(), [{ path: docs, access: 'read' }]);
+  assert.ok(!saved().allowWrite.includes(docs));
+
+  // Another rule still allows it: that is said, not hidden.
+  sandboxState.allowances.writePaths.push(docs);
+  assert.match(await run('project-add', `--read ${docs}`), /another rule/);
+  assert.match(await run('project-remove', docs), /another rule/);
+  sandboxState.allowances.writePaths.length = 0;
+  assert.deepEqual(list(), []);
+
+  // Revoked by hand: no longer an added folder.
+  await run('project-add', docs);
+  await run('sandbox-revoke', `project write ${docs}`);
+  assert.deepEqual(list(), []);
+  assert.doesNotMatch(await prompt(), /my docs/);
+  assert.deepEqual(extension.commands.get('project-remove').getArgumentCompletions(''), []);
+  // Allowed again later, for another reason: that does not make it one.
+  saveGrant(cwd, 'project', 'read', docs);
+  assert.deepEqual(list(), []);
+  assert.doesNotMatch(await prompt(), /my docs/);
+  await run('sandbox-revoke', `project read ${docs}`);
+
+  // The other grant is still there: it stays an added folder.
+  await run('project-add', docs);
+  await run('sandbox-revoke', `project read ${docs}`);
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
+  await run('sandbox-revoke', `global write ${docs}`);
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
+
+  // Denied since: listed, not told to the agent.
+  const file = projectStatePath(cwd, 'sandbox.json'), before = readFileSync(file, 'utf8'), config = JSON.parse(before);
+  config.filesystem.denyRead.push(docs);
+  writeFileSync(file, JSON.stringify(config));
+  assert.doesNotMatch(await prompt(), /my docs/);
+  assert.match(await run('project-add'), /my docs \(closed by a rule now\)/);
+  writeFileSync(file, before);
+  await run('project-remove', docs);
+});
+
+test('/project-add refuses what cannot be a project folder, without a question', { skip }, async () => {
+  symlinkSync(join(home, '.ssh'), join(home, 'Projects/link'));
+  mkdirSync(join(home, 'Projects/sta*r'));
+  for (const [args, why] of [
+    ['--read', /Usage/], ['--write', /Usage/], ['--readonly ../other', /Usage/], ['--read --write ../other', /Usage/], ['..', /around this project/], ['--read ..', /around this project/], ['~', /home folder/], [join(home, '..'), /home folder/], ['/', /home folder/],
+    ['.', /already part/], ['sub', /already part/], ['~/Projects/missing', /no folder/], ['~/notes.txt', /no folder/],
+    ['~/.ssh', /denied by policy/], ['--read ~/.ssh', /denied by policy/], ['~/Projects/link', /denied by policy/], [agent, /denied by policy/],
+    ['~/Projects/sta*r', /\*/], ['/tmp', /already/],
+  ]) {
+    assert.match(await run('project-add', args), why, `/project-add ${args}`);
+    assert.equal(asked.length, 0, args);
+  }
+  mkdirSync(join(home, 'Projects/bell\x07'));
+  assert.match(await run('project-add', join(home, 'Projects/bell\x07')), /control/);
+  assert.equal(asked.length, 0);
+  // A command that keeps running puts a link there while the question stands.
+  const swapped = join(home, 'Projects/swapped');
+  mkdirSync(swapped);
+  meanwhile = () => { rmSync(swapped, { recursive: true }); symlinkSync(docs, swapped); };
+  assert.match(await run('project-add', swapped), /no longer the folder/);
+  meanwhile = () => {};
+  assert.ok(!saved().allowWrite.includes(swapped) && !saved().allowWrite.includes(docs));
+  ctx.hasUI = false;
+  assert.match(await run('project-add', other), /interactive/);
+  ctx.hasUI = true;
+  assert.deepEqual(list(), []);
+});
+
+test('the list of added folders is only a list: it grants nothing', { skip }, async () => {
+  const file = projectStatePath(cwd, 'folders.json');
+  for (const content of [JSON.stringify({ folders: [other, 7, null] }), JSON.stringify({ folders: 'x' }), '[]', 'null', '{']) {
+    writeFileSync(file, content);
+    assert.deepEqual(list(), []);
+    assert.equal(folderNote(cwd, sandboxState.allowances), undefined);
+    assert.match(await run('project-add'), /No folders added/);
+  }
+  // A folder that is gone, or is a link by now, is not told to the agent.
+  rmSync(file);
+  await run('project-add', other);
+  rmSync(other, { recursive: true });
+  assert.equal(folderNote(cwd, sandboxState.allowances), undefined);
+  symlinkSync(docs, other);
+  assert.equal(folderNote(cwd, sandboxState.allowances), undefined);
+  assert.match(await run('project-add'), /other.*not there/);
+  assert.match(await run('project-remove', other), /Removed/, 'and can still be removed');
+  assert.ok(!saved().allowWrite.includes(other));
+});

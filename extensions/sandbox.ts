@@ -2,19 +2,22 @@ import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } fr
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/policy.mjs';
-import { onDisk, resolveToolPath } from '../lib/paths.mjs';
+import { normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
-import { promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
+import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
-import { cannotBeShown, isHostSyntax, visible } from '../lib/display.mjs';
+import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
+import { classifyTarget } from '../lib/allow-target.mjs';
+import { addFolder, checkFolder, folderAccess, folderNote, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
 import { homedir } from 'node:os';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
@@ -265,7 +268,8 @@ export default function (pi: ExtensionAPI) {
     } catch { /* an offer is a convenience: never change a result because it failed */ }
   });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
-    ctx.ui.notify(formatPermissions(ctx.cwd, allowances), 'info');
+    const added = addedFolders(ctx);
+    ctx.ui.notify((added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
   } });
   pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
     const [scope, kind, ...parts] = args.trim().split(/\s+/);
@@ -291,10 +295,172 @@ export default function (pi: ExtensionAPI) {
       const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
       allowances[key] = allowances[key].filter(entry => entry !== value);
     } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', parts.join(' '));
+    if (scope === 'project' && kind !== 'domain') tidyList(ctx.cwd);
     audit(ctx.cwd, 'revoke', { kind, target: value, scope });
     await refresh(ctx);
     ctx.ui.notify('Exception removed. Base policy and other scopes still apply; use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
   } });
+  // The short forms: Pion works out what is meant, the questions stay the same.
+  type Exception = ReturnType<typeof userExceptions>[number];
+  const inScope = { session: 'this session', project: 'this project', global: 'all projects' } as const;
+  const ofKind = { domain: 'website', read: 'read', write: 'write', secret: 'secret file', local: 'local ports' } as const;
+  const described = ({ scope, kind, value }: Exception, cwd: string, show = shown) =>
+    `${ofKind[kind]}  ${kind === 'local' ? '' : show(value) + ' '}(${inScope[scope]}${scope === 'project' && listedFolders(cwd).includes(value) ? ', added folder' : ''})`;
+  const pick = async (ctx: ExtensionContext, title: string, options: string[]) => {
+    const opts = { signal: AbortSignal.timeout(600_000) };
+    const choice = await ctx.ui.select(title, options, opts);
+    return opts.signal.aborted || !choice || choice === 'Abort' ? undefined : choice;
+  };
+  const unchanged = (ctx: ExtensionContext) => ctx.ui.notify('Nothing was changed.', 'info');
+  const noPerson = (ctx: ExtensionContext, command: string) => ctx.ui.notify(`/${command} needs an interactive session: it asks you first.`, 'error');
+  pi.registerCommand('allow', { description: 'Allow a website or a path: /allow <target>', handler: async (args, ctx) => {
+    if (!args.trim()) {
+      const lines = userExceptions(ctx.cwd, allowances).map(exception => `  ${described(exception, ctx.cwd, visible)}`);
+      ctx.ui.notify(lines.length ? `You allowed:\n${lines.join('\n')}\nTake one back with /revoke. /sandbox shows every rule.`
+        : 'You allowed nothing beyond the standard rules. Add something with /allow <website or path>', 'info');
+      return;
+    }
+    const target = classifyTarget(args, path => existsSync(normalizeToolPath(path, ctx.cwd)));
+    if (!target) { ctx.ui.notify('Usage: /allow <website or path>, for example /allow example.com or /allow ~/Documents/specs', 'error'); return; }
+    if ('local' in target) {
+      const failure = await grantLocalPorts(ctx, 'You asked for local ports with /allow local.');
+      if (failure) ctx.ui.notify(failure, 'warning');
+      else ctx.ui.notify('Local ports are allowed. See /allow.', 'info');
+      return;
+    }
+    let { domain, path } = target;
+    if (domain !== undefined && path !== undefined) {
+      if (!ctx.hasUI) { noPerson(ctx, 'allow'); return; }
+      const website = `Website: ${shown(domain)}`, file = `Path: ${shown(resolveToolPath(path, ctx.cwd))}`;
+      const choice = await pick(ctx, 'What do you want to allow?', ['Abort', website, file]);
+      if (!choice) { unchanged(ctx); return; }
+      if (choice === website) path = undefined; else domain = undefined;
+    }
+    const config = effectivePolicy(ctx.cwd);
+    if (domain !== undefined) {
+      const host = domain;
+      const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+      if (!config.network.deniedDomains.some(p => domainMatches(host, p)) && allowed.some(p => (p !== '*' || host === '*') && domainMatches(host, p))) {
+        ctx.ui.notify(`${visible(host)} is already allowed.`, 'info'); return;
+      }
+      const failure = await grant('domain', host, ctx, 'You asked for this with /allow.');
+      if (failure) ctx.ui.notify(failure, 'warning');
+      return;
+    }
+    const file = resolveToolPath(path!, ctx.cwd);
+    const now = folderAccess(file, ctx.cwd, allowances);
+    const already = () => ctx.ui.notify(`${visible(file)} is already allowed (${inWords[now!]}).`, 'info');
+    if (now === 'write') { already(); return; }
+    if (matchesDeniedPath(file, ctx.cwd, config.filesystem.denyRead)) { ctx.ui.notify(policyDenial(target.access ?? 'read', file), 'warning'); return; }
+    let access = target.access;
+    if (!access) {
+      if (!ctx.hasUI) { noPerson(ctx, 'allow'); return; }
+      if (cannotBeShown(file)) { ctx.ui.notify('This path holds control or text-direction characters, so it cannot be put to you. Rename it.', 'warning'); return; }
+      const choice = await pick(ctx, `What may the agent do with this?\n${shown(file)}`, ['Abort', 'Read only', 'Read and change']);
+      if (!choice) { unchanged(ctx); return; }
+      access = choice === 'Read and change' ? 'write' : 'read';
+    }
+    if (access === now) { already(); return; }
+    const failure = await grant(access, file, ctx, 'You asked for this with /allow.');
+    if (failure) { ctx.ui.notify(failure, 'warning'); return; }
+    if (access === 'write' && existsSync(join(file, '.git')) && !listedFolders(ctx.cwd).includes(file)) {
+      ctx.ui.notify(`If you work in this folder: /project-add ${visible(file)} also tells the agent about it.`, 'info');
+    }
+  } });
+  async function revoke(exceptions: Exception[], ctx: ExtensionContext) {
+    for (const { scope, kind, value } of exceptions) {
+      if (kind === 'secret') allowances.secretPaths = (allowances.secretPaths ?? []).filter(key => key !== value);
+      else if (kind === 'local') { if (scope === 'session') allowances.localPorts = false; else setLocalPorts(ctx.cwd, false); }
+      else if (scope === 'session') {
+        const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
+        allowances[key] = allowances[key].filter(entry => entry !== value);
+      } else revokeGrant(ctx.cwd, scope, kind, value);
+      audit(ctx.cwd, 'revoke', { kind, target: value, scope });
+    }
+    tidyList(ctx.cwd);
+    await refresh(ctx);
+    ctx.ui.notify(exceptions.map(({ scope, kind, value }) => `Removed ${kind === 'local' ? 'local ports' : `${kind} ${visible(value)}`} (${inScope[scope]}).`).join('\n') +
+      '\nThe standard rules and your other exceptions stay. Restart other sessions to apply this there.', 'info');
+  }
+  pi.registerCommand('revoke', { description: 'Take back something you allowed: /revoke [target]',
+    getArgumentCompletions: (prefix: string) => [...new Set(userExceptions(live?.cwd ?? process.cwd(), allowances).filter(({ kind }) => kind !== 'secret').map(({ value }) => value))]
+      .filter(value => value.startsWith(prefix)).map(value => ({ value, label: visible(value) })),
+    handler: async (args, ctx) => {
+      let found = userExceptions(ctx.cwd, allowances);
+      if (args.trim()) {
+        const target = classifyTarget(args, () => true);
+        const spell = (path: string) => [() => normalizeToolPath(path, ctx.cwd), () => resolveToolPath(path, ctx.cwd)].flatMap(spelled => { try { return [spelled().replace(/(.)\/+$/, '$1')]; } catch { return []; } });
+        const paths = target && 'path' in target && target.path !== undefined ? spell(target.path) : [];
+        found = found.filter(({ kind, value }) => {
+          if (!target) return false;
+          if ('local' in target) return kind === 'local';
+          if (kind === 'domain') return value.toLowerCase() === target.domain;
+          if (kind === 'local' || (target.access && kind !== target.access)) return false;
+          return paths.includes(normalizeToolPath(kind === 'secret' ? value.slice(value.indexOf(':') + 1) : value, ctx.cwd));
+        });
+      }
+      if (!found.length) { ctx.ui.notify(args.trim() ? `Nothing you allowed matches ${visible(args.trim())}. /allow lists it; /sandbox shows every rule.` : 'You allowed nothing beyond the standard rules.', 'info'); return; }
+      let chosen = found;
+      if (!args.trim() || found.length > 1) {
+        if (!ctx.hasUI) { noPerson(ctx, 'revoke'); return; }
+        const options = found.map(exception => described(exception, ctx.cwd));
+        const all = args.trim() ? ['All of them'] : [];
+        const choice = await pick(ctx, 'What do you want to take back?', ['Abort', ...options, ...all]);
+        if (!choice) { unchanged(ctx); return; }
+        if (choice !== 'All of them') chosen = [found[options.indexOf(choice)]];
+      }
+      await revoke(chosen, ctx);
+    } });
+  // A second folder to work in: one grant for this project, and the agent is told.
+  const inWords = { read: 'read only', write: 'read and change', gone: 'not there, or a link now', closed: 'closed by a rule now' } as const;
+  const addedFolders = (ctx: ExtensionContext) => projectFolders(ctx.cwd, allowances).map(({ path, access }) => `  ${visible(path)} (${inWords[access]})`).join('\n');
+  const stillAllowed = (path: string, than: 'read' | undefined, ctx: ExtensionContext) => {
+    const access = folderAccess(path, ctx.cwd, allowances);
+    return access && access !== than ? `\nBut another rule still allows it (${inWords[access]}): see /sandbox.` : '';
+  };
+  pi.registerCommand('project-add', { description: 'Work in another folder too: /project-add [--read] <folder>', handler: async (args, ctx) => {
+    if (!args.trim()) {
+      const added = addedFolders(ctx);
+      ctx.ui.notify(added ? `Added folders:\n${added}\nRemove with /project-remove <folder>` : 'No folders added to this project. Add one with /project-add <folder>', 'info');
+      return;
+    }
+    const parsed = parseProjectAdd(args);
+    if (!parsed) { ctx.ui.notify('Usage: /project-add <folder>, or /project-add --read <folder> for reading only', 'error'); return; }
+    const { access, named } = parsed;
+    const checked = checkFolder(named, access, ctx.cwd);
+    if ('reason' in checked) { ctx.ui.notify(visible(checked.reason), 'warning'); return; }
+    const { path } = checked;
+    const known = projectFolders(ctx.cwd, allowances).find(folder => folder.path === path);
+    if (known?.access === access) { ctx.ui.notify(`${visible(path)} is already added (${inWords[access]}).`, 'info'); return; }
+    if (!ctx.hasUI) { ctx.ui.notify('/project-add needs an interactive session: it asks you first.', 'error'); return; }
+    const opts = { signal: AbortSignal.timeout(600_000) };
+    const allowed = access === 'read' ? 'The agent may read everything in it, except .env files and other closed files.'
+      : 'The agent may read and change everything in it, except git hooks, git config, .env files and other closed files.';
+    if (!await ctx.ui.confirm('Add this folder?', `${shown(path)}\n${allowed}\nFor this project, also in future sessions.\nRemove with /project-remove`, opts) || opts.signal.aborted) {
+      audit(ctx.cwd, 'declined', { kind: access, target: path });
+      ctx.ui.notify('Nothing was changed.', 'info'); return;
+    }
+    // While the question stood, a command may have put a link there.
+    const again = checkFolder(path, access, ctx.cwd);
+    if ('reason' in again || again.path !== path) { ctx.ui.notify(`${visible(path)} is no longer the folder you were asked about. Nothing was changed.`, 'warning'); return; }
+    addFolder(ctx.cwd, path, access);
+    await refresh(ctx);
+    ctx.ui.notify(`Added ${visible(path)} (${inWords[access]}).${access === 'read' ? stillAllowed(path, 'read', ctx) : ''}`, 'info');
+  } });
+  pi.registerCommand('project-remove', { description: 'Stop working in an added folder',
+    getArgumentCompletions: (prefix: string) => listedFolders(live?.cwd ?? process.cwd()).filter(path => path.startsWith(prefix)).map(path => ({ value: path, label: visible(path) })),
+    handler: async (args, ctx) => {
+      const named = unquoted(args);
+      if (!named) { ctx.ui.notify('Usage: /project-remove <folder>. /project-add lists them.', 'error'); return; }
+      const path = removeFolder(ctx.cwd, named);
+      if (!path) { ctx.ui.notify(`${visible(named)} is not an added folder. /project-add lists them.`, 'warning'); return; }
+      await refresh(ctx);
+      ctx.ui.notify(`Removed ${visible(path)}.${stillAllowed(path, undefined, ctx)}`, 'info');
+    } });
+  pi.on('before_agent_start', (event, ctx) => {
+    const note = folderNote(ctx.cwd, allowances);
+    if (note) event.systemPromptOptions.sections.added_folders = note;
+  });
   pi.registerCommand('sandbox-enable', { description: 'Retry sandbox initialization', handler: async (_args, ctx) => {
     await refresh(ctx); ctx.ui.notify('Sandbox ready — wrapped startup command passed.', 'info');
   } });

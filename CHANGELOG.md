@@ -1,5 +1,17 @@
 # What changed
 
+## 0.3.7 (November 2026)
+
+- **`/project-add <folder>`:** work in a second folder. Pion asks once, saves it
+  for this project and tells the agent. `--read` for reading only;
+  `/project-add` alone lists them and `/project-remove` takes one back. See
+  [Work in several folders](README.md#work-in-several-folders).
+
+- **`/allow` and `/revoke`:** shorter than `/sandbox-allow` and
+  `/sandbox-revoke`, which keep working. `/allow example.com` or
+  `/allow ~/Documents/specs`: Pion works out what is meant and asks. `/allow`
+  alone lists what you allowed, `/revoke` takes one back.
+
 ## 0.3.6 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes

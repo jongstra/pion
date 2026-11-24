@@ -452,7 +452,20 @@ the command that removes it. No answer within ten minutes counts as no.
 Started from a script, without a terminal, Pion refuses and names the command
 to use. A grant never overrides a deny rule.
 
-The same by hand:
+By hand:
+
+    /allow example.com                         # a website
+    /allow ~/Documents/specs                   # a path; asks read only, or read and change
+    /allow                                     # what you allowed
+    /revoke                                    # take one back, from a list
+    /revoke example.com                        # or by name
+
+`/allow` takes what starts with `/`, `~` or `.`, or is quoted, for a path, and a
+name with a dot in it for a website. It asks when it could be either, and the
+question shows what it understood. `/revoke` without a match, or on a standard
+rule, changes nothing.
+
+The long forms name the kind and the scope themselves:
 
     /sandbox                                   # every rule in force
     /sandbox-allow domain example.com
@@ -651,7 +664,15 @@ a link, or when it lies inside another one and leads out of it, and Pion says
 so. When that happens to the project folder, commands stop. `/sandbox-allow` saves where your own links
 lead; in a rule you write by hand, name that place, not the link.
 
-**A second project.** In a folder you allow for writing, Pion protects what it
+**A second project.** `/project-add <folder>` asks once and saves a write
+grant for this project (`--read`: a read grant); `/project-remove` takes it back,
+and `/project-add` alone lists them. It refuses your home folder, the folders
+around it or around the project, and what a rule denies. The agent is told which folders were added, and to read
+their `AGENTS.md` or `CLAUDE.md` before it works there, for that folder only.
+Pion does not load those files itself. The list is in `folders.json` beside the
+project's grants and allows nothing: revoking the grant takes the folder off it, for good.
+
+In a folder you allow for writing, by this command or any other grant, Pion protects what it
 protects in the project: git hooks and git config, `.env` files, `.pi` and
 `.agents`. This also holds for every repository in an allowed parent folder
 (`~/Projects`), up to three levels down. With more than 200 repositories, or

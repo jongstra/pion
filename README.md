@@ -25,7 +25,7 @@ machines: **use `pion`, not `pi`**.
 |---|---|
 | Your project | read and write |
 | The system and your programs | commands read; file tools ask first |
-| Your other files in the home folder: documents, downloads, other projects | only if you agree |
+| Your other files in the home folder: documents, downloads, other projects | nothing, unless you allow a folder |
 | SSH keys, logins, passwords, the project's `.env` files | nothing: refused in every mode |
 
 There are exceptions, such as cache folders and key files in a project. They
@@ -178,7 +178,10 @@ Useful commands inside Pion:
 | `/model` | pick a model |
 | `/mode` | show or change the network mode (below) |
 | `/context install python` | add offline docs the agent can look up |
-| `/sandbox` | show what the agent may access |
+| `/project-add ../other` | work in a [second folder](#work-in-several-folders) too |
+| `/allow example.com`, `/allow ~/Documents/specs` | allow one website or path; alone: what you allowed |
+| `/revoke` | take one of those back |
+| `/sandbox` | show every rule |
 
 **Modes** control how far the agent can reach on the network. Each project
 remembers its own mode:
@@ -211,19 +214,21 @@ Details: [what commands may read](docs/reference.md#what-commands-may-read).
 
 ### Work in several folders
 
-Start Pion in one project and add the other, inside Pion:
+Start Pion in one project and add others, inside Pion:
 
 ```
-/sandbox-allow write ~/Projects/other    # read and change
-/sandbox-allow read ~/Projects/docs      # only read
+/project-add ~/Projects/other          # read and change
+/project-add --read ~/Projects/docs    # only read
+/project-add                           # what is added
+/project-remove ~/Projects/other
 ```
 
-Choose "this project" and Pion remembers it. Name the folder in your request:
-"update the client in `~/Projects/other` too". To remove it again:
-`/sandbox-revoke project write ~/Projects/other`.
+Pion asks once and remembers it for this project. Then name the folder in your
+request: "update the client in `~/Projects/other` too".
 
-Git hooks, git config and `.env` files stay protected there, as in the project.
-The added folder's `AGENTS.md` is not loaded: ask the agent to read it.
+Git hooks, git config and `.env` files stay protected there. The agent is told
+to read the folder's `AGENTS.md` before it works there, for that folder only.
+`/allow` is for everything else: one website, one file, a cache folder.
 
 **Sessions:** `pion -c` continues your last conversation in this project,
 `pion -r` lets you pick an older one.
@@ -286,7 +291,7 @@ Running inside a dev container instead? See
   `Operation not permitted` or `Read-only file system` under `~/.cache`) —
   commands may write in the project and `/tmp` only. Pion asks whether to
   allow that one cache folder; answer "Allow for all projects" and the agent
-  runs the command again. Or allow it yourself: `/sandbox-allow write ~/.cache/uv`.
+  runs the command again. Or allow it yourself: `/allow ~/.cache/uv`, "Read and change".
 - **A gated or private Hugging Face model fails to download** — the agent has
   no Hugging Face login on purpose. Download it yourself in a normal
   terminal; public models work inside Pion.

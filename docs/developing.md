@@ -238,6 +238,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   Wildcard `.env` rules are left out where a Linux search at every command would
   be slow (caches, tool folders, the home folder). Deny a missing path by its
   real path: macOS does not resolve it.
+- **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
+  `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
+  through a section of the system prompt (`before_agent_start`). Their
+  `AGENTS.md` is not loaded: pi would give it the project's authority.
 - **Git hooks/config are Pion's to protect.** Pion's patch strips the
   runtime's built-in git denies (their any-depth form breaks git init/clone
   into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
