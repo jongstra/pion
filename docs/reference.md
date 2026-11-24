@@ -247,6 +247,13 @@ A project's own `AGENTS.md` or `CLAUDE.md` is read in addition to the global
 one. Use the project file for what is specific to that project, the global one
 for your machine and organization.
 
+When such a file is a link, Pion loads it only if the link stays in its own
+folder or repository, or leads to a place the agent may read without asking. A
+link to a closed file never loads. Pion tells you when it leaves one out. To use
+a shared file elsewhere, grant it: `/sandbox-allow read <path>`, for the project
+or for all projects. Your global file may be any link you like.
+`pion @file` refuses a link in a repository by the same rule.
+
 ### Endpoints (`models.json`)
 
 A provider needs only a `baseUrl`. Pion asks `<baseUrl>/models` at start and
@@ -958,12 +965,14 @@ and skills written for other harnesses may name tools pi does not have
 files), data leaving the machine (the network allowlist) and exposure of
 secrets (`.env` files, keys and credential stores are closed or ask first).
 
-**Only commands run in the sandbox. pi itself does not.** Its file tools and
-its model connection run with your rights, like any program you start.
-Pion's own code guards them: one check in front of every file tool, pinned
-versions, and no extensions, MCP servers or repository settings from
-outside. So a bug in that check, or in pi, is not caught by the operating
-system. Most coding agents work this way, Claude Code and Codex included.
+**Commands and file access run in the sandbox. pi itself does not.** The read,
+write, edit and search tools open files inside the sandbox, after one check in
+front of every file tool. Two exceptions: `.env.example` and its like are
+written, and `AGENTS.md` and `CLAUDE.md` are read at start, outside it, without
+following links. The model connection and everything else
+in pi run with your rights, like any program you start. Pion's own code guards
+them: pinned versions, and no extensions, MCP servers or repository settings
+from outside. So a bug in pi is not caught by the operating system. Most coding agents work this way, Claude Code and Codex included.
 A sandbox around pi is worth it once pi runs unpinned code, such as MCP
 servers.
 

@@ -426,6 +426,40 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   owns the grant dialog (`sandboxState.grant`). Add a new check as a step in
   that function, never as a second tool_call handler. All session exceptions,
   secret-file allowances included, live in `sandboxState.allowances`.
+- **Files are opened in the sandbox** (`lib/sandbox-files.mjs`, registered by
+  `extensions/files.ts` and, for `ls`, `extensions/search.ts`). `authorizeFile` approves a path and the tool opens it
+  later, by name: a command still running (on macOS a background process
+  outlives its command) can swap a folder for a symlink in between. So read,
+  write and edit use pi's tools with operations that run `/bin/cat` and
+  `/bin/mkdir` through `runSandboxed`, and the OS applies the same rules to
+  what is really opened. The check still decides and asks; the sandbox does
+  not know grants for reading. Costs about 90 ms per operation on macOS.
+  - A read ends with a random mark. `waitForChildProcess` may give up on a
+    slow pipe, and an edit of a cut-off read would cut the file.
+  - A write takes no abort signal and no timeout: half a file is worse.
+  - `.env.example`, `.env.sample` and `.env.template` are opened for writing on
+    the host, with no link followed anywhere (`writeTemplate`): the runtime's
+    write denies have no exceptions, and `.env.*` is one.
+  - Linux can only bind an existing path, so a granted path that is missing is
+    made first (`prepareGrantedTarget`).
+  - `ls` lists with bash alone (`listInSandbox`): a NUL after each name, because
+    a name can hold a newline.
+- **Context files are judged where they really are** (`lib/context-files.mjs`,
+  installed by the `lib/runtime.mjs` preload on pi's `DefaultResourceLoader`).
+  pi reads `AGENTS.md` and `CLAUDE.md` with the user's rights before the sandbox
+  exists, and follows links; the text goes to the model without a tool call. A
+  repository can ship such a link and a command can make one. `getAgentsFiles`
+  is the one method everything asks, so it is the one replaced. It asks
+  `authorizeFile` about the real path and reads that path again without
+  following a link (`openRealPath`): what pi read itself is thrown away.
+  - A link may stay in its own folder or repository (`CLAUDE.md` to
+    `AGENTS.md`, also from a subfolder). A home folder kept in git is not a
+    repository for this.
+  - The global file is exempt: the agent cannot write in Pion's config folder.
+  - `@file` arguments have the same problem and are checked in the preload
+    (`linkRefusal`). Not in the launcher: that one must start, and report
+    missing packages, without loading the sandbox runtime.
+  - `test/launcher-acceptance.mjs` shows both with the real pi.
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
   Restricted mode offers DDG search; web_fetch requires open mode.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for

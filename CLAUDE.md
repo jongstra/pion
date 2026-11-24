@@ -56,7 +56,12 @@ Extensions
 
 Authorization
 - One file authorizer: `authorizeFile` (`lib/authorize.mjs`), called only by
-  `guard.ts`. A new check is a step there, never a second tool_call handler.
+  `guard.ts` (and `context-files.mjs`, at start). A new check is a step there, never a second tool_call handler.
+- read, write, edit and ls open files inside the sandbox (`lib/sandbox-files.mjs`,
+  `extensions/files.ts`): a path can be swapped between the check and the
+  opening. Never go back to pi's own file operations.
+- What pi loads by itself (`AGENTS.md`, `CLAUDE.md`, `@file`) is checked where a
+  link really leads (`lib/context-files.mjs`, the runtime preload).
 - `lib/sandbox-exec.mjs` is the only agent subprocess entry point.
   `lib/sandbox-state.mjs` owns the manager, readiness and all session
   allowances; never set ready just to run the startup probe.

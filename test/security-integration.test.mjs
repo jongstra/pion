@@ -209,12 +209,16 @@ test('permission failures identify target, reason and whether a human exception 
   } finally { writeFileSync(path, original); }
 });
 
-test('registered ls marks directories and both entry and byte truncation', async () => {
+test('registered ls marks directories and both entry and byte truncation', async t => {
   const dir = join(cwd, 'listing'); mkdirSync(dir);
   mkdirSync(join(dir, 'a-folder'));
   writeFileSync(join(dir, 'b-file'), 'ordinary');
   const ls = ext('search.ts').tools.get('ls').definition;
   const list = async limit => (await ls.execute('test', { path: dir, limit }, undefined, undefined, ctx)).content[0].text;
+  // This one tool needs its command to run; what the sandbox refuses is in adversarial.mjs.
+  const stub = SandboxManager.wrapWithSandboxArgv;
+  SandboxManager.wrapWithSandboxArgv = async command => ({ argv: ['/bin/bash', '-c', command], env: {} });
+  t.after(() => { SandboxManager.wrapWithSandboxArgv = stub; });
   assert.equal(await list(500), 'a-folder/\nb-file');
   assert.match(await list(1), /^a-folder\/\n\[Pion: listing truncated/);
   for (let i = 0; i < 280; i++) writeFileSync(join(dir, 'é'.repeat(100) + i), '');

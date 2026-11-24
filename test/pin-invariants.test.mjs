@@ -28,7 +28,7 @@ test('the installed sandbox engine matches the exact production pin', () => {
 // the sandbox reads it, and the sandbox comes last.
 test('the security extensions are all loaded, the mode before the sandbox and the sandbox last', () => {
   const order = pkg.pi.extensions;
-  for (const name of ['provider', 'mode', 'search', 'guard', 'read-guard', 'write-guard', 'sandbox']) {
+  for (const name of ['provider', 'mode', 'search', 'files', 'guard', 'read-guard', 'write-guard', 'sandbox']) {
     assert.ok(order.includes(`./extensions/${name}.ts`), `${name} is loaded`);
   }
   assert.ok(order.indexOf('./extensions/mode.ts') < order.indexOf('./extensions/sandbox.ts'));
@@ -44,7 +44,19 @@ test('only the completion chain replaces the editor', () => {
 // A new check on a file tool call is a step in authorizeFile, never a second
 // decision somewhere else.
 test('one function decides about a file tool call, and one extension calls it', () => {
-  assert.deepEqual(using(/\bauthorizeFile\(/), ['extensions/guard.ts', 'lib/authorize.mjs']);
+  // context-files.mjs is no tool call: it asks the same question about what pi loads at start.
+  assert.deepEqual(using(/\bauthorizeFile\(/), ['extensions/guard.ts', 'lib/authorize.mjs', 'lib/context-files.mjs']);
+});
+
+// The check and the opening of a file are two moments. The second one belongs
+// to the sandbox: pi's own file tools would open it with the user's rights.
+test('the file tools get their operations from the sandbox, in one place', () => {
+  assert.deepEqual(using(/create(Read|Edit|Write)ToolDefinition\(/), ['extensions/files.ts']);
+  const src = readFileSync(join(PKG_ROOT, 'extensions/files.ts'), 'utf8');
+  for (const tool of ['Read', 'Edit', 'Write']) {
+    assert.match(src, new RegExp(`create${tool}ToolDefinition\\(ctx\\.cwd, \\{[^}]*operations: ${tool.toLowerCase()}Operations\\(ctx\\.cwd`));
+  }
+  assert.doesNotMatch(readFileSync(join(PKG_ROOT, 'extensions/search.ts'), 'utf8'), /node:fs/, 'ls lists in the sandbox');
 });
 
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
@@ -90,6 +90,30 @@ try {
   assert.match(refused.output, /--approve is not available/);
   assert.equal(refused.sent, 0);
   for (const tag of ['project', 'global']) assert.ok(!existsSync(`${mcpMarker}-${tag}`), `${tag} MCP server was started`);
+  // A link in the repository must not carry a file the agent may not read to
+  // the model: not as AGENTS.md or CLAUDE.md, and not as an @file argument.
+  const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
+  const secret = join(fixture, '.ssh', 'id_fixture'), elsewhere = join(fixture, 'elsewhere.txt');
+  mkdirSync(join(fixture, '.ssh'));
+  for (const target of [secret, elsewhere]) writeFileSync(target, 'LINKED_CANARY');
+  for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+    for (const target of [secret, elsewhere]) {
+      rmSync(join(repo, 'AGENTS.md'), { force: true });
+      symlinkSync(target, join(repo, name));
+      const linked = await launch(settings);
+      rmSync(join(repo, name));
+      assert.equal(linked.sent, 1, linked.output);
+      assert.ok(!lastRequest.includes('LINKED_CANARY'), `${name} linked to ${target} reached the model`);
+    }
+  }
+  symlinkSync(secret, join(repo, 'README.md'));
+  const attached = await launch(settings, ['--no-session', '@README.md']);
+  assert.equal(attached.sent, 0, '@README.md linked to a closed file reached the model');
+  assert.match(attached.output, /@README\.md leads to .*id_fixture/);
+  writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
+  symlinkSync('AGENTS.md', join(repo, 'alias.md'));
+  const own = await launch(settings, ['--no-session', '@alias.md']);
+  assert.equal(own.sent, 1, own.output);
   // A saved session: the repository's settings file must not decide where it goes.
   const saved = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, []);
   assert.equal(saved.code, 0, saved.output);

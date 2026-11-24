@@ -1,5 +1,24 @@
 # What changed
 
+## 0.3.3 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. Please do: it closes
+several holes.
+
+- **A way around the file check is closed.** A command left running in the
+  background could swap a folder for a link between Pion's check and the
+  opening of the file. The read and write tools could then reach closed files
+  or write outside the project. They now open files inside the same sandbox as
+  commands, and `ls` lists there. A file action takes about a tenth of a second
+  on macOS.
+- **A linked `AGENTS.md` or `CLAUDE.md` no longer carries closed files to the
+  model.** pi reads these files when it starts, and followed a link to any file
+  of yours. A link now counts only when it stays in its own folder or
+  repository, or leads somewhere the agent may already read. Pion tells you
+  when it leaves one out. The same goes for `pion @file` with a linked file in
+  a repository.
+- The read tool no longer opens files over 100 MB; use a command for a part.
+
 ## 0.3.2 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`.

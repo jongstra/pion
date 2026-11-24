@@ -1,6 +1,6 @@
 {
   "name": "pion",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Pion — org-internal Pi coding agent distribution (sandboxed, closed-by-default)",
   "type": "module",
   "keywords": [
@@ -16,6 +16,7 @@
       "./extensions/completion-chain.ts",
       "./extensions/context.ts",
       "./extensions/search.ts",
+      "./extensions/files.ts",
       "./extensions/guard.ts",
       "./extensions/read-guard.ts",
       "./extensions/write-guard.ts",

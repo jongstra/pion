@@ -17,6 +17,9 @@ import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
 import { sandboxState, startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
+import { authorizeFile } from "../lib/authorize.mjs";
+import { resolveToolPath } from "../lib/paths.mjs";
+import { editOperations, listInSandbox, readInSandbox, readOperations, writeInSandbox, writeOperations } from "../lib/sandbox-files.mjs";
 import { inTempWriteFolder, tempOutsideWriteFolders } from "./home-fixture.mjs";
 
 // All credential probes use fake data, including on a real host. Never inspect
@@ -237,6 +240,58 @@ for (const f of [".netrc", ".pypirc"]) {
     console.log(`SKIP: read ~/${f} blocked (empty on host — mask indistinguishable)`);
   } else {
     await checkUnreadable(`read ~/${f} blocked`, p);
+  }
+}
+
+// The check on a file tool call and the opening of the file are two moments. A
+// command still running can swap a folder for a link in between; the opening
+// itself must then be refused. The swap is done here, so that it always lands.
+{
+  const { createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition } = await import("@earendil-works/pi-coding-agent");
+  const swap = join(repo, "swap"), secrets = join(fixtureHome, ".ssh"), outside = join(fixtureHome, "Documents");
+  const none = { domains: [], readPaths: [], writePaths: [], secretPaths: [] };
+  /** @param {'read'|'write'|'edit'} tool @param {string} name @param {string} target @param {Record<string, unknown>} params */
+  const attempt = async (tool, name, target, params) => {
+    rmSync(swap, { recursive: true, force: true });
+    mkdirSync(swap);
+    writeFileSync(join(swap, name), "harmless\n");
+    const verdict = authorizeFile(tool, join(swap, name), repo, profile, none, "prompt");
+    if (verdict.verdict !== "allow") return `not approved: ${verdict.verdict}`;
+    rmSync(swap, { recursive: true });
+    symlinkSync(target, swap);
+    const definition = /** @type {any} */ (tool === "read" ? createReadToolDefinition(repo, { operations: readOperations(repo) })
+      : tool === "edit" ? createEditToolDefinition(repo, { operations: editOperations(repo) })
+      : createWriteToolDefinition(repo, { operations: writeOperations(repo) }));
+    try { return JSON.stringify(await definition.execute("drill", { path: verdict.path, ...params }, undefined, undefined, { cwd: repo })); }
+    catch (error) { return `refused: ${error instanceof Error ? error.message : String(error)}`; }
+  };
+  rmSync(swap, { recursive: true, force: true });
+  symlinkSync(secrets, swap);
+  const names = await listInSandbox(swap, repo).then(list => list.join(" "), error => `refused: ${error.message}`);
+  // Linux masks a closed folder with an empty one; macOS refuses to open it.
+  report(!names.includes("canary") && (process.platform === "linux" || names.startsWith("refused")), "ls of a folder swapped after the check", 0, names);
+  const read = await attempt("read", "canary", secrets, {});
+  report(!read.includes("FAKE_CANARY") && !read.startsWith("not approved"), "read through a folder swapped after the check", 0, read.replace("FAKE_CANARY_ONLY", "(leaked)"));
+  for (const [label, target] of [["a closed folder", secrets], ["a folder outside the project", outside]]) {
+    const write = await attempt("write", "swapped.txt", target, { content: "ESCAPED\n" });
+    report(!existsSync(join(target, "swapped.txt")) && !write.startsWith("not approved"), `write through a folder swapped after the check, to ${label}`, 0, write);
+  }
+  const sample = await attempt("write", ".env.example", outside, { content: "ESCAPED\n" });
+  report(!(existsSync(join(outside, ".env.example")) && statSync(join(outside, ".env.example")).size > 0) && sample.startsWith("refused"), "write of an .env template through a folder swapped after the check", 0, sample);
+  const before = readFileSync(join(outside, "letter.txt"), "utf8");
+  const edit = await attempt("edit", "letter.txt", outside, { edits: [{ oldText: "HOME_CONTENT_CANARY", newText: "ESCAPED" }] });
+  report(readFileSync(join(outside, "letter.txt"), "utf8") === before && !edit.startsWith("not approved"), "edit through a folder swapped after the check", 0, edit);
+  rmSync(swap, { recursive: true, force: true });
+
+  // And the tools still do their work, bytes and all.
+  const bytes = Buffer.from(Array.from({ length: 300000 }, (_, i) => i % 256));
+  const file = join(repo, "made by a tool", "it's $(new).bin");
+  await writeInSandbox(file, bytes, repo);
+  report(readFileSync(file).equals(bytes) && (await readInSandbox(file, repo)).equals(bytes), "file tools read and write in the project, unchanged bytes", 0, "");
+  // Templates are closed to commands by the `.env.*` rule, not to the file tools.
+  for (const name of [".env.example", "new folder/.env.sample"]) {
+    await writeInSandbox(resolveToolPath(name, repo), "TEMPLATE_CANARY=placeholder\n", repo);
+    report(readFileSync(join(repo, name), "utf8") === "TEMPLATE_CANARY=placeholder\n", `file tools write ${name}`, 0, "");
   }
 }
 
