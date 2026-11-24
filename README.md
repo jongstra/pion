@@ -1,4 +1,4 @@
-# Pion
+<h1><img src="docs/brand/banner.png" alt="Pion. The coding agent for sensitive work. Contained. Controlled. Pragmatic." width="100%"></h1>
 
 Pion is the [Pi](https://pi.dev) coding agent, packaged for safe use in the
 org: every command the agent runs is **sandboxed**, network access is

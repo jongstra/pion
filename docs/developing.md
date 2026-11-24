@@ -39,6 +39,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **The overview drawing exists twice:** `docs/how-pion-works.svg` (shown in the
   README) and inside `docs/how-pion-works.html`, where it is interactive. Change
   both, and the version at the bottom of the page. Both load nothing from elsewhere.
+- **Banner and logo** are in `docs/brand/`. `banner.png` is `banner.svg` rendered at
+  2560×800 on a Mac (it uses the system font). `logo-p` is a spare: a P of code
+  lines, for a logo that stands alone.
 
 ## Commands
 

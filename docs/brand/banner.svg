@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="800" viewBox="0 0 2560 800" role="img" aria-label="Pion. The coding agent for sensitive work. Contained. Controlled. Pragmatic.">
+<defs><clipPath id="clip"><rect width="2560" height="800" rx="36"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0d10"/><stop offset="1" stop-color="#050506"/></linearGradient>
+<linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5f5f7"/><stop offset="1" stop-color="#6a6a72"/></linearGradient>
+<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter></defs>
+<g clip-path="url(#clip)"><rect width="2560" height="800" fill="url(#bg)"/>
+<radialGradient id="amb" cx="2085.0" cy="0" r="1000" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2a2d36" stop-opacity=".85"/><stop offset=".45" stop-color="#2a2d36" stop-opacity=".25"/><stop offset="1" stop-color="#2a2d36" stop-opacity="0"/></radialGradient><rect width="2560" height="800" fill="url(#amb)"/>
+<linearGradient id="pan" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1c21"/><stop offset="1" stop-color="#0a0a0c"/></linearGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5f5f7" stop-opacity=".95"/><stop offset=".5" stop-color="#f5f5f7" stop-opacity=".4"/><stop offset="1" stop-color="#f5f5f7" stop-opacity=".22"/></linearGradient>
+<rect x="1730" y="120" width="710" height="560" rx="44" fill="url(#pan)" stroke="url(#edge)" stroke-width="6"/>
+<rect x="1794" y="156.0" width="150" height="16" rx="8.0" fill="#f5f5f7" fill-opacity=".5"/>
+<path d="M1733 204 H2437" stroke="#f5f5f7" stroke-opacity=".14" stroke-width="3"/>
+<rect x="1794" y="262" width="150" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.62"/>
+<rect x="1968" y="262" width="220" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.3"/>
+<rect x="1858" y="318" width="110" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.42"/>
+<rect x="1992" y="318" width="90" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.3"/>
+<rect x="2106" y="318" width="200" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.62"/>
+<rect x="1858" y="374" width="260" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.3"/>
+<rect x="1922" y="430" width="130" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.62"/>
+<rect x="2076" y="430" width="170" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.42"/>
+<rect x="1858" y="486" width="90" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.42"/>
+<rect x="1794" y="598" width="120" height="16" rx="8.0" fill="#f5f5f7" fill-opacity="0.62"/>
+<rect x="1926" y="574.0" width="46" height="64" fill="#f5b04c" fill-opacity=".4" filter="url(#soft)"/><rect x="1938" y="584.0" width="22" height="44" rx="4" fill="#f5b04c"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, 'Helvetica Neue', Arial, sans-serif"><g transform="translate(158.13 193.13) scale(1.4966)"><rect x="5" y="5" width="66" height="66" rx="20" fill="none" stroke="#f5f5f7" stroke-width="7.5"/><rect x="21" y="28" width="13" height="27" rx="3.2" fill="#f5b04c" /></g>
+<text x="298" y="296" font-size="128" font-weight="600" letter-spacing="-3.2" fill="#f5f5f7">Pion</text>
+<text x="157" y="474" font-size="88" font-weight="600" letter-spacing="-1.94" fill="#f5f5f7">The coding agent for sensitive work.</text>
+<text x="160" y="582" font-size="60" font-weight="400" letter-spacing="-0.6" fill="#b4b4bb">Contained. Controlled. Pragmatic.</text></g>
+<rect x="1.5" y="1.5" width="2557" height="797" rx="34.5" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="3"/></g></svg>
