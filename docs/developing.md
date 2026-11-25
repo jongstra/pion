@@ -245,11 +245,21 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
   through a section of the system prompt (`before_agent_start`). Their
   `AGENTS.md` is not loaded: pi would give it the project's authority.
+- **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
+  with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
+  with such files and pins them (`.pion-pin`); the list is made again before every
+  bash call (`heldState`; 20 ms here, 250 ms with 100,000 files). An incomplete
+  list closes `.env` files in all other write roots instead.
+- **The host's own process is readable unless denied** (macOS): under `deny default`
+  the kernel still hands out `kern.procargs2`, the environment included, until a
+  rule names `process-info*`. The runtime patch adds that deny; `lsof` does not work
+  in the sandbox since. `TERMINALS` closes the terminal devices: reading one is
+  reading what is typed there.
 - **Git hooks/config are Pion's to protect.** Pion's patch strips the
   runtime's built-in git denies (their any-depth form breaks git init/clone
   into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
-  `.git/hooks`, `.git/config` and `.git/commondir` (git then takes the other two
-  from elsewhere; Linux cannot deny a missing one) (plus submodule/worktree git dirs and a
+  `.git/hooks`, `.git/config`, `.git/config.worktree` and `.git/commondir` (git
+  then takes the rest from elsewhere; Linux cannot deny a missing one) (plus submodule/worktree git dirs and a
   worktree's pointer file); macOS also denies them before a repo exists, Linux
   only existing paths. The runtime pins parent folders of every deny (macOS
   move rules, Linux self-binds), so `.git` cannot be renamed to escape them.

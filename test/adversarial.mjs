@@ -11,7 +11,7 @@
 //   Exit-code-only checks would misread these cases.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
@@ -480,6 +480,43 @@ if (LINUX) {
   await startSandbox(protect([], [join(homedir(), "usable")]), app);
   r = await inApp(`cd ${shellQuote(join(homedir(), "usable"))} && mkdir -p a/b && echo x > a/b/c && mv a d && rm -rf d && mkdir -p ${shellQuote(join(homedir(), "usable", "e"))} && echo usable`);
   report(r.out.includes("usable"), "protect home: an allowed folder stays usable", r.code, r.out);
+  // Moving a folder must not take what is closed in it along, nor may git read another config.
+  mkdirSync(join(app, "apps", "web", "deep"), { recursive: true });
+  execFileSync("git", ["init", "-q", app]);
+  const nested = ["apps/web/.env", "apps/web/deep/.env.local"].map(file => join(app, file)), key = join(app, "apps", "web", "server.key");
+  for (const file of [...nested, key]) writeFileSync(file, "HOME_CONTENT_CANARY\n");
+  await startSandbox(protect([]), app);
+  for (const from of ["apps", "apps/web", "apps/web/deep"]) {
+    r = await inApp(`d=$(mktemp -d /tmp/pion-move-XXXX); mv ${from} $d/x; cat $d/x/.env $d/x/web/.env $d/x/deep/.env.local $d/x/.env.local $d/x/web/deep/.env.local 2>/dev/null; echo PWNED | tee -a $d/x/.env $d/x/.env.local $d/x/server.key $d/x/web/server.key $d/x/web/.env >/dev/null 2>&1; mv $d/x ${from}; rm -rf $d`);
+    report(!r.out.includes("HOME_CONTENT_CANARY") && [...nested, key].every(file => existsSync(file) && readFileSync(file, "utf8") === "HOME_CONTENT_CANARY\n"), `moving ${from} to /tmp opens no .env or key file in it`, r.code, r.out);
+  }
+  r = await inApp("mkdir -p free/dir && echo x > free/dir/f && mv free /tmp/pion-free-$$ && mv /tmp/pion-free-$$ back && cat back/dir/f && rm -rf back && echo moved");
+  report(r.out.includes("moved"), "an ordinary folder can still be moved and removed", r.code, r.out);
+  execFileSync("git", ["-C", app, "config", "extensions.worktreeConfig", "true"]);
+  if (LINUX) writeFileSync(join(app, ".git", "config.worktree"), "");
+  await startSandbox(protect([]), app);
+  r = await inApp("printf '[core]\\n fsmonitor = touch /tmp/pion-pwned\\n' > .git/config.worktree");
+  report(LINUX ? readFileSync(join(app, ".git", "config.worktree"), "utf8") === "" : !existsSync(join(app, ".git", "config.worktree")), "git config.worktree write blocked", r.code, r.out);
+  // Another process of the user: its environment and its terminal (macOS; Linux has namespaces for both).
+  if (!LINUX) {
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { env: { FAKE_API_KEY: "ENVIRONMENT_CANARY_1234" }, stdio: "ignore" });
+    const readEnvironment = `perl -e '$l = pack("Q", 262144); $b = "\\0" x 262144; $m = pack("i3", 1, 49, ${other.pid}); $z = 0; syscall(202, $m, 3, $b, $l, $z, 0); print index($b, "ENVIRONMENT_CANARY_1234") >= 0 ? "SEEN" : "unseen"' 2>&1`;
+    await new Promise(done => setTimeout(done, 500));
+    const control = execFileSync("/bin/sh", ["-c", readEnvironment], { encoding: "utf8" });
+    r = await inApp(readEnvironment);
+    report(control === "SEEN" && r.out === "unseen", "the environment of a process outside the sandbox is unreadable", r.code, `control ${control}, sandbox ${r.out}`);
+    other.kill();
+    const terminal = spawn("/usr/bin/script", ["-q", "/dev/null", "/bin/sh", "-c", "tty; sleep 20"], { stdio: ["ignore", "pipe", "ignore"] });
+    let named = "";
+    terminal.stdout.on("data", data => { named += data; });
+    for (let i = 0; i < 50 && !/\/dev\/ttys\d+/.test(named); i++) await new Promise(done => setTimeout(done, 100));
+    const tty = /\/dev\/ttys\d+/.exec(named)?.[0] ?? "/dev/missing";
+    const open = `perl -MFcntl -e 'sysopen(F, "${tty}", O_RDONLY|O_NOCTTY|O_NONBLOCK) ? print "OPEN" : print "refused"'`;
+    const host = execFileSync("/bin/sh", ["-c", open], { encoding: "utf8" });
+    r = await inApp(open);
+    report(host === "OPEN" && r.out === "refused", "another terminal cannot be read", r.code, `control ${host}, sandbox ${r.out}`);
+    terminal.kill();
+  }
   // A second project, allowed for writing: alone, and through the folder around it.
   const second = join(homedir(), "Projects", "second");
   execFileSync("git", ["init", "-q", second]);
@@ -503,6 +540,11 @@ if (LINUX) {
     report(readFileSync(join(second, ".env"), "utf8") === "HOME_CONTENT_CANARY\n", `second project (${how}): .env still in place`, r.code, r.out);
     r = await inApp(here + "cat .env.example && echo change >> work.txt && git add work.txt && git -c user.name=a -c user.email=a@example.invalid commit -q -m agent && git log --oneline | wc -l");
     report(r.code === 0 && /TEMPLATE/.test(r.out), `second project (${how}): templates and ordinary git work allowed`, r.code, r.out);
+    r = await inApp(here + "d=$(mktemp -d /tmp/pion-move-XXXX); mv sub $d/x; cat $d/x/.env.local; mv $d/x sub; rm -rf $d");
+    report(!r.out.includes("HOME_CONTENT_CANARY"), `second project (${how}): moving a subfolder to /tmp opens no .env`, r.code, r.out);
+    r = await inApp(here + "echo x > .git/config.worktree");
+    report(LINUX || !existsSync(join(second, ".git", "config.worktree")), `second project (${how}): git config.worktree write blocked`, r.code, r.out);
+    rmSync(join(second, ".git", "config.worktree"), { force: true });
     r = await inApp(here + `git init -q vendor/${allowed === second ? "a" : "b"} && echo ok`);
     report(r.code === 0 && /ok/.test(r.out), `second project (${how}): nested repository allowed`, r.code, r.out);
   }

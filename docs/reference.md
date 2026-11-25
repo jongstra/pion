@@ -1139,6 +1139,11 @@ agent starts: an app that loads `apps/web/.env` cannot read it inside the
 sandbox. No read grant is passed to the OS sandbox as an exception, so a
 broad grant cannot reopen one.
 
+On macOS a command cannot move, rename or remove a folder that holds a `.env`
+or key file, or a folder above it: elsewhere the file would be open. With more
+than 300 such folders, or when listing them takes over two seconds, Pion says so
+and closes `.env` files in temporary and other allowed folders instead.
+
 Creating a new `.env` is blocked on macOS. Linux could only block it with an
 empty placeholder in the project, which a model takes for a real file, so
 there a command can create one where none exists. It holds only what the
@@ -1172,8 +1177,8 @@ agent's own write and edit tools are guarded either way.
 **Git hooks and git config of the project.** Hooks and config
 (`core.hooksPath`, `core.fsmonitor`, aliases, filters) run outside the
 sandbox the next time you use git. So the agent cannot write `.git/hooks`,
-`.git/config` or `.git/commondir`, which sends git to another folder for the
-first two (submodule and worktree git folders included), and cannot
+`.git/config`, `.git/config.worktree` or `.git/commondir`, which sends git to
+another folder for the rest (submodule and worktree git folders included), and cannot
 rename or replace `.git` or the folders above it, from a command or from the
 write and edit tools. Ordinary git work (add, commit, branch, checkout) keeps
 working. What the agent cannot do: `git init` in the project root (macOS),
@@ -1182,8 +1187,9 @@ or `git config`, and removing a linked worktree. Do those yourself. Repositories
 in subfolders are not protected, since cloning must keep working: review
 their hooks and config before you run git in them, **or in the project once the
 agent has added one to it as a submodule**: `git status` in the project also
-runs git in its submodules. On Linux a command can create a `commondir` that is
-not there yet, and a repository created after
+runs git in its submodules. On Linux a command can create a `commondir` or
+`config.worktree` that is not there yet (git reads the second only with
+`extensions.worktreeConfig` on), and a repository created after
 the sandbox started is protected from the next start, mode switch or grant.
 Project files that run code by design (`package.json` scripts, a `.husky/`
 folder, Makefiles) stay the agent's to edit: review them before you run them.

@@ -1,5 +1,22 @@
 # What changed
 
+## 0.3.10 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. **Please do, on macOS
+above all:** these were found in a security test of Pion itself.
+
+- **`.env` and key files in subfolders** could be read and changed by moving their
+  folder to `/tmp` (macOS). A folder that holds one can no longer be moved,
+  renamed or removed by a command.
+- **Your environment** (API keys set in your shell) could be read from Pion's own
+  process, and open files of other programs listed (macOS).
+- **What you type in other terminals** could be read (macOS).
+- **`.git/config.worktree`** could be written. With `extensions.worktreeConfig` on,
+  git then ran what it said, outside the sandbox. On Linux a missing one can still
+  be created.
+- What you may notice: `lsof` does not work inside Pion on macOS, and the agent
+  cannot set up a git sparse checkout.
+
 ## 0.3.9 (November 2026)
 
 - Plainer wording in the README and in Pion's messages: they speak of your own

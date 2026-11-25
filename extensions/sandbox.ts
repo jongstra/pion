@@ -5,7 +5,7 @@ import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/p
 import { normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
@@ -29,6 +29,7 @@ export default function (pi: ExtensionAPI) {
       // Before the rules are built: what appears in between is seen next time.
       const config = effectivePolicy(ctx.cwd);
       closedHome = homeContentRules(config, allowances, ctx.cwd).rules.join('\0');
+      held = heldState(config, allowances, ctx.cwd);
       const runtime = buildRuntimeConfig(config, allowances, ctx.cwd,
         { onNotice: (message: string) => ctx.ui.notify(visible(message), 'warning') });
       await startSandbox(runtime, ctx.cwd);
@@ -44,7 +45,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
-  let closedHome = '';
+  let closedHome = '', held = '';
   const refusedReads = new Set<string>();
   const refusedHosts = new Set<string>();
   // The session a running command belongs to: where a question about it goes.
@@ -161,8 +162,10 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
       const config = effectivePolicy(ctx.cwd);
-      // What appeared in the home folder since the last listing is closed too.
-      if (homeContentRules(config, allowances, ctx.cwd).rules.join('\0') !== closedHome) {
+      // What appeared in the home folder since the last listing is closed too,
+      // and a folder that got a closed file since is held in place.
+      if (homeContentRules(config, allowances, ctx.cwd).rules.join('\0') !== closedHome ||
+          (event.toolName === 'bash' && heldState(config, allowances, ctx.cwd) !== held)) {
         await refresh(ctx);
         requireSandbox();
       }

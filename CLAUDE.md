@@ -114,6 +114,8 @@ Sandbox runtime
   (`lib/sandbox-patch.mjs`). Never loosen the hash check; review on a bump.
 - A folder allowed for writing is protected like the project (`addedFolders`):
   git, `.env`, `.pi`, `.agents`. A `.git` never ends the search for repositories.
+- macOS: folders with a closed file are pinned (`foldersWithSecrets`), terminals and
+  other processes are closed (`TERMINALS`, the patch). Keep all three.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
 - Commands get a temp folder Pion makes (`commandTempFolder`,

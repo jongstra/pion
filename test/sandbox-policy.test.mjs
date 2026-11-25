@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, insideRoots, writeRoots } from '../lib/sandbox-policy.mjs';
+import { dirname, join } from 'node:path';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, insideRoots, writeRoots } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
@@ -142,7 +142,7 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/.env')), 'and .env is also denied at any depth');
-    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/commondir', '.git/config', '.git/hooks', '.pi'], 'no expansion off Linux');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/commondir', '.git/config', '.git/config.worktree', '.git/hooks', '.pi', 'apps/web/.pion-pin', 'deep/x/.pion-pin'], 'no expansion off Linux: the folders are held instead');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
@@ -174,7 +174,7 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
 test('git protections cover hooks and config of the project repository on both platforms', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-')));
   try {
-    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config'), join(root, '.git/commondir')],
+    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config'), join(root, '.git/config.worktree'), join(root, '.git/commondir')],
       'macOS denies them before a repository exists');
     assert.deepEqual(gitProtections(root, 'linux'), [], 'Linux: no repository, nothing to mount');
 
@@ -184,7 +184,7 @@ test('git protections cover hooks and config of the project repository on both p
       '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort();
     assert.deepEqual([...gitProtections(root, 'linux')].sort(), expected);
     // `commondir` sends git to another folder for its config: macOS denies it before there is one.
-    const missing = ['.git/commondir', '.git/modules/sub/commondir'].map(p => join(root, p));
+    const missing = ['commondir', 'config.worktree'].flatMap(name => ['.git/' + name, '.git/modules/sub/' + name]).map(p => join(root, p));
     assert.deepEqual([...gitProtections(root, 'darwin')].sort(), [...expected, ...missing].sort());
     for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) writeFileSync(path, '');
     for (const platform of /** @type {const} */ (['linux', 'darwin'])) {
@@ -243,7 +243,7 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
       assert.ok(rules([join(home, 'Projects')], platform).filesystem.denyWrite.includes(join(home, 'Projects/.hidden/.git/config')));
     }
     const mac = rules([lib]).filesystem;
-    for (const name of ['.git/commondir', '.env', '**/.env', '**/.env.*', '.pi', '.agents']) assert.ok(mac.denyWrite.includes(join(lib, name)), name);
+    for (const name of ['.git/commondir', '.git/config.worktree', '.env', '**/.env', '**/.env.*', '.pi', '.agents']) assert.ok(mac.denyWrite.includes(join(lib, name)), name);
     // Linux leaves no placeholder for what is not there, and closes what is.
     assert.ok(!rules([lib], 'linux').filesystem.denyWrite.some(path => ['.env', '.pi', '.agents'].includes(path.slice(lib.length + 1))));
     writeFileSync(join(lib, '.env'), 'x');
@@ -288,6 +288,52 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
     if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+// A rule for `.env` at any depth closes the file where it lies. On macOS a
+// command could move the folder to /tmp and read it there.
+test('macOS holds folders with closed files in place, and closes more when it cannot list them all', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-held-')));
+  try {
+    for (const file of ['apps/web/.env', 'apps/web/deep/.env.local', 'certs/server.key', 'only/.env.example', 'plain/a.txt', 'node_modules/x/.env']) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), 'x');
+    }
+    const none = { domains: [], readPaths: [], writePaths: [] };
+    const mac = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin' }).filesystem;
+    for (const folder of ['apps/web', 'apps/web/deep', 'certs']) assert.ok(mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
+    for (const folder of ['only', 'plain', 'node_modules/x']) assert.ok(!mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
+    assert.ok(!mac.denyRead.some(path => /^\/(?:private\/)?tmp\/\*\*/.test(path)), 'temp folders stay usable');
+    for (const terminal of ['/dev/tty*', '/dev/pty*', '/dev/cu.*']) assert.ok(mac.denyRead.includes(terminal), terminal);
+    const linux = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'linux' }).filesystem;
+    assert.ok(!linux.denyRead.some(path => path.startsWith('/dev/')) && !linux.denyWrite.some(path => path.endsWith('.pion-pin')));
+
+    // A folder that gets such a file later changes the state, so the rules are built again.
+    const before = heldState(effectivePolicy(root), none, root, 'darwin');
+    assert.equal(before, heldState(effectivePolicy(root), none, root, 'darwin'));
+    writeFileSync(join(root, 'plain/.env'), 'x');
+    assert.notEqual(before, heldState(effectivePolicy(root), none, root, 'darwin'));
+    assert.equal(heldState(effectivePolicy(root), none, root, 'linux'), '');
+    // An added folder too.
+    const other = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-held-other-')));
+    mkdirSync(join(other, 'sub'));
+    writeFileSync(join(other, 'sub/.env'), 'x');
+    assert.ok(buildRuntimeConfig(effectivePolicy(root), { ...none, writePaths: [other] }, root, { platform: 'darwin' }).filesystem.denyWrite.includes(join(other, 'sub/.pion-pin')));
+    rmSync(other, { recursive: true });
+
+    // The search fails, ends early or finds too many folders: closed elsewhere as well.
+    const rules = [join(root, '**/.env')];
+    assert.equal(foldersWithSecrets(rules).complete, true);
+    assert.equal(foldersWithSecrets(rules, { rg: join(root, 'no-such-rg') }).complete, false);
+    for (let i = 0; i < 301; i++) { mkdirSync(join(root, `many/m${i}`), { recursive: true }); writeFileSync(join(root, `many/m${i}/.env`), 'x'); }
+    assert.equal(foldersWithSecrets(rules).complete, false);
+    /** @type {string[]} */ const notices = [];
+    const full = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin', onNotice: m => notices.push(m) }).filesystem;
+    for (const list of [full.denyRead, full.denyWrite]) {
+      for (const name of ['**/.env', '**/.env.*']) assert.ok(list.some(path => /^\/(?:private\/)?tmp\//.test(path) && path.endsWith('/tmp/' + name)), name);
+    }
+    assert.equal(notices.filter(notice => /too many folders/.test(notice)).length, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('local ports reach the runtime only when granted, and never in closed mode', () => {
