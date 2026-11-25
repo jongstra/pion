@@ -68,3 +68,23 @@ test('only the known places start a process', () => {
   assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'extensions/context.ts',
     'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/sandbox-policy.mjs']);
 });
+
+// "Does this path lie in that folder" was written out in sixteen places, and
+// the copies drifted: some forgot that `/` holds everything, one left out the
+// folder itself under the same name. Use isWithin, or insideRoots for rules
+// with a `*`.
+test('only paths.mjs spells out whether a path lies in a folder', () => {
+  assert.deepEqual(using(/\.startsWith\((?:[^()]*\+\s*['"`]\/['"`]|`\$\{[^}]+\}\/`)\)|\.endsWith\(['"`]\/['"`]\)\s*\?/), ['lib/paths.mjs']);
+});
+
+// Only "nothing is there" lets a protection be left out; every other error
+// closes the folder whole. Which errors say so is decided once: gone, present.
+test('only paths.mjs decides which errors say that nothing is there', () => {
+  // sandbox-files.mjs names the code to pass on what a command reported.
+  assert.deepEqual(using(/ENOTDIR/), ['lib/paths.mjs', 'lib/sandbox-files.mjs']);
+});
+
+// Open for writing in every profile, and skipped where folders are added.
+test('the temp folders are named in one place', () => {
+  assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);
+});

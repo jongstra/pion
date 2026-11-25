@@ -2,10 +2,10 @@ import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } fr
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/policy.mjs';
-import { normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
+import { insideRoots, isWithin, normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, insideRoots, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, canonicalRule, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
@@ -236,7 +236,7 @@ export default function (pi: ExtensionAPI) {
           for (const named of pathsInCommand(String(event.input.command), homedir(), ctx.cwd)) {
             let target: string | undefined;
             try { target = protectedTarget(onDisk(resolveToolPath(named, ctx.cwd)), denies, isFolder); } catch { continue; }
-            if (!target || granted.some(folder => target === folder || target!.startsWith(folder + '/'))) continue;
+            if (!target || granted.some(folder => isWithin(target!, folder))) continue;
             const failure = await grant('read', target, ctx, HOME_CONTENT_REASON);
             if (failure) throw new Error(failure);
             granted.push(target);
@@ -264,7 +264,7 @@ export default function (pi: ExtensionAPI) {
       // One question per command: the next run shows what is still missing. A
       // no counts for the whole closed entry, and after three Pion stops
       // offering: the output is the agent's to write.
-      const entry = (folder: string) => denies.find(denied => folder === denied || folder.startsWith(denied + '/')) ?? folder;
+      const entry = (folder: string) => denies.find(denied => isWithin(folder, denied)) ?? folder;
       if (refusedReads.size >= 3) return;
       const target = blockedHomeReads(output, homedir(), ctx.cwd, denies, real, isFolder).find(folder => !refusedReads.has(entry(folder)));
       if (!target) return;

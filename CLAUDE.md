@@ -144,6 +144,8 @@ Other
   `audit.log`: the agent chooses how many there are.
 - Hosts are compared under one name (`canonicalHost`, `lib/address.mjs`).
   What pi prints beside its screen is filtered in the preload.
+- "Lies in this folder" and "nothing is there" are each spelled once, in
+  `lib/paths.mjs` (`isWithin`, `insideRoots`, `gone`, `present`). Look there first.
 
 ## Verifying changes
 
@@ -153,7 +155,7 @@ Other
 - Launcher: `test/launcher.test.mjs` and `test/launcher-marker.test.mjs`, with
   a stub pi.
 - The structural rules above (extension order, one editor owner, one file
-  authorizer, who may start a process) are checked by
+  authorizer, who may start a process, one spelling of the path helpers) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

@@ -99,6 +99,13 @@ test('a home folder that is the whole system is not closed, and Pion says so', (
   assert.equal(notices.length, 1);
 });
 
+// A decision, not an accident: `/` holds the home folder like any folder around it.
+test('a project or grant of / leaves nothing in the home folder to close, as one of the home folder does', () => {
+  const list = () => [{ name: 'Documents', link: false }];
+  for (const keep of ['/', '/home', '/home/u']) assert.deepEqual(homeContentDenies({ home: '/home/u', keep: [keep], list }), [], keep);
+  assert.deepEqual(homeContentDenies({ home: '/home/u', keep: ['/srv/app'], list }), ['/home/u/Documents']);
+});
+
 test('names that a sandbox profile cannot spell are reported on macOS', () => {
   const tree = { [home]: ['a\x01b', 'c\x1bd', 'e\tf', 'g\ufffdh'] };
   /** @type {string[]} */ const notices = [];

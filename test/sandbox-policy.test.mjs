@@ -4,11 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, insideRoots, writeRoots } from '../lib/sandbox-policy.mjs';
+import { matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
-import { leadsOut, projectStatePath } from '../lib/paths.mjs';
+import { insideRoots, isWithin, leadsOut, projectStatePath } from '../lib/paths.mjs';
 import { promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -974,4 +974,9 @@ test('linked dotfiles and tools stay readable; a link in a writable place opens 
     for (const [name, value] of Object.entries(prior)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('a folder holds itself and what lies in it; `/` holds everything, and a longer name is another folder', () => {
+  const lies = [['/a/b', '/a'], ['/a', '/a'], ['/a', '/'], ['/', '/'], ['/ab', '/a'], ['/', '/a'], ['/a', '/a/b']];
+  assert.deepEqual(lies.map(([path, root]) => isWithin(path, root)), [true, true, true, true, false, false, false]);
 });

@@ -123,6 +123,13 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
+- **One spelling of "does this path lie in that folder"**: `isWithin` in
+  `lib/paths.mjs`, and `insideRoots` for rules with a `*`. Sixteen hand-written
+  copies had drifted: some did not know that `/` holds everything, one left out
+  the folder itself. Where the folder itself must not count, say `path !== root`
+  first. The same for "nothing is there" (`gone`, `present`), the start of a
+  rule with a `*` (`fixedPart`) and the temp folders (`TEMP_FOLDERS`,
+  profiles.mjs). Before writing such a helper, look in paths.mjs.
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
@@ -288,9 +295,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `.` does not match a line break, and the file was not even found.
 - **What cannot be listed or read is closed whole, never skipped.** Every list
   above is made at one moment, and a command decides what is readable then:
-  `chmod 000 x`, the list is made without `x`, `chmod 755 x`. So in
-  sandbox-policy.mjs only ENOENT and ENOTDIR mean "nothing there" (`gone`,
-  `present`; never `existsSync`, which says no to every error). Anything else
+  `chmod 000 x`, the list is made without `x`, `chmod 755 x`. So only ENOENT
+  and ENOTDIR mean "nothing there" (`gone`, `present` in paths.mjs; never
+  `existsSync`, which says no to every error). Anything else
   becomes a write deny of the folder itself, with a notice that names it:
   `gitProtections` (`.git`, its `worktrees`, the git folder a `.git` file names),
   `repositoriesIn` and `existingMatches` (ripgrep without `--no-messages`: it
