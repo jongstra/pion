@@ -195,3 +195,13 @@ test('closed entries that share a beginning become one rule, which never covers 
   const many = Array.from({ length: 1900 }, (_, i) => `neighbour-${i}`);
   assert.equal(group(many, ['neighbour-x']).length, 10);
 });
+
+test('a message that says something stays open is marked as such, so that it is shown first', () => {
+  /** @type {(boolean | undefined)[]} */ const marks = [];
+  /** @type {import('../lib/display.mjs').Notice} */
+  const onNotice = (_message, staysOpen) => { marks.push(staysOpen); };
+  homeContentDenies({ home: '/', keep: ['/srv/app'], list: () => [], onNotice });
+  homeContentDenies({ home: '/home/u', keep: ['/srv/app'], list: () => [{ name: 'a*b', link: false }], onNotice });
+  homeContentDenies({ home: '/home/u', keep: ['/srv/app'], limit: 1, list: () => [{ name: 'one', link: false }, { name: 'two', link: false }], onNotice });
+  assert.deepEqual(marks, [true, true, true]);
+});

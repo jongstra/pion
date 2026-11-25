@@ -222,3 +222,17 @@ test('messages of a refresh come once, and a few at a time', { skip: skip || (pr
     assert.ok(looks.every(look => sameLook(look, looks[0])), 'the same folders are the same look');
   } finally { for (const dir of odd) { chmodSync(dir, 0o755); rmSync(dir, { recursive: true }); } }
 });
+
+test('/project-add saves nothing into a profile that does not parse, and says so', { skip }, async () => {
+  const file = projectStatePath(cwd, 'sandbox.json'), before = readFileSync(file, 'utf8'), broken = before.replace(/\}\s*$/, ',}');
+  const folder = join(home, 'Projects/unsaved');
+  mkdirSync(folder);
+  writeFileSync(file, broken);
+  try {
+    answer = true;
+    assert.match(await run('project-add', folder), /sandbox\.json does not parse, so nothing was saved to it/);
+    assert.equal(asked.length, 1, 'the question was put');
+    assert.equal(readFileSync(file, 'utf8'), broken, 'as it was left');
+  } finally { writeFileSync(file, before); }
+  assert.ok(!list().some(({ path }) => path === folder), 'not on the list either');
+});

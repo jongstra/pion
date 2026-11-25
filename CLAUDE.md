@@ -67,6 +67,8 @@ Authorization
   link really leads (`lib/context-files.mjs`, the runtime preload).
 - Everything pi draws passes the terminal filter (`lib/terminal-output.mjs`). A
   path or host in a question goes through `shown()` (`lib/display.mjs`).
+- A notice that says something stays open is raised with `onNotice(message, true)`:
+  those are shown first, and never left out for one about a closed folder.
 - `lib/sandbox-exec.mjs` is the only agent subprocess entry point.
   `lib/sandbox-state.mjs` owns the manager, readiness and all session
   allowances; never set ready just to run the startup probe.

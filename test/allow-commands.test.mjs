@@ -189,3 +189,15 @@ test('/revoke takes one exception back, by name or from a list', { skip }, async
   symlinkSync(docs, `${other}x`);
   assert.match(await run('revoke', `${other}x`), /Removed write/);
 });
+
+test('nothing is saved into a profile that does not parse: the grant is refused, and the file named', { skip }, async () => {
+  const file = projectStatePath(cwd, 'sandbox.json'), before = readFileSync(file, 'utf8'), broken = before.replace(/\}\s*$/, ',}');
+  writeFileSync(file, broken);
+  try {
+    assert.match(await runWith(['Allow for this project'], 'allow', 'broken.example'), /sandbox\.json does not parse, so nothing was saved to it/);
+    // Local ports can only be granted on macOS: elsewhere the refusal comes before the question.
+    assert.match(await runWith(['Allow for this project'], 'allow', 'local'), process.platform === 'darwin' ? /sandbox\.json does not parse/ : /cannot be granted on this platform/);
+    assert.equal(readFileSync(file, 'utf8'), broken, 'as it was left');
+    assert.ok(!sandboxState.allowances.domains.includes('broken.example') && !sandboxState.allowances.localPorts, 'nor for the session instead');
+  } finally { writeFileSync(file, before); }
+});

@@ -11,7 +11,7 @@ import { projectRepositories } from '../lib/git-protections.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { commandHostNeeds, promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, canonicalRule, ipLiteral } from '../lib/address.mjs';
-import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs';
+import { cannotBeShown, fewNotices, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
@@ -49,14 +49,12 @@ export default function (pi: ExtensionAPI) {
       const config = effectivePolicy(ctx.cwd);
       // One look, and the rules from it: what appears after it is seen at the next tool call.
       observed = observe(config, allowances, ctx.cwd);
-      const notices = new Set<string>();
-      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { observed, repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string) => { notices.add(message); } });
-      // Once each, and a few at a time: a command can bring about hundreds
-      // before every next one, and bury the one that matters.
+      const notices = new Set<string>(), staysOpen = new Set<string>();
+      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { observed, repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string, open?: boolean) => { notices.add(message); if (open) staysOpen.add(message); } });
+      // Once each, and a few at a time, with what stays open first (fewNotices).
       const fresh = [...notices].filter(message => !noticed.has(message));
       for (const message of fresh) noticed.add(message);
-      for (const message of fresh.slice(0, MAX_NOTICES)) ctx.ui.notify(visible(message), 'warning');
-      if (fresh.length > MAX_NOTICES) ctx.ui.notify(`Pion: ${fresh.length - MAX_NOTICES} more messages like these. Every folder they are about is closed to commands.`, 'warning');
+      for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(visible(message), 'warning');
       await startSandbox(runtime, ctx.cwd);
       ctx.ui.setStatus('sandbox', 'sandbox on');
       watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];

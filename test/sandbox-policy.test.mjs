@@ -1021,11 +1021,11 @@ test('the rules take the home folder and the held folders from the look they are
       assert.deepEqual(buildRuntimeConfig(config, none, root, { platform, observed }), buildRuntimeConfig(config, none, root, { platform }), platform);
       // What the look says is what the rules say, and its messages are passed on.
       /** @type {string[]} */ const notices = [];
-      const marked = { ...observed, home: { ...observed.home, rules: ['/marked/home'] }, held: { ...observed.held, folders: ['/marked/held'] }, notices: ['seen at the look'] };
-      const { denyRead, denyWrite } = buildRuntimeConfig(config, none, root, { platform, observed: marked, onNotice: m => notices.push(m) }).filesystem;
+      const marked = { ...observed, home: { ...observed.home, rules: ['/marked/home'] }, held: { ...observed.held, folders: ['/marked/held'] }, notices: ['seen at the look', 'left open'], staysOpen: ['left open'] };
+      const { denyRead, denyWrite } = buildRuntimeConfig(config, none, root, { platform, observed: marked, onNotice: (message, staysOpen) => notices.push(`${message}: ${Boolean(staysOpen)}`) }).filesystem;
       assert.ok(denyRead.includes('/marked/home'), platform);
       assert.equal(denyWrite.includes('/marked/held/.pion-pin'), platform === 'darwin', platform);
-      assert.ok(notices.includes('seen at the look'), platform);
+      assert.deepEqual(notices.slice(0, 2), ['seen at the look: false', 'left open: true'], `${platform}: with what they say about staying open`);
       // A later look is the same until something a command can change has changed.
       assert.ok(sameLook(observe(config, none, root, platform), observed), platform);
       assert.ok(!sameLook({ home: marked.home }, observed) && sameLook({ home: observed.home }, observed), platform);

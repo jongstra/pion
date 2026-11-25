@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripVTControlCharacters } from 'node:util';
-import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs';
+import { cannotBeShown, fewNotices, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { ExtensionSelectorComponent } from '../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/extension-selector.js';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 
@@ -30,4 +30,18 @@ test('a long value never starts a screen line that reads like the question', () 
 test('host names: DNS names, addresses and wildcard rules only', () => {
   for (const host of ['example.org', 'a.b-c.example', 'xn--bcher-kva.example', 'localhost', '127.0.0.1', '::1', '[fe80::1]', '*.example.org', '*', 'my_host.local', 'a']) assert.equal(isHostSyntax(host), true, host);
   for (const host of ['', 'a b', 'a\nb', 'ex\u0430mple.org', 'a\x1b[1A', '-a.example', 'a-', '*.', 'a*b', 'a/b', 'a@b', 'a?b', `${'a'.repeat(254)}`, 'a..\u202e', 'a.example\n']) assert.equal(isHostSyntax(host), false, JSON.stringify(host));
+});
+
+test('of many messages a few are shown: what stays open first, and the last line says the truth about the rest', () => {
+  const closed = Array.from({ length: 10 }, (_, at) => `closed ${at}`), open = ['open a', 'open b'];
+  // Few enough: all of them, what stays open first, the others in their order.
+  assert.deepEqual(fewNotices(['closed 0', 'open a', 'closed 1'], new Set(open), 8), ['open a', 'closed 0', 'closed 1']);
+  // Too many: what stays open is never the one left out for a closed folder.
+  const some = fewNotices([...closed, ...open], new Set(open), 8);
+  assert.deepEqual(some.slice(0, 3), ['open a', 'open b', 'closed 0']);
+  assert.equal(some.length, 9);
+  assert.equal(some.at(-1), 'Pion: 4 more messages like these. Every folder they are about is closed to commands.');
+  // More that stay open than fit: the last line does not say that all is closed.
+  const many = Array.from({ length: 10 }, (_, at) => `open ${at}`);
+  assert.equal(fewNotices([...closed, ...many], new Set(many), 8).at(-1), 'Pion: 12 more messages like these. 2 of them say that something is not closed to commands.');
 });

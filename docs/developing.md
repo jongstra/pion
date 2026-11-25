@@ -194,6 +194,14 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   the file named, and taking one back changes nothing. Before, a grant wrote
   over it in silence. (`pion.json` and `folders.json` hold nothing a user edits
   by hand, and are read with `readJson`.)
+- **A message that says something stays open is never left out for one about
+  a closed folder.** A refresh shows eight messages at most, because a command
+  can bring about hundreds. Whoever raises a message says whether it is about
+  something that is NOT closed to commands (`onNotice(message, true)`:
+  home-content.mjs, secret-files.mjs, an unspellable repository). `fewNotices`
+  (display.mjs) puts those first, and its last line says the truth about what
+  it left out. Before, that line said "every folder they are about is closed"
+  whatever was left out.
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
