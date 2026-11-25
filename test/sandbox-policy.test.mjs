@@ -1010,7 +1010,7 @@ test('a host named in a command needs a domain grant, local ports or nothing, or
   assert.deepEqual([await needs('10.0.0.5', open), await needs('169.254.169.254', open)], ['nothing', 'refusal']);
 });
 
-test('the rules are made from the look they are given, and from nothing else that a look finds', () => {
+test('the rules take the home folder and the held folders from the look they are given', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-look-')));
   try {
     mkdirSync(join(root, 'app'));

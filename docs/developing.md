@@ -123,13 +123,19 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
-- **One spelling of "does this path lie in that folder"**: `isWithin` in
-  `lib/paths.mjs`, and `insideRoots` for rules with a `*`. Sixteen hand-written
-  copies had drifted: some did not know that `/` holds everything, one left out
-  the folder itself. Where the folder itself must not count, say `path !== root`
-  first. The same for "nothing is there" (`gone`, `present`), the start of a
-  rule with a `*` (`fixedPart`) and the temp folders (`TEMP_FOLDERS`,
-  profiles.mjs). Before writing such a helper, look in paths.mjs.
+- **"Does this path lie in that folder" is `isWithin`** in `lib/paths.mjs`, and
+  `insideRoots` for rules with a `*`. Seventeen hand-written copies had
+  drifted: some did not know that `/` holds everything, one left out the folder
+  itself. Where the folder itself must not count, say `path !== root` first.
+  The same for "nothing is there" (`gone`, `present`), the start of a rule with
+  a `*` (`fixedPart`) and the temp folders (`TEMP_FOLDERS`, profiles.mjs).
+  Before writing such a helper, look in paths.mjs. The test sees the usual
+  spelling only (starts with the folder and a slash). A check through
+  `relative()` (search.mjs, nested-repositories.mjs), or one error told apart
+  for another reason (home-content.mjs, context-files.mjs), is not a copy.
+  Since `/` holds everything, a grant of `/` leaves no home content hidden,
+  like one of the home folder: the question says so (`opensHome`,
+  permissions.mjs, asked of `homeContentRules` itself).
 - **One place adds the session's domains to the policy's**: `allowedDomains`
   (sandbox-policy.mjs), for the shell, the web tools and what the user is shown.
   Written out per caller, as it was in seven places, the next one forgets that
@@ -144,17 +150,21 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   session's allowances or knows which list holds which kind: `/sandbox-revoke`
   and `/revoke` each had their own way to take one back, and the mapping was
   written out four times. A command keeps its own words and its own audit line.
-- **The rules are made from one look at the disk.** `observe` (sandbox-policy.mjs)
-  looks at what a command can change between two tool calls: where commands
-  may write, which folders hold a closed file (macOS) and what lies in the home
-  folder. `buildRuntimeConfig` makes the rules from that look, sandbox.ts keeps
-  it, and before the next tool call `sameLook` compares a later look with it
-  (`lookBefore`: all of it before a command on macOS, else the home folder
-  alone). Before, two strings were kept beside the rules and had to say what
-  the rules were made from; nothing held them to it. The search for closed files
-  ran twice per refresh, the home folder was listed up to three times per
-  command, and one string counted folders that the rules left out. What a look
-  finds is passed along (`Observed`, `Dangling`), never kept in the module.
+- **What is compared between tool calls comes from the look the rules were
+  made from.** `observe` (sandbox-policy.mjs) looks once at where commands may
+  write, which folders hold a closed file (macOS) and what lies in the home
+  folder. `buildRuntimeConfig` makes the rules from that look, and still reads
+  the rest itself (git protections, the files a rule matches on Linux).
+  sandbox.ts keeps the look, and before the next tool call `sameLook` compares
+  a later one with it in two things, the same two as before: the home folder,
+  and the held folders (`lookBefore`: both before a command on macOS, else the
+  home folder alone). Everything else waits for the next refresh. Before, those
+  two were strings kept beside the rules, and nothing held them to what the
+  rules were made from: the search for closed files ran twice per refresh, the
+  home folder was listed up to three times per command, and one string counted
+  folders that the rules left out. What a look finds is passed along
+  (`Observed`, `Dangling`), never kept in the module; the list of links to
+  nowhere is always passed, or Linux would keep such a link in its rules.
 - **The sandbox rules are split by what they are about.** `sandbox-policy.mjs`
   puts the rules together; which git paths to close is in `git-protections.mjs`,
   which files a rule with a wildcard matches (ripgrep) in `secret-files.mjs`,
@@ -162,23 +172,28 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   sandbox-policy.mjs. `writeRoots` stays in sandbox-policy.mjs, not beside
   `effectiveWriteRoots` in write-roots.mjs: that module loads sandbox-state.mjs,
   which checks the engine's patch when it loads, and the doctor must work when
-  that check fails. No source file is larger than 40 KB (sandbox-policy.mjs was
-  50 KB, with six things in it): past that, split it by what it is about, or
-  raise the number in the test and say why.
+  that check fails.
 - **A refusal says who it is from.** `grant` (sandbox.ts) resolves to nothing,
   or to a `Refusal` (sandbox-state.mjs): the reason, and `byUser` when a person
   declined, cancelled or let the question time out. Only that is remembered for
   the session (`refusedHosts`, `refusedReads`). Before, the result was a string
   and the caller guessed from the session (a UI, not closed mode): a host name
   that is not valid was remembered as declined, and came back with the advice to
-  use /sandbox-allow, which refuses it too. How a secret-file allowance is keyed
-  (`tool:file`) is written out in exceptions.mjs only (`secretKey`, `secretParts`).
-- **A saved profile is brought up to date in one way**: `materializeProfile`
-  (mode.mjs), for a project's profile (`applyMode`) and the global one (the
-  launcher). It reads the file once (`readJsonChecked`, which also says whether
-  the file was there and did not parse) and writes only when something changes.
-  The caller says that a file was rebuilt. What Pion tells the agent below a
-  tool's result is written in one place too (`withNote`, sandbox.ts).
+  use /sandbox-allow, which refuses it too. A folder that a rule refuses is
+  no question, so the offer after a command goes on to the next folder in the
+  output: left at the first, it would stand in the way of the others for good.
+  A cache folder is not offered again after any refusal. How a secret-file
+  allowance is keyed (`tool:file`) is written out in exceptions.mjs only
+  (`secretKey`, `secretParts`).
+- **A saved profile is rebuilt in one way**: `materializeProfile` (mode.mjs),
+  for a project's profile (`applyMode`) and the global one (the launcher). It
+  reads the file once (`readJsonChecked`, which also says whether the file was
+  there and did not parse) and writes only when something changes. The caller
+  says that a file was rebuilt. exceptions.mjs changes one entry in such a
+  file, and never in one that does not parse: a grant into it is refused with
+  the file named, and taking one back changes nothing. Before, a grant wrote
+  over it in silence. (`pion.json` and `folders.json` hold nothing a user edits
+  by hand, and are read with `readJson`.)
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
@@ -336,7 +351,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
-  bash call (`observe`; 20 ms here, 150 ms with 100,000 files, 90,000 of them in
+  bash call (the search in `observe`; 20 ms here, 150 ms with 100,000 files, 90,000 of them in
   node_modules). node_modules and folders called `.git` are searched too
   (`everywhere`): a package with a `.env` or a test key moves like any other
   folder. ripgrep is then asked for the names only, which keeps it at that. An

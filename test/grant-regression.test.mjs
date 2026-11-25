@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { realpathSync, mkdtempSync, rmSync } from 'node:fs';
+import { realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { effectivePolicy } from '../lib/policy.mjs';
-import { addException, removeException, saveGrant, revokeGrant, userExceptions } from '../lib/exceptions.mjs';
+import { addException, removeException, saveGrant, revokeGrant, setLocalPorts, userExceptions } from '../lib/exceptions.mjs';
 import { applyMode } from '../lib/mode.mjs';
 import { buildRuntimeConfig } from '../lib/sandbox-policy.mjs';
 import { formatPermissions } from '../lib/permissions.mjs';
@@ -80,6 +80,29 @@ test('an exception is added, listed and taken back the same way, in memory and s
     for (const one of all) removeException(root, allowances, one);
     assert.deepEqual(userExceptions(root, allowances), []);
     assert.deepEqual(allowances, { domains: [], readPaths: [], writePaths: [], secretPaths: [], localPorts: false });
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a saved profile that does not parse is never written over: a grant into it is refused', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-broken-profile-')));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
+  try {
+    const file = projectStatePath(root, 'sandbox.json'), broken = '{"network": {"allowedDomains": ["mine.example",]}}\n';
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, broken);
+    assert.throws(() => saveGrant(root, 'project', 'domain', 'new.example'), /sandbox\.json does not parse, so nothing was saved to it/);
+    assert.throws(() => setLocalPorts(root, true), /does not parse/);
+    // Taking something back changes nothing: as it is, the file grants nothing.
+    revokeGrant(root, 'project', 'domain', 'mine.example');
+    setLocalPorts(root, false);
+    assert.equal(readFileSync(file, 'utf8'), broken, 'as the user left it');
+    // Another file is not held up by it.
+    saveGrant(root, 'global', 'domain', 'new.example');
+    assert.ok(effectivePolicy(root).network.deniedDomains.length === 0 && readJson(join(root, 'agent/sandbox.json'), {}).network.allowedDomains.includes('new.example'));
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
     rmSync(root, { recursive: true, force: true });

@@ -122,7 +122,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (kind === 'domain' && target === '*' && config.mode !== 'open') return notGiven('Allowing all domains requires /mode open and its confirmation.');
     if (!ctx.hasUI) return notGiven(`Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`);
-    const choice = await promptPermission(pi, ctx, kind, target, reason);
+    const choice = await promptPermission(pi, ctx, kind, target, reason, allowances);
     if (choice.action === 'abort') audit(ctx.cwd, 'declined', { kind, target });
     if (choice.action === 'abort') return notGiven(`Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`, true);
     // A broad human grant never removes a deny; the runtime checks denies first.
@@ -130,7 +130,9 @@ export default function (pi: ExtensionAPI) {
     if (kind === 'domain' && value === '*' && config.mode !== 'open') {
       return notGiven('Allowing all domains requires /mode open and its confirmation. No exception was added.');
     }
-    addException(ctx.cwd, allowances, { scope: choice.action, kind, value });
+    // Not into a profile that does not parse: exceptions.mjs refuses that, and names the file.
+    try { addException(ctx.cwd, allowances, { scope: choice.action, kind, value }); }
+    catch (error) { return notGiven(error instanceof Error ? error.message : String(error)); }
     audit(ctx.cwd, 'grant', { kind, target: value, scope: choice.action });
     await refresh(ctx);
     ctx.ui.notify(`Allowed ${kind}: ${visible(value)}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
@@ -146,9 +148,13 @@ export default function (pi: ExtensionAPI) {
     if (localPortsAllowed(config, allowances)) return undefined;
     if (!ctx.hasUI) return notGiven('Permission required for local ports, but no interactive UI is available. Run Pion interactively and use /sandbox-allow local, then retry.');
     const choice = await promptLocalPorts(pi, ctx, why);
-    audit(ctx.cwd, choice === 'abort' ? 'declined' : 'grant', { kind: 'local', scope: choice === 'abort' ? undefined : choice });
-    if (choice === 'abort') return notGiven('Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.', true);
-    addException(ctx.cwd, allowances, { scope: choice, kind: 'local', value: 'local' });
+    if (choice === 'abort') {
+      audit(ctx.cwd, 'declined', { kind: 'local', scope: undefined });
+      return notGiven('Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.', true);
+    }
+    try { addException(ctx.cwd, allowances, { scope: choice, kind: 'local', value: 'local' }); }
+    catch (error) { return notGiven(error instanceof Error ? error.message : String(error)); }
+    audit(ctx.cwd, 'grant', { kind: 'local', scope: choice });
     await refresh(ctx);
     ctx.ui.notify(`Allowed local ports for ${choice === 'project' ? permissionScopes.project : permissionScopes.session}.\nRemove with /sandbox-revoke ${choice} local`, 'info');
     return undefined;
@@ -254,9 +260,15 @@ export default function (pi: ExtensionAPI) {
       // offering: the output is the agent's to write.
       const entry = (folder: string) => denies.find(denied => isWithin(folder, denied)) ?? folder;
       if (refusedReads.size >= 3) return;
-      const target = blockedHomeReads(output, homedir(), ctx.cwd, denies, real, isFolder).find(folder => !refusedReads.has(entry(folder)));
+      let target: string | undefined, failure: Refusal | undefined;
+      for (const folder of blockedHomeReads(output, homedir(), ctx.cwd, denies, real, isFolder).filter(folder => !refusedReads.has(entry(folder)))) {
+        const refusal = await grant('read', folder, ctx, HOME_CONTENT_OUTPUT_REASON);
+        // A rule's no puts no question, so the next folder gets its turn. The agent is told of the first.
+        if (refusal && !refusal.byUser) { target ??= folder; failure ??= refusal; continue; }
+        target = folder; failure = refusal;
+        break;
+      }
       if (!target) return;
-      const failure = await grant('read', target, ctx, HOME_CONTENT_OUTPUT_REASON);
       // Only a person's no is remembered.
       if (failure?.byUser) refusedReads.add(entry(target));
       const text = failure?.reason ?? `the user allowed reading ${visible(target)}. Run the command again.`;
@@ -467,7 +479,8 @@ export default function (pi: ExtensionAPI) {
     // While the question stood, a command may have put a link there.
     const again = checkFolder(path, access, ctx.cwd);
     if ('reason' in again || again.path !== path) { ctx.ui.notify(`${visible(path)} is no longer the folder you were asked about. Nothing was changed.`, 'warning'); return; }
-    addFolder(ctx.cwd, path, access);
+    try { addFolder(ctx.cwd, path, access); }
+    catch (error) { ctx.ui.notify(visible(error instanceof Error ? error.message : String(error)), 'warning'); return; }
     await refresh(ctx);
     ctx.ui.notify(`Added ${visible(path)} (${inWords[access]}).${access === 'read' ? stillAllowed(path, 'read', ctx) : ''}`, 'info');
   } });

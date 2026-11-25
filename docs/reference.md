@@ -509,7 +509,9 @@ entries and the deny lists back, and keeps what you added. Good to know:
 - A value of the wrong shape (`"allowedDomains": "example.com"` instead of a
   list) is dropped. A file that does not parse at all is rebuilt from the
   defaults: your own entries are lost, and the launcher says so. Pion starts
-  either way.
+  either way. In a running session nothing is saved into a file that does not
+  parse: a grant "for this project" or "for all projects" is then refused, and
+  Pion names the file, so that you can repair it first.
 - Saved domains count in restricted and open mode, not in closed mode. A host
   that must be reachable in closed mode belongs in `restrictedDomains` in
   `org-config.json`.
@@ -623,8 +625,9 @@ setting on, a read grant counts for commands as well as for the file tools.
 A program also opens folders its command line does not name, such as a library
 in a neighbouring project. When its error names the closed folder, Pion asks
 afterwards and the agent runs the command again. An error that does not name
-it raises no question, and after three refusals Pion stops offering: grant the
-folder by hand. On Linux a program may see an empty file and report nothing.
+it raises no question, and after three refusals of yours Pion stops offering:
+grant the folder by hand. A folder that cannot be asked about (a rule closes
+it, or its name cannot be shown) is passed over for the next one. On Linux a program may see an empty file and report nothing.
 A git config that includes a file from a closed folder is then read without it.
 
 Limits:
@@ -658,8 +661,9 @@ Limits:
   for a folder on the way to the project that you may not list.
 - When the home folder itself cannot be listed, commands do not run. When it
   is `/` (a container without one), nothing is closed, and Pion says so.
-- Started in the home folder itself, or with a grant for it, Pion has nothing
-  left to close. `/sandbox` says so.
+- Started in the home folder or a folder around it (`/`, `/Users`), or with a
+  grant for one of them, Pion has nothing left to close. The question for
+  such a grant says so, and so does `/sandbox`.
 - It costs a little on each command: about 10 ms on macOS, also with 1,900
   neighbours of the project.
 

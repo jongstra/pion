@@ -40,6 +40,8 @@ Each rule below is one line. **Its reason and details are in
 - `npm run test:as-linux`: the suite with the platform reported as Linux and
   `/tmp` as temp folder. Run it on a Mac before pushing: it catches tests
   that only hold on macOS. Part of `test:release`.
+  Run it after `npm test`, not beside it: under that load the launcher's
+  Ctrl+C test can fail on timing.
 - `npm run adversarial`: real OS sandbox drills; self-skips when nested.
 - `npm run test:release`: must pass on real macOS and Linux before a release.
   `PION_REQUIRE_OS_SANDBOX=1` turns skips into failures.
@@ -77,12 +79,13 @@ Authorization
 - What the user allowed is one model (`lib/exceptions.mjs`): the only place
   that lists, adds or takes back an exception, in the session or saved, and
   that knows how a secret-file allowance is keyed (`secretKey`, `secretParts`).
-- The sandbox rules are made from one look at the disk (`observe`), and the
-  next tool call compares a later look with that one (`sameLook`). Never a
-  list kept beside it, and no state in `lib/sandbox-policy.mjs` between calls.
+- What is compared before each tool call (home content, and on macOS the
+  folders with a closed file) comes from the look the rules were made from
+  (`observe`, `sameLook`), never from a list kept beside it. No state in
+  `lib/sandbox-policy.mjs` between calls; the list of links to nowhere is passed.
 - `lib/sandbox-policy.mjs` puts the rules together. Its parts (`git-protections.mjs`,
   `secret-files.mjs`, `home-content.mjs`) do not import it, and it never leads
-  to `sandbox-state.mjs`: the doctor imports it. No source file over 40 KB.
+  to `sandbox-state.mjs`: the doctor imports it.
 - An extension asks; lib decides what there is to ask (`authorizeFile`,
   `commandHostNeeds` in `lib/permissions.mjs`), where it is tested without a UI.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
@@ -94,8 +97,8 @@ Authorization
 Profiles
 - Profile and org-config input is untrusted, the user's own edits included:
   every list goes through `stringArray`. A file that does not parse is
-  rebuilt and the loss announced, never healed in silence (`materializeProfile`,
-  the one place that rewrites a saved profile).
+  rebuilt and the loss announced, never healed in silence (`materializeProfile`).
+  A grant is never saved into one that does not parse (`lib/exceptions.mjs`).
 - `reconcileSandbox` is monotonic: deny lists never shrink. Two exceptions:
   `retractedDomains` and superseded Pion runtime roots.
 - `~/.context` is agent-readable, never writable. `~/.pion/agent` is neither.
@@ -157,8 +160,9 @@ Other
   `audit.log`: the agent chooses how many there are.
 - Hosts are compared under one name (`canonicalHost`, `lib/address.mjs`).
   What pi prints beside its screen is filtered in the preload.
-- "Lies in this folder" and "nothing is there" are each spelled once, in
-  `lib/paths.mjs` (`isWithin`, `insideRoots`, `gone`, `present`). Look there first.
+- "Lies in this folder" is `isWithin` or `insideRoots`, "nothing is there" is
+  `gone` or `present` (`lib/paths.mjs`): use those, never a copy. `/` holds
+  everything, so a grant of it opens the home folder; its question says so.
 
 ## Verifying changes
 
@@ -170,8 +174,8 @@ Other
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
   domains and of the mode in force, one model of the user's exceptions, one
-  look for the sandbox rules, their split and the size of a file, who a
-  refusal is from, one way to rewrite a profile) are checked by
+  look for the sandbox rules and their split, who a refusal is from, one way
+  to rebuild a profile) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

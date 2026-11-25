@@ -605,11 +605,30 @@ test('with home content protected, a command that names a folder outside the pro
     mkdirSync(join(home, 'Elsewhere', 'sub'));
     assert.equal(await result(`open ${join(home, 'Elsewhere', 'sub', 'b')}: not permitted`), undefined, 'a declined folder is not offered again');
     assert.equal(prompts, 3);
+    // A folder that cannot be put to the user is no question, so it does not
+    // stand in the way of the next one in the output. Not this time, not later.
+    const odd = join(home, 'odd\u202ename');
+    mkdirSync(odd); mkdirSync(join(home, 'Next'));
+    const both = `open ${join(odd, 'a')}: not permitted\nopen ${join(home, 'Next', 'b')}: not permitted`;
+    assert.match((await result(both)).content.at(-1).text, /not approved/);
+    assert.equal(prompts, 4);
+    assert.match(shown, /Allow read: [^\n]*Next\n/);
+    assert.match((await result(both)).content.at(-1).text, /cannot be put to the user/, 'what is left cannot be asked about, and the agent hears why');
+    assert.equal(prompts, 4);
     for (const name of ['Third', 'Fourth', 'Fifth']) {
       mkdirSync(join(home, name));
       await result(`open ${join(home, name, 'x')}: not permitted`);
     }
     assert.equal(prompts, 5);
+
+    // The question says when a path covers the home folder: commands then read everything in it.
+    choice = 'Abort';
+    for (const wide of [home, '/']) {
+      await sandboxState.grant('read', wide, ctx);
+      assert.match(shown, /covers your home folder/, wide);
+    }
+    await sandboxState.grant('read', join(home, 'Later'), ctx);
+    assert.doesNotMatch(shown, /covers your home folder/);
 
     // A grant of the home folder itself leaves nothing to hide, and /sandbox says so.
     sandboxState.allowances.readPaths.push(home);

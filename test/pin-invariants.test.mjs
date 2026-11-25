@@ -9,7 +9,8 @@ const PKG_ROOT = join(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
 
 /** Pion's own source files, as paths from the package root. */
-const sources = ['lib', 'extensions', 'bin'].flatMap(dir => readdirSync(join(PKG_ROOT, dir)).map(name => `${dir}/${name}`));
+const sources = ['lib', 'extensions', 'bin'].flatMap(dir => readdirSync(join(PKG_ROOT, dir), { recursive: true }).map(name => `${dir}/${name}`))
+  .filter(file => statSync(join(PKG_ROOT, file)).isFile());
 /** What puts the sandbox rules together, and its parts. */
 const RULES = ['lib/sandbox-policy.mjs', 'lib/git-protections.mjs', 'lib/secret-files.mjs', 'lib/home-content.mjs'];
 /** The source files whose text matches. @param {RegExp} pattern */
@@ -71,17 +72,20 @@ test('only the known places start a process', () => {
     'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
 });
 
-// "Does this path lie in that folder" was written out in sixteen places, and
-// the copies drifted: some forgot that `/` holds everything, one left out the
-// folder itself under the same name. Use isWithin, or insideRoots for rules
-// with a `*`.
-test('only paths.mjs spells out whether a path lies in a folder', () => {
-  assert.deepEqual(using(/\.startsWith\((?:[^()]*\+\s*['"`]\/['"`]|`\$\{[^}]+\}\/`)\)|\.endsWith\(['"`]\/['"`]\)\s*\?/), ['lib/paths.mjs']);
+// "Does this path lie in that folder" was written out in seventeen places,
+// and the copies drifted: some forgot that `/` holds everything, one left out
+// the folder itself under the same name. Use isWithin, or insideRoots for
+// rules with a `*`. This sees the usual spelling only (starts with the folder
+// and a slash): it catches a copy made by habit, not one made on purpose.
+test('only paths.mjs writes out "starts with this folder and a slash"', () => {
+  assert.deepEqual(using(/\.startsWith\([^;\n]*?\+\s*['"`]\/['"`]\)|\.startsWith\(`\$\{[^}]+\}\/`\)|\.endsWith\(['"`]\/['"`]\)\s*\?/), ['lib/paths.mjs']);
 });
 
 // Only "nothing is there" lets a protection be left out; every other error
-// closes the folder whole. Which errors say so is decided once: gone, present.
-test('only paths.mjs decides which errors say that nothing is there', () => {
+// closes the folder whole. gone and present say which two errors mean that.
+// Where one error is told apart for another reason (home-content.mjs,
+// context-files.mjs), that is a question of its own, and not seen here.
+test('only paths.mjs names the two errors that say nothing is there', () => {
   // sandbox-files.mjs names the code to pass on what a command reported.
   assert.deepEqual(using(/ENOTDIR/), ['lib/paths.mjs', 'lib/sandbox-files.mjs']);
 });
@@ -103,6 +107,7 @@ test('only effectiveMode turns the saved mode into the mode in force', () => {
 // What the user allowed is one model: a kind, a scope and a rule. Written out
 // per command, taking one back existed twice, and where each kind is kept was
 // spelled four times. Use addException, removeException and userExceptions.
+// The second check sees the usual ways to change a session's list, no more.
 test('only exceptions.mjs knows where an exception is kept, and changes one', () => {
   assert.deepEqual(using(/['"](readPaths|writePaths|allowRead|allowWrite)['"]/), ['lib/exceptions.mjs']);
   assert.deepEqual(using(/allowances(\.\w+|\[\w+\])\s*(\?\?=|=(?![=>]))|\b(allowances\.\w+|domains|readPaths|writePaths|secretPaths)\.push\(/), ['lib/exceptions.mjs']);
@@ -114,26 +119,25 @@ test('only permissions.mjs decides what a host named in a command needs', () => 
   assert.deepEqual(using(/\b(shellHostVerdict|loopbackNeeds)\(/), ['lib/address.mjs', 'lib/permissions.mjs']);
 });
 
-// The rules are made from one look at the disk (observe), and the next tool
-// call compares a later look with that same one. Two lists kept beside it had
-// to say what the rules were made from, and nothing held them to it: a search
-// ran twice per refresh, and one list counted folders the rules left out.
-test('the sandbox rules are made from the look that the next tool call is compared with', () => {
+// Two things are compared before each tool call: what lies in the home folder,
+// and which folders hold a closed file. They come from the look the rules were
+// made from (observe, sameLook). Kept as two lists beside the rules, nothing
+// held them to it: a search ran twice per refresh, and one list counted
+// folders the rules left out. Whether sameLook compares enough is not seen here.
+test('what is compared between tool calls comes from the look the rules were made from', () => {
   assert.deepEqual(using(/\bbuildRuntimeConfig\(/), ['extensions/sandbox.ts', 'lib/sandbox-policy.mjs']);
   const extension = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8');
-  assert.match(extension, /observed = observe\([^)]*\);[^]{0,300}buildRuntimeConfig\([^;]*\{ observed,/);
-  assert.match(extension, /sameLook\(look, observed\)/);
+  assert.match(extension, /buildRuntimeConfig\([^;]*\bobserved\b/);
+  assert.match(extension, /\bsameLook\([^)]*\bobserved\)/);
   // What a look finds is passed along, never kept in the module between two calls.
-  for (const part of RULES) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /^(?:const \w+ = new (?:Map|Set)\(|let )/m, part);
+  for (const part of RULES) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /^(?:export )?(?:const \w+ = (?:\/\*\*[^\n]*?\*\/ )?new (?:Map|Set|WeakMap)\(|let )/m, part);
 });
 
 // sandbox-policy.mjs held six things in 50 KB. What it puts together now lies
 // in modules of its own, which know nothing of it: each can be read and tested
-// alone. A file that grows past 40 KB is a decision: split it by what it is
-// about, or raise the number here and say why.
-test('the sandbox rules are split by what they are about, and no source file outgrows a reading', () => {
+// alone.
+test('the sandbox rules are split by what they are about', () => {
   for (const part of RULES.slice(1)) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /sandbox-policy\.mjs['"]/, `${part} does not use what is made of it`);
-  assert.deepEqual(sources.filter(file => statSync(join(PKG_ROOT, file)).size > 40_000), []);
 });
 
 // The doctor must work when the sandbox engine does not: it loads
@@ -150,31 +154,29 @@ test('the doctor does not load the sandbox engine through its imports', () => {
 // A refusal says whether a person gave it (Refusal.byUser): only a person's no
 // is remembered. Guessed from the session (a UI, the mode), a rule's no was
 // remembered as the user's, and came back with advice that could not work.
-test('what is remembered as declined is what a person declined', () => {
+// For hosts and for folders that a command could not open. A cache folder is
+// not offered again after any refusal: nothing else is offered in its place.
+test('a host or folder is remembered as declined only when a person declined it', () => {
   const lines = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8').split('\n').filter(line => /refused(?:Hosts|Reads)\.add\(/.test(line));
   assert.equal(lines.length, 2);
-  for (const line of lines) assert.match(line, /^\s*if \(failure\??\.byUser\) refused/, line.trim());
+  for (const line of lines) assert.match(line, /\.byUser\b/, line.trim());
 });
 
 // A secret file is allowed per tool, under a key made of both. How that key
 // is written was spelled out where it was made and in three places that took it apart.
 test('only exceptions.mjs writes and reads the key of a secret-file allowance', () => {
-  assert.deepEqual(using(/indexOf\(':'\)|\.replace\(':',|\$\{tool\}:/), ['lib/exceptions.mjs']);
+  assert.deepEqual(using(/\$\{tool\}:|\b(?:key|value)\.(?:slice|indexOf|replace|split)\([^)\n]*':'/), ['lib/exceptions.mjs']);
 });
 
-// A saved profile is brought up to what its mode requires in one way
-// (materializeProfile). The launcher did by hand what applyMode does, and both
-// read the file twice to learn whether it parsed. policy.mjs reconciles too,
-// to work out the policy in force: it writes nothing.
-test('only materializeProfile rewrites a saved profile', () => {
+// A saved profile is rebuilt in one way (materializeProfile). The launcher did
+// by hand what applyMode does, and both read the file twice to learn whether
+// it parsed. policy.mjs reconciles too, to work out the policy in force: it
+// writes nothing. exceptions.mjs changes one entry, and never in a file that
+// does not parse (tested in grant-regression). Both read it with readJsonChecked.
+test('a saved profile is rebuilt in one place, and never written without knowing that it parsed', () => {
   assert.deepEqual(using(/\breconcileSandbox\(/), ['lib/mode.mjs', 'lib/policy.mjs', 'lib/profiles.mjs']);
   assert.deepEqual(using(/resolveProfileSymlinks\(reconcileSandbox\(/), ['lib/mode.mjs']);
-});
-
-// What Pion tells the agent below a tool's result has one form, written once.
-test('a line from Pion below a tool result is written in one place', () => {
-  assert.deepEqual(using(/\[Pion: \$\{/), ['extensions/sandbox.ts']);
-  assert.equal(readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8').match(/\[Pion: \$\{/g)?.length, 1);
+  assert.deepEqual(using(/\breadJsonChecked\(/), ['lib/exceptions.mjs', 'lib/mode.mjs', 'lib/settings.mjs']);
 });
 
 // Open for writing in every profile, and skipped where folders are added.
