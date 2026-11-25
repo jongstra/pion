@@ -23,7 +23,7 @@ async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: E
     try { return await fetchText(url, webPolicy(ctx.cwd, sandboxState.allowances.domains), signal); } catch (error) {
       if (!(error instanceof LocalDestinationError) || asked === 3 || !sandboxState.grant) throw refused(error, tool, ctx);
       const failure = await sandboxState.grant('domain', error.host, ctx, LOCAL_ADDRESS_REASON);
-      if (failure) throw refused(new WebRefusal(failure.startsWith('Pion:') ? failure : `Pion: ${failure}`, error.host), tool, ctx);
+      if (failure) throw refused(new WebRefusal(failure.reason.startsWith('Pion:') ? failure.reason : `Pion: ${failure.reason}`, error.host), tool, ctx);
     }
   }
 }

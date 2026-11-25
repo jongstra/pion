@@ -75,7 +75,8 @@ Authorization
   writes (`writeDenies`). Closed mode suspends saved and session exceptions
   without deleting them: session domains count through `allowedDomains` only.
 - What the user allowed is one model (`lib/exceptions.mjs`): the only place
-  that lists, adds or takes back an exception, in the session or saved.
+  that lists, adds or takes back an exception, in the session or saved, and
+  that knows how a secret-file allowance is keyed (`secretKey`, `secretParts`).
 - The sandbox rules are made from one look at the disk (`observe`), and the
   next tool call compares a later look with that one (`sameLook`). Never a
   list kept beside it, and no state in `lib/sandbox-policy.mjs` between calls.
@@ -114,7 +115,7 @@ Network
   metadata addresses cannot be granted.
 - A host no rule covers is asked about when a running command reaches it
   (`sandboxState.ask`): once per host, one question at a time, never in closed
-  mode. Only a person's no is remembered.
+  mode. Only a person's no is remembered (`Refusal.byUser`, never guessed).
 - Local ports: one explicit grant, macOS only, session or project, never in
   closed mode, never a default.
 - `NETWORK_OFF_BY_POLICY` stays off in every mode. Domain wildcards match
@@ -168,7 +169,8 @@ Other
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
   domains and of the mode in force, one model of the user's exceptions, one
-  look for the sandbox rules, their split and the size of a file) are checked by
+  look for the sandbox rules, their split and the size of a file, who a
+  refusal is from) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

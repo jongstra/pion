@@ -147,6 +147,21 @@ test('the doctor does not load the sandbox engine through its imports', () => {
   assert.ok(reached.has('lib/sandbox-policy.mjs') && !reached.has('lib/sandbox-state.mjs'), [...reached].join(' '));
 });
 
+// A refusal says whether a person gave it (Refusal.byUser): only a person's no
+// is remembered. Guessed from the session (a UI, the mode), a rule's no was
+// remembered as the user's, and came back with advice that could not work.
+test('what is remembered as declined is what a person declined', () => {
+  const lines = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8').split('\n').filter(line => /refused(?:Hosts|Reads)\.add\(/.test(line));
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /^\s*if \(failure\??\.byUser\) refused/, line.trim());
+});
+
+// A secret file is allowed per tool, under a key made of both. How that key
+// is written was spelled out where it was made and in three places that took it apart.
+test('only exceptions.mjs writes and reads the key of a secret-file allowance', () => {
+  assert.deepEqual(using(/indexOf\(':'\)|\.replace\(':',|\$\{tool\}:/), ['lib/exceptions.mjs']);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);

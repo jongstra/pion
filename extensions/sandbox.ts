@@ -1,8 +1,8 @@
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
+import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
-import { addException, removeException, userExceptions } from '../lib/exceptions.mjs';
+import { addException, removeException, secretParts, userExceptions } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
@@ -97,32 +97,34 @@ export default function (pi: ExtensionAPI) {
       : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
   });
 
-  // A failure returns an actionable reason; a successful grant reports its scope.
-  async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext, reason?: string) {
+  // Why an exception is not given, and whether a person said so: only that is remembered.
+  const notGiven = (reason: string, byUser = false): Refusal => ({ reason, byUser });
+  // A refusal carries an actionable reason; a successful grant reports its scope.
+  async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext, reason?: string): Promise<Refusal | undefined> {
     // What a question cannot show is not asked: the user would not see what they allow.
     if (kind === 'domain' ? !isHostSyntax(target) : cannotBeShown(target)) {
-      return kind === 'domain' ? 'This host name is not valid; only plain host names and addresses can be allowed.'
-        : 'This path holds control or text-direction characters, so it cannot be put to the user. Rename it, or work with it inside the project.';
+      return notGiven(kind === 'domain' ? 'This host name is not valid; only plain host names and addresses can be allowed.'
+        : 'This path holds control or text-direction characters, so it cannot be put to the user. Rename it, or work with it inside the project.');
     }
     const config = effectivePolicy(ctx.cwd);
     const denied = kind === 'domain'
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
       : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : writeDenies(config.filesystem));
-    if (denied) return policyDenial(kind, target);
+    if (denied) return notGiven(policyDenial(kind, target));
     const literal = kind === 'domain' ? ipLiteral(target) : undefined;
-    if (literal && addressClass(literal) === 'blocked') return `${target} ${BLOCKED_ADDRESS}`;
+    if (literal && addressClass(literal) === 'blocked') return notGiven(`${target} ${BLOCKED_ADDRESS}`);
     if (kind === 'domain' && config.mode === 'closed') {
-      return `Network access to "${target}" is blocked by closed mode, which allows only hosts you listed yourself. Domain exceptions are suspended. Use /mode restricted before requesting an exception.`;
+      return notGiven(`Network access to "${target}" is blocked by closed mode, which allows only hosts you listed yourself. Domain exceptions are suspended. Use /mode restricted before requesting an exception.`);
     }
-    if (kind === 'domain' && target === '*' && config.mode !== 'open') return 'Allowing all domains requires /mode open and its confirmation.';
-    if (!ctx.hasUI) return `Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`;
+    if (kind === 'domain' && target === '*' && config.mode !== 'open') return notGiven('Allowing all domains requires /mode open and its confirmation.');
+    if (!ctx.hasUI) return notGiven(`Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`);
     const choice = await promptPermission(pi, ctx, kind, target, reason);
     if (choice.action === 'abort') audit(ctx.cwd, 'declined', { kind, target });
-    if (choice.action === 'abort') return `Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`;
+    if (choice.action === 'abort') return notGiven(`Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`, true);
     // A broad human grant never removes a deny; the runtime checks denies first.
     const value = kind === 'domain' ? canonicalRule(choice.value) : resolveToolPath(choice.value, ctx.cwd);
     if (kind === 'domain' && value === '*' && config.mode !== 'open') {
-      return 'Allowing all domains requires /mode open and its confirmation. No exception was added.';
+      return notGiven('Allowing all domains requires /mode open and its confirmation. No exception was added.');
     }
     addException(ctx.cwd, allowances, { scope: choice.action, kind, value });
     audit(ctx.cwd, 'grant', { kind, target: value, scope: choice.action });
@@ -133,15 +135,15 @@ export default function (pi: ExtensionAPI) {
   // Local ports are one yes-or-no for the whole machine, not a rule per host.
   // macOS only: on Linux the sandbox has its own loopback and the runtime
   // ignores the switch, so a grant there would promise nothing.
-  async function grantLocalPorts(ctx: ExtensionContext, why: string) {
+  async function grantLocalPorts(ctx: ExtensionContext, why: string): Promise<Refusal | undefined> {
     const config = effectivePolicy(ctx.cwd);
-    if (process.platform !== 'darwin') return 'Local ports cannot be granted on this platform: the sandbox has its own loopback. A server started inside a command is reachable within that command; services on the host are not.';
-    if (config.mode === 'closed') return 'Local ports are not available in closed mode. Use /mode restricted before requesting them.';
+    if (process.platform !== 'darwin') return notGiven('Local ports cannot be granted on this platform: the sandbox has its own loopback. A server started inside a command is reachable within that command; services on the host are not.');
+    if (config.mode === 'closed') return notGiven('Local ports are not available in closed mode. Use /mode restricted before requesting them.');
     if (localPortsAllowed(config, allowances)) return undefined;
-    if (!ctx.hasUI) return 'Permission required for local ports, but no interactive UI is available. Run Pion interactively and use /sandbox-allow local, then retry.';
+    if (!ctx.hasUI) return notGiven('Permission required for local ports, but no interactive UI is available. Run Pion interactively and use /sandbox-allow local, then retry.');
     const choice = await promptLocalPorts(pi, ctx, why);
     audit(ctx.cwd, choice === 'abort' ? 'declined' : 'grant', { kind: 'local', scope: choice === 'abort' ? undefined : choice });
-    if (choice === 'abort') return 'Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.';
+    if (choice === 'abort') return notGiven('Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.', true);
     addException(ctx.cwd, allowances, { scope: choice, kind: 'local', value: 'local' });
     await refresh(ctx);
     ctx.ui.notify(`Allowed local ports for ${choice === 'project' ? permissionScopes.project : permissionScopes.session}.\nRemove with /sandbox-revoke ${choice} local`, 'info');
@@ -170,9 +172,9 @@ export default function (pi: ExtensionAPI) {
     if (refusedHosts.has(host)) return refuse(`${host} was declined earlier in this session; the user can allow it with /sandbox-allow domain ${host}`);
     const failure = await grant('domain', host, ctx, isPrivate ? LOCAL_ADDRESS_REASON : RUNNING_COMMAND_REASON);
     if (!failure) return true;
-    // Only a person's no is remembered: closed mode and a session without UI can change.
-    if (ctx.hasUI && config.mode !== 'closed') refusedHosts.add(host);
-    return refuse(failure);
+    // Only a person's no is remembered: a rule, the mode and a session without UI can change.
+    if (failure.byUser) refusedHosts.add(host);
+    return refuse(failure.reason);
   }
   sandboxState.ask = (host, isPrivate) => {
     const name = host.toLowerCase();
@@ -207,7 +209,7 @@ export default function (pi: ExtensionAPI) {
           if (needs.need === 'refusal') throw new Error(needs.reason);
           const failure = needs.need === 'local-ports' ? await grantLocalPorts(ctx, `A command wants to reach ${shown(domain)}, a port on this machine.`)
             : needs.need === 'domain' ? await grant('domain', domain, ctx, needs.reason) : undefined;
-          if (failure) throw new Error(failure);
+          if (failure) throw new Error(failure.reason);
         }
         // With home content protected, a command that names a folder it may
         // not read gets the question first. Without it the command would see
@@ -220,7 +222,7 @@ export default function (pi: ExtensionAPI) {
             try { target = protectedTarget(onDisk(resolveToolPath(named, ctx.cwd)), denies, isFolder); } catch { continue; }
             if (!target || granted.some(folder => isWithin(target!, folder))) continue;
             const failure = await grant('read', target, ctx, HOME_CONTENT_REASON);
-            if (failure) throw new Error(failure);
+            if (failure) throw new Error(failure.reason);
             granted.push(target);
           }
         }
@@ -252,8 +254,8 @@ export default function (pi: ExtensionAPI) {
       if (!target) return;
       const failure = await grant('read', target, ctx, HOME_CONTENT_OUTPUT_REASON);
       // Only a person's no is remembered.
-      if (failure && ctx.hasUI) refusedReads.add(entry(target));
-      const text = failure ?? `the user allowed reading ${visible(target)}. Run the command again.`;
+      if (failure?.byUser) refusedReads.add(entry(target));
+      const text = failure?.reason ?? `the user allowed reading ${visible(target)}. Run the command again.`;
       return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
     } catch { /* an offer is a convenience: never change a result because it failed */ }
   });
@@ -284,7 +286,7 @@ export default function (pi: ExtensionAPI) {
       const failure = await grant('write', blocked.folder, ctx, CACHE_FOLDER_REASON);
       if (failure) {
         refusedCaches.add(blocked.folder);
-        return note(`${failure} To go on without it, point the tool's cache at a folder inside the project or /tmp.`);
+        return note(`${failure.reason} To go on without it, point the tool's cache at a folder inside the project or /tmp.`);
       }
       prepareCacheFolder(blocked.folder);
       return note(`the user allowed writing to ${blocked.folder}. Run the command again.`);
@@ -307,7 +309,7 @@ export default function (pi: ExtensionAPI) {
       if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
       const file = canonicalKey(parts.join(' '), ctx.cwd);
       // For every tool that was allowed the file.
-      for (const value of (allowances.secretPaths ?? []).filter(key => key.slice(key.indexOf(':') + 1) === file)) removeException(ctx.cwd, allowances, { scope: 'session', kind: 'secret', value });
+      for (const value of (allowances.secretPaths ?? []).filter(key => secretParts(key).file === file)) removeException(ctx.cwd, allowances, { scope: 'session', kind: 'secret', value });
       audit(ctx.cwd, 'revoke', { kind: 'secret', target: file, scope: 'session' });
       ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
     }
@@ -348,7 +350,7 @@ export default function (pi: ExtensionAPI) {
     if (!target) { ctx.ui.notify('Usage: /allow <website or path>, for example /allow example.com or /allow ~/Documents/specs', 'error'); return; }
     if ('local' in target) {
       const failure = await grantLocalPorts(ctx, 'You asked for local ports with /allow local.');
-      if (failure) ctx.ui.notify(failure, 'warning');
+      if (failure) ctx.ui.notify(failure.reason, 'warning');
       else ctx.ui.notify('Local ports are allowed. See /allow.', 'info');
       return;
     }
@@ -368,7 +370,7 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(`${visible(host)} is already allowed.`, 'info'); return;
       }
       const failure = await grant('domain', host, ctx, 'You asked for this with /allow.');
-      if (failure) ctx.ui.notify(failure, 'warning');
+      if (failure) ctx.ui.notify(failure.reason, 'warning');
       return;
     }
     const file = resolveToolPath(path!, ctx.cwd);
@@ -386,7 +388,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (access === now) { already(); return; }
     const failure = await grant(access, file, ctx, 'You asked for this with /allow.');
-    if (failure) { ctx.ui.notify(failure, 'warning'); return; }
+    if (failure) { ctx.ui.notify(failure.reason, 'warning'); return; }
     if (access === 'write' && existsSync(join(file, '.git')) && !listedFolders(ctx.cwd).includes(file)) {
       ctx.ui.notify(`If you work in this folder: /project-add ${visible(file)} also tells the agent about it.`, 'info');
     }
@@ -415,7 +417,7 @@ export default function (pi: ExtensionAPI) {
           if ('local' in target) return kind === 'local';
           if (kind === 'domain') return canonicalRule(value) === target.domain;
           if (kind === 'local' || (target.access && kind !== target.access)) return false;
-          return paths.includes(normalizeToolPath(kind === 'secret' ? value.slice(value.indexOf(':') + 1) : value, ctx.cwd));
+          return paths.includes(normalizeToolPath(kind === 'secret' ? secretParts(value).file : value, ctx.cwd));
         });
       }
       if (!found.length) { ctx.ui.notify(args.trim() ? `Nothing you allowed matches ${visible(args.trim())}. /allow lists it; /sandbox shows every rule.` : 'You allowed nothing beyond the standard rules.', 'info'); return; }
@@ -487,7 +489,7 @@ export default function (pi: ExtensionAPI) {
     const [kind, ...parts] = args.trim().split(/\s+/);
     if (kind === 'local' && !parts.length) {
       const failure = await grantLocalPorts(ctx, 'You asked for local ports with /sandbox-allow local.');
-      if (failure) ctx.ui.notify(failure, 'warning');
+      if (failure) ctx.ui.notify(failure.reason, 'warning');
       else if (localPortsAllowed(effectivePolicy(ctx.cwd), allowances)) ctx.ui.notify('Local ports are allowed. See /sandbox.', 'info');
       return;
     }
@@ -496,6 +498,6 @@ export default function (pi: ExtensionAPI) {
     }
     const target = kind === 'domain' ? canonicalRule(parts.join(' ')) : resolveToolPath(parts.join(' '), ctx.cwd);
     const failure = await grant(kind as 'domain' | 'read' | 'write', target, ctx, 'Review an additional permission rule. Existing grants remain.');
-    if (failure) ctx.ui.notify(failure, 'warning');
+    if (failure) ctx.ui.notify(failure.reason, 'warning');
   } });
 }

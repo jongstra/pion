@@ -165,6 +165,14 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   that check fails. No source file is larger than 40 KB (sandbox-policy.mjs was
   50 KB, with six things in it): past that, split it by what it is about, or
   raise the number in the test and say why.
+- **A refusal says who it is from.** `grant` (sandbox.ts) resolves to nothing,
+  or to a `Refusal` (sandbox-state.mjs): the reason, and `byUser` when a person
+  declined, cancelled or let the question time out. Only that is remembered for
+  the session (`refusedHosts`, `refusedReads`). Before, the result was a string
+  and the caller guessed from the session (a UI, not closed mode): a host name
+  that is not valid was remembered as declined, and came back with the advice to
+  use /sandbox-allow, which refuses it too. How a secret-file allowance is keyed
+  (`tool:file`) is written out in exceptions.mjs only (`secretKey`, `secretParts`).
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.

@@ -69,8 +69,8 @@ export default function (pi: ExtensionAPI) {
         requireSandbox();
         const failure = sandboxState.grant
           ? await sandboxState.grant(result.kind, result.path, ctx)
-          : `Permission required for ${result.kind} "${result.path}", but the sandbox extension is not loaded.`;
-        if (failure) return block(failure);
+          : { reason: `Permission required for ${result.kind} "${result.path}", but the sandbox extension is not loaded.` };
+        if (failure) return block(failure.reason);
       }
       return block(`could not settle access to "${named ?? "."}". Retry the tool call.`);
     } catch (error) {

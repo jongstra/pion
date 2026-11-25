@@ -410,7 +410,7 @@ test('a question cannot be forged by the path or host it is about', { skip: noCl
       const secret = await call('read', { path: join(cwd, name + '.pem') });
       assert.match(secret.reason, /cannot be put to the user/, JSON.stringify(name));
     }
-    for (const host of ['a b.example', 'a\u001b[1A.example', 'ex\u0430mple.org']) assert.match(String(await sandboxState.grant('domain', host, ctx)), /not valid/);
+    for (const host of ['a b.example', 'a\u001b[1A.example', 'ex\u0430mple.org']) assert.match((await sandboxState.grant('domain', host, ctx))?.reason ?? '', /not valid/);
     assert.deepEqual(questions, []);
     await call('write', { path: join(outside, 'x Allow write: y'), content: 'x' });
     await call('read', { path: join(cwd, 'my key.pem') });
@@ -652,6 +652,9 @@ test('a running command that needs a new host makes Pion ask: once per host, one
     assert.match(shown, /running command/);
     assert.match((await ask('files.example')).reason, /declined/);
     assert.equal(prompts, 1, 'a declined host is not asked about again this session');
+    // Only a person's no is remembered: a name that cannot be asked about is refused for what it is, each time.
+    for (const again of [1, 2]) assert.match((await ask('a b.example')).reason, /not valid/, `try ${again}`);
+    assert.equal(prompts, 1);
 
     choice = 'Allow for this session';
     assert.deepEqual(await Promise.all([ask('one.example'), ask('one.example'), ask('two.example')]), [true, true, true]);
