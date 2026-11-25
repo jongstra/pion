@@ -1,21 +1,21 @@
 # Pion doc-package catalog: what `/context install <name>` can set up by name.
-# These docs are primarily for the AGENT — it queries them offline instead of
-# guessing APIs — so "get my language installed" is the whole user job.
+# These docs are primarily for the AGENT: it queries them offline instead of
+# guessing APIs, so "get my language installed" is the whole user job.
 #
 # Format (pipe-separated):  names | blurb | context CLI arguments
 #   names  comma-separated aliases, first one is canonical
 #   blurb  one line shown in /context install tab-completion
 #   args   passed to the vendored context CLI verbatim: `install` fetches a
 #          pre-built registry package (fast); `add` builds from source
-#          (clones the repo — first install can take minutes)
+#          (clones the repo: first install can take minutes)
 #
 # Orgs: extend freely. Verify a recipe before adding it: registry ids must
-# actually install (the hosted search/index can disagree — test, don't
+# actually install (the hosted search/index can disagree: test, don't
 # browse), and source recipes need repo + --path to exist on --tag. The full
 # registry index: https://github.com/neuledge/context/tree/main/registry
-# (npm/pip also cover 100+ libraries not listed here — install them directly
+# (npm/pip also cover 100+ libraries not listed here: install them directly
 # as e.g. `install npm/playwright`.) Maven ids are indexed but currently do
-# not resolve on the hosted server — excluded until that works.
+# not resolve on the hosted server: excluded until that works.
 # The optional --docs default installer bundle lives in context-packages.txt
 # and should stay a subset of this file. --docs python,node selects entries here.
 #

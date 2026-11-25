@@ -20,7 +20,7 @@ type Mode = "closed" | "restricted" | "open";
 function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
   if (!applyMode(ctx.cwd, mode).corrupt) return;
   ctx.ui.notify(
-    "This project's saved sandbox.json did not parse and was rebuilt from the Pion base profile — " +
+    "This project's saved sandbox.json did not parse and was rebuilt from the Pion base profile: " +
       "any domains or paths you had added to it by hand are gone. Re-add them and " +
       "check the JSON is valid.",
     "warning",
@@ -30,10 +30,10 @@ function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
 function setStatus(ctx: ExtensionContext, mode: Mode): void {
   const text =
     mode === "open"
-      ? ctx.ui.theme.fg("warning", "🌐 Pion: OPEN — full web (*)")
+      ? ctx.ui.theme.fg("warning", "🌐 Pion: OPEN, full web (*)")
       : mode === "restricted"
-        ? ctx.ui.theme.fg("accent", "🌐 Pion: restricted — curated web + search")
-        : ctx.ui.theme.fg("accent", "🔒 Pion: closed — org endpoints only");
+        ? ctx.ui.theme.fg("accent", "🌐 Pion: restricted, curated web + search")
+        : ctx.ui.theme.fg("accent", "🔒 Pion: closed, only your own model");
   ctx.ui.setStatus("pion-mode", text);
 }
 
@@ -46,7 +46,7 @@ export default function (pi: ExtensionAPI) {
       // the vetted domains, which the policy did not object to.
       mode = "restricted";
       ctx.ui.notify(
-        "Open mode is forbidden by a policy file (/sandbox names it) — reverting this repo to restricted.",
+        "Open mode is forbidden by a policy file (/sandbox names it). Reverting this repo to restricted.",
         "warning",
       );
     }
@@ -64,9 +64,9 @@ export default function (pi: ExtensionAPI) {
     description: "Show or switch Pion mode: /mode [closed|restricted|open]",
     getArgumentCompletions: (prefix: string) =>
       [
-        { value: "closed", label: "closed", description: "org endpoints only, no web search (locked down)" },
+        { value: "closed", label: "closed", description: "only your own model and hosts you listed, no web search" },
         { value: "restricted", label: "restricted", description: "curated dev/data domains + web search" },
-        { value: "open", label: "open", description: "unbounded web (*) + web search — highest exfil risk" },
+        { value: "open", label: "open", description: "unbounded web (*) + web search, highest exfil risk" },
       ].filter((m) => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
       const target = args?.trim();
@@ -95,16 +95,16 @@ export default function (pi: ExtensionAPI) {
           "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +
             "dev/data domains (GitHub, GitLab, PyPI, Hugging Face, Google Drive, …).\n" +
             "Saved domain exceptions also apply. New domains require permission.\n" +
-            "Quick pi restart — your session resumes. Persists for this repo.",
+            "Quick pi restart; your session resumes. Persists for this repo.",
         );
         if (!ok) return;
       } else if (target === "open") {
         const ok = await ctx.ui.confirm(
           "Switch this repo to OPEN mode?",
-          "Allowlists ALL domains (*) — the agent can reach any host, so this is the\n" +
+          "Allowlists ALL domains (*): the agent can reach any host, so this is the\n" +
             "highest exfiltration exposure: an injected page could push repo/dataset\n" +
             "contents anywhere. Bash gating and the secret guards stay active.\n" +
-            "Quick pi restart — your session resumes. Persists for this repo until\n" +
+            "Quick pi restart; your session resumes. Persists for this repo until\n" +
             "you run /mode closed or /mode restricted.",
         );
         if (!ok) return;
@@ -122,7 +122,7 @@ export default function (pi: ExtensionAPI) {
             ? "loading web search"
             : "unloading web search";
       ctx.ui.notify(
-        `Pion mode → ${target}. Restarting pi (${searchNote}) — the session resumes automatically…`,
+        `Pion mode → ${target}. Restarting pi (${searchNote}); the session resumes automatically…`,
         "info",
       );
       // Pass the session id so the launcher resumes THIS session (or starts

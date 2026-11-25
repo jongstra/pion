@@ -27,7 +27,7 @@ export default function (pi: ExtensionAPI) {
     if (!trim) return;
 
     ctx.ui.notify(
-      `Pion: that tool output (~${estimateTokens(text.length)} tokens) would have overflowed the context — trimmed to the remaining context budget.`,
+      `Pion: that tool output (~${estimateTokens(text.length)} tokens) would have overflowed the context, so it was trimmed to the remaining context budget.`,
       "info",
     );
     return {

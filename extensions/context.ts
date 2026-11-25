@@ -39,7 +39,7 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
     usage:
       "Usage: /context install <name>\n" +
       "Catalog (tab-completes): {catalog}\n" +
-      "Registry packages work too: /context install npm/react — find them with\n" +
+      "Registry packages work too: /context install npm/react. Find them with\n" +
       `/context search <library>, or the index: ${REGISTRY_URL}`,
   },
   search: {
@@ -47,7 +47,7 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
     usage:
       "Usage: /context search <name>   (a library name: react, fastapi, npm/next …)\n" +
       "For languages, try the catalog first: /context install <tab>\n" +
-      "The search can miss packages that do exist — the full index is at\n" +
+      "The search can miss packages that do exist. The full index is at\n" +
       `${REGISTRY_URL}`,
   },
   add: {
@@ -179,17 +179,17 @@ export default function (pi: ExtensionAPI) {
         if (pool.length === 0) {
           ctx.ui.notify(
             "Everything in the catalog is installed. Registry packages: " +
-              `/context install <ecosystem>/<name> — index: ${REGISTRY_URL}`,
+              `/context install <ecosystem>/<name>. Index: ${REGISTRY_URL}`,
             "info",
           );
           return;
         }
         const choice = await ctx.ui.select(
           "Install offline docs (for the agent to query)",
-          pool.map((e) => `${e.names[0]} — ${e.blurb}`),
+          pool.map((e) => `${e.names[0]} · ${e.blurb}`),
         );
         if (!choice) return showUsage();
-        subArgs.push(choice.split(" — ")[0]);
+        subArgs.push(choice.split(" · ")[0]);
       } else if (sub === "remove" && subArgs.length === 0) {
         const choice = await ctx.ui.select("Remove doc package", installedPackages());
         if (!choice) return showUsage();
@@ -209,7 +209,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (!existsSync(CONTEXT_BIN)) {
         ctx.ui.notify(
-          `Vendored context CLI missing at ${CONTEXT_BIN} — re-run 'sh install.sh' ` +
+          `Vendored context CLI missing at ${CONTEXT_BIN}. Re-run 'sh install.sh' ` +
             "(or 'npm install' in a dev checkout).",
           "error",
         );
@@ -232,7 +232,7 @@ export default function (pi: ExtensionAPI) {
       }
       // Source builds can take minutes; announce start, then report the tail.
       ctx.ui.notify(
-        `context ${runArgs.join(" ")} — running (installs may take a few minutes)…`,
+        `context ${runArgs.join(" ")}: running (installs may take a few minutes)…`,
         "info",
       );
       await new Promise<void>((resolve) => {
@@ -256,7 +256,7 @@ export default function (pi: ExtensionAPI) {
               ? installedPackages().filter((p) => p.toLowerCase().includes(term))
               : [];
             if (catalogHit) {
-              tail += `\nIt IS in Pion's catalog: /context install ${catalogHit.names[0]} — ${catalogHit.blurb}`;
+              tail += `\nIt IS in Pion's catalog: /context install ${catalogHit.names[0]} (${catalogHit.blurb})`;
             }
             if (local.length > 0) {
               tail += `\nAlready installed locally: ${local.join(", ")}`;
@@ -264,7 +264,7 @@ export default function (pi: ExtensionAPI) {
             if (!catalogHit && local.length === 0) {
               tail +=
                 "\nNot in Pion's catalog (bare '/context install' lists it), and the registry" +
-                "\nsearch can miss packages that do exist — check the full index by name:" +
+                "\nsearch can miss packages that do exist. Check the full index by name:" +
                 `\n  ${REGISTRY_URL}` +
                 "\n(found one? /context install <ecosystem>/<name>, e.g. install npm/playwright)" +
                 "\nAnything else can be added from a docs repo: Enter on '/context add' shows how.";

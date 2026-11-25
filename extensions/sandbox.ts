@@ -36,7 +36,7 @@ export default function (pi: ExtensionAPI) {
     } catch (error) {
       sandboxState.ready = false;
       sandboxState.failure = error instanceof Error ? error.message : String(error);
-      ctx.ui.setStatus('sandbox', 'sandbox unavailable — /doctor');
+      ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
       throw error;
     }
   };
@@ -79,7 +79,7 @@ export default function (pi: ExtensionAPI) {
     const literal = kind === 'domain' ? ipLiteral(target) : undefined;
     if (literal && addressClass(literal) === 'blocked') return `${target} ${BLOCKED_ADDRESS}`;
     if (kind === 'domain' && config.mode === 'closed') {
-      return `Network access to "${target}" is blocked by closed mode, which allows only organization domains. Domain exceptions are suspended. Use /mode restricted before requesting an exception.`;
+      return `Network access to "${target}" is blocked by closed mode, which allows only hosts you listed yourself. Domain exceptions are suspended. Use /mode restricted before requesting an exception.`;
     }
     if (kind === 'domain' && target === '*' && config.mode !== 'open') return 'Allowing all domains requires /mode open and its confirmation.';
     if (!ctx.hasUI) return `Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`;
@@ -462,7 +462,7 @@ export default function (pi: ExtensionAPI) {
     if (note) event.systemPromptOptions.sections.added_folders = note;
   });
   pi.registerCommand('sandbox-enable', { description: 'Retry sandbox initialization', handler: async (_args, ctx) => {
-    await refresh(ctx); ctx.ui.notify('Sandbox ready — wrapped startup command passed.', 'info');
+    await refresh(ctx); ctx.ui.notify('Sandbox ready: wrapped startup command passed.', 'info');
   } });
   pi.registerCommand('sandbox-allow', { description: 'Grant domain, read or write access', handler: async (args, ctx) => {
     const [kind, ...parts] = args.trim().split(/\s+/);

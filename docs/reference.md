@@ -74,12 +74,12 @@ namespaces**.
 ### Dev containers and LM Studio on Windows
 
 Inside a container (e.g. a VS Code
-dev container), `localhost` is the container itself — a `localhost` baseUrl
+dev container), `localhost` is the container itself: a `localhost` baseUrl
 can never reach the host, and WSL mirrored networking doesn't help (it shares
 localhost between WSL and Windows, not with containers). `install.sh` handles
 this when it seeds `models.json`: in a container (detected via `/.dockerenv` /
 `/run/.containerenv`) it **probes** candidate URLs and takes the first whose
-`/models` answers — the **pion relay** (next paragraph) on the container's own
+`/models` answers: the **pion relay** (next paragraph) on the container's own
 gateway, the relay on the docker default-bridge gateway `172.17.0.1` (also
 reachable from compose/custom networks), then Docker Desktop's
 `host.docker.internal:1234` host proxy. It probes rather than detects because
@@ -90,11 +90,11 @@ to the relay URL and prints a note. Set `PION_LMSTUDIO_URL` to force any URL
 instead; an existing `models.json` is never modified (edit the baseUrl by
 hand). Verify from inside the
 container with `curl <baseUrl minus /v1>/v1/models` before launching pion.
-Only the LLM endpoint is involved — pi calls it from the host process, so no
+Only the LLM endpoint is involved: pi calls it from the host process, so no
 sandbox/mode change is needed or effective for it.
 
 The relay (engine-in-WSL case) is a one-time setup in the WSL distro that
-runs the docker engine, and lets LM Studio stay **loopback-only** — "Serve on
+runs the docker engine, and lets LM Studio stay **loopback-only**: "Serve on
 Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
 
     mkdir -p ~/.config/systemd/user
@@ -106,9 +106,9 @@ Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
 It relays `172.17.0.1:11234` (docker bridge gateway) → `127.0.0.1:1234`,
 where mirrored networking delivers the Windows LM Studio. Port 11234 because
 mirrored networking reserves Windows-bound ports on every address in the
-stack — binding 1234 fails even on `172.17.0.1`. The no-relay alternative is
+stack: binding 1234 fails even on `172.17.0.1`. The no-relay alternative is
 enabling **"Serve on Local Network"** (binds `0.0.0.0`) and pointing the
-baseUrl at the Windows LAN IP — but that exposes the server to the LAN,
+baseUrl at the Windows LAN IP, but that exposes the server to the LAN,
 needs a firewall allowance, and breaks when DHCP changes the IP.
 
 ## Install details
@@ -264,13 +264,13 @@ uses what the server offers. Unlike plain pi, you do **not** list models.
 {
   "providers": {
     "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
-    "your_org": { "baseUrl": "https://your-endpoint.internal/v1" }
+    "your_endpoint": { "baseUrl": "https://your-endpoint.internal/v1" }
   }
 }
 ```
 
 - **Adding an organization endpoint takes three edits:** a provider line here
-  (`your_org` above), its key in `auth.json`, and its `provider/**` pattern
+  (`your_endpoint` above), its key in `auth.json`, and its `provider/**` pattern
   under `enabledModels` in `settings.json`. Without the last one its models
   stay unavailable.
 - Add, rename or delete providers freely. `pion --list-models` shows what each
@@ -306,7 +306,7 @@ Both can be set per provider, and a set value wins over what the server
 reports:
 
 ```jsonc
-"your_org": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }
+"your_endpoint": { "baseUrl": "https://…/v1", "contextWindow": 200000, "maxTokens": 16384 }
 ```
 
 Leave `contextWindow` out when the server reports it: Pion asks again at every
@@ -320,7 +320,7 @@ One entry per provider in `models.json`:
 ```json
 {
   "lmstudio": { "type": "api_key", "key": "unused" },
-  "your_org": { "type": "api_key", "key": "sk-your-key-here" }
+  "your_endpoint": { "type": "api_key", "key": "sk-your-key-here" }
 }
 ```
 
@@ -330,7 +330,7 @@ One entry per provider in `models.json`:
   `"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or
   any secret-manager command.
 - Without a stored key, Pion uses the variable `<PROVIDER>_API_KEY`
-  (`YOUR_ORG_API_KEY`). A stored key wins.
+  (`YOUR_ENDPOINT_API_KEY`). A stored key wins.
 - **The agent cannot read this file.** The file tools refuse it, and the
   sandbox denies shell commands the whole `~/.pion/agent` folder. The launcher
   keeps the folder `chmod 700` and the file `chmod 600`, so other users of the
@@ -1223,12 +1223,12 @@ path.
     sh ~/.pion/dist/uninstall.sh --purge    # also deletes ~/.pion/agent (keys, sessions, sandbox profile)
 
 A copy of `uninstall.sh` ships inside the installed runtime, so you don't
-need a checkout to uninstall — and it always matches the layout of the
+need a checkout to uninstall, and it always matches the layout of the
 version you actually installed. (Running `sh uninstall.sh` from a checkout
 works too.)
 
 Plain uninstall removes the `pion` and `pion-context` launchers and the
-installed runtime (`~/.pion/dist`) — which contains the vendored pi and
+installed runtime (`~/.pion/dist`), which contains the vendored pi and
 context, so **everything Pion installed goes in one go**. It keeps
 `~/.pion/agent` (config, sessions) so reinstalling later picks up where you
 left off, and `~/.context` (the doc store, shared with any context CLI). It
@@ -1250,7 +1250,7 @@ the commands, the release checks, and the rules to keep with their reasons.
 
 ## Built on
 
-Pion is a thin org layer over these projects — everything security-relevant is
+Pion is a thin layer over these projects: everything security-relevant is
 pinned and reviewed. Follow the links to their upstream docs and source:
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
@@ -1259,7 +1259,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.83  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.4.3   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
-Pion's own code lives in this repo: the `pion` launcher, org provider,
+Pion's own code lives in this repo: the `pion` launcher, provider,
 `/mode` toggle, `/context` doc manager + catalog, secret guard, read/write
 guards, sandbox profiles, completion chaining and slash-menu ordering
 (`extensions/`), and the skill and prompt templates.

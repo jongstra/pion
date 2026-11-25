@@ -1,5 +1,10 @@
 # What changed
 
+## 0.3.9 (November 2026)
+
+- Plainer wording in the README and in Pion's messages: they speak of your own
+  model instead of "org endpoints". Nothing works differently.
+
 ## 0.3.8 (November 2026)
 
 - **pi 1.6.0** (was 1.5.2), with security fixes in its HTTP library, and

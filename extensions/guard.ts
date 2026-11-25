@@ -53,10 +53,10 @@ export default function (pi: ExtensionAPI) {
         }
         if (result.verdict === "ask-secret") {
           // No UI (print/RPC modes): fail closed rather than silently allowing.
-          if (!ctx.hasUI) return block(`"${named}" matches an org secret pattern and no UI is available to ask — failing closed.`);
+          if (!ctx.hasUI) return block(`"${named}" matches a secret pattern and no UI is available to ask, so access is refused.`);
           const ok = await ctx.ui.confirm(
             "Secret file access",
-            `The agent wants to ${event.toolName} ${shown(result.path)}, which matches an org secret pattern.\n` +
+            `The agent wants to ${event.toolName} ${shown(result.path)}, which matches a secret pattern.\n` +
               `Allow ${event.toolName} for this session? (Allowances are per tool, memory-only, and reset when pi exits.)`,
           );
           audit(ctx.cwd, ok ? "secret" : "declined", { kind: "secret", tool: event.toolName, target: result.path });

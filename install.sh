@@ -107,7 +107,7 @@ if [ ! -e "$DIST_NEW/node_modules/.bin/pi" ]; then
     chmod +x "$PI_PKG/$PI_REL"
     ln -sf "../@earendil-works/pi-coding-agent/$PI_REL" "$DIST_NEW/node_modules/.bin/pi"
   else
-    echo "    WARNING: could not resolve pi's bin path — re-run install or check npm." >&2
+    echo "    WARNING: could not resolve pi's bin path: re-run install or check npm." >&2
   fi
 fi
 
@@ -161,7 +161,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   # WSL2) and Ubuntu 24.04 gates userns via AppArmor instead, so test the real
   # capability rather than a sysctl that may not exist.
   if command -v unshare >/dev/null 2>&1 && ! unshare -Ur true 2>/dev/null; then
-    echo "WARNING: unprivileged user namespaces are blocked — the bash sandbox will NOT start." >&2
+    echo "WARNING: unprivileged user namespaces are blocked: the bash sandbox will NOT start." >&2
     echo "         Run Pion as a regular user on a host that permits Bubblewrap user namespaces." >&2
     echo "         On a managed host, ask IT for the approved sandbox setup; see docs/reference.md, Platform notes." >&2
   fi
@@ -170,7 +170,7 @@ if [ -n "$MISSING" ]; then
   echo "WARNING: missing sandbox dependencies:$MISSING" >&2
   if [ "$(uname -s)" = "Linux" ]; then
     echo "         pion will refuse to start until you install these packages (apt/dnf/...):$MISSING" >&2
-    echo "         (RHEL UBI containers: bubblewrap needs the CentOS Stream repo — see docs/reference.md, Platform notes.)" >&2
+    echo "         (RHEL UBI containers: bubblewrap needs the CentOS Stream repo: see docs/reference.md, Platform notes.)" >&2
   else
     echo "         pion will refuse to start until you run: brew install ripgrep" >&2
   fi
@@ -286,15 +286,15 @@ node "$PION_DIST_DIR/bin/install-docs.mjs" "$DOCS" ${DOCS_PROMPT:+"$DOCS_PROMPT"
   echo 'WARNING: optional docs are incomplete; Pion is installed. Retry the failed collections with /context install.' >&2
 
 echo "==> Ready. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
-echo "    (any pi/context you have via npm or brew stays untouched — pion runs its own pinned copies)"
-echo "    Pion runs from $PION_DIST_DIR — this checkout may be moved or deleted."
+echo "    (any pi/context you have via npm or brew stays untouched: pion runs its own pinned copies)"
+echo "    Pion runs from $PION_DIST_DIR: this checkout may be moved or deleted."
 echo "    To update later: git pull in the checkout, then re-run sh install.sh."
 echo
 # Offline API docs make the agent's code sturdier: it looks up real signatures
 # instead of guessing them. Show what's covered so users don't go searching.
 echo "==> Offline API docs available to the agent (queried locally, no egress):"
 "$CONTEXT_BIN" list 2>/dev/null | sed 's/^/    /' || echo "    (none yet)"
-echo "    Add more (any language/library — installed once, available in every repo):"
+echo "    Add more (any language/library, installed once, available in every repo):"
 echo "      inside pion:  /context install <name>   e.g. /context install npm/react"
 echo "      outside pion: pion-context install <name>"
 echo "    Discover names: /context search <name>, or browse the registry online:"

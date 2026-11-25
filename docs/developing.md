@@ -45,9 +45,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Commands
 
-- `npm ci` — clean install of pinned runtime packages and development tools;
+- `npm ci`: clean install of pinned runtime packages and development tools;
   also applies the checked sandbox policy patch.
-- `npm test` — full suite (lib units + `test/extension-ux.test.mjs`, which
+- `npm test`: full suite (lib units + `test/extension-ux.test.mjs`, which
   drives the REAL pi loader/provider/editor from the pinned dependency).
   - **Every test file gets a home folder that does not exist**
     (`test/isolate-home.mjs`, a preload in the test scripts). A test then
@@ -65,9 +65,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
     test of that kind; never let one fail for where it runs.
   - With `PION_REQUIRE_OS_SANDBOX=1` nothing skips, so a release check cannot
     pass by skipping.
-- `npx tsc --noEmit` — typecheck. Run it bare: piping through `tail`/`grep`
+- `npx tsc --noEmit`: typecheck. Run it bare: piping through `tail`/`grep`
   masks the exit code (this has shipped a type error before).
-- `npm run test:as-linux` — the same suite on a Mac, with the platform
+- `npm run test:as-linux`: the same suite on a Mac, with the platform
   reported as Linux (`test/as-linux.mjs`, a preload) and `/tmp` as the temp
   folder. Pion's platform-dependent decisions and the tests' own expectations
   then take their Linux branch. Two pipelines failed on tests that silently
@@ -76,10 +76,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   the Mac. It does not show how the real Linux sandbox behaves. On Linux it
   does nothing. Give every new test that depends on the platform an explicit
   `platform` option or a fixture that holds on both.
-- `npm run adversarial` — OS-sandbox acceptance drills. Only meaningful on a
+- `npm run adversarial`: OS-sandbox acceptance drills. Only meaningful on a
   real host; it self-skips under nested sandboxes (agent harnesses,
   userns-less containers) where bwrap cannot start.
-- `sh install.sh` — build + deploy the runtime to `~/.pion/dist`. **Edits to
+- `sh install.sh`: build + deploy the runtime to `~/.pion/dist`. **Edits to
   the checkout do nothing until this runs.** `~/.pion/dist/BUILD_INFO` shows
   the deployed version/commit (`-dirty` = built from uncommitted changes).
   After runtime validation, offer missing default docs only in a terminal
@@ -118,7 +118,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
   before `extensions/sandbox.ts` (last). session_start handlers run
   sequentially in that order; mode.ts materializes the project `sandbox.json` which
-  Pion then reads. Verified empirically — see test/extension-ux.test.mjs
+  Pion then reads. Verified empirically: see test/extension-ux.test.mjs
   for the harness pattern.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
@@ -126,14 +126,14 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
-  runs per keystroke. No subprocess, no network, no slow IO — e.g. installed
+  runs per keystroke. No subprocess, no network, no slow IO: for example installed
   doc packages are read straight from `~/.context/packages/` filenames
   (`<group>__<name>@<version>.db`), never via `context list` (~570ms).
 - **Slash commands run unsandboxed in the host process.** That is safe by
   design: only the human can type them; the agent cannot invoke registered
   commands. The sandbox constrains the agent, not the user. Never expose a
   host-process code path to agent-controllable input.
-- **`~/.context` is agent-readable but never writable** — a writable doc
+- **`~/.context` is agent-readable but never writable**: a writable doc
   store would let generated content poison what future sessions read as
   trusted documentation.
 - **Profile input is untrusted, including the user's own edits.** Every list
@@ -142,16 +142,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   thing the launcher runs, so a string where a list belongs must degrade, not
   crash or be spread into single characters. Organization defaults survive
   malformed lists, but custom denials may be lost. A file that does not PARSE is unrecoverable,
-  so it is rebuilt from base and the loss is announced (`isCorruptJson`) —
+  so it is rebuilt from base and the loss is announced (`isCorruptJson`),
   never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
   base entries are re-added, user grants preserved; deny lists never shrink.
   Two deliberate exceptions, both because "indistinguishable from a user
   grant" would otherwise mean "permanent":
-  1. a domain listed in org-config `retractedDomains` is removed everywhere —
+  1. a domain listed in org-config `retractedDomains` is removed everywhere:
      deletion alone can't revoke, since a deleted org domain looks exactly
      like a grant;
-  2. a superseded PION runtime root is dropped from `allowRead` — PKG_ROOT is
+  2. a superseded PION runtime root is dropped from `allowRead`: PKG_ROOT is
      baked into the base list, so every distinct `$PION_DIR` a repo has been
      launched from would accumulate there forever (one `PION_DIR=$PWD pion`
      leaves that checkout readable for good). Only paths that still exist AND
@@ -167,13 +167,13 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   [A-Za-z0-9-]; anything else falls back to `--continue`. On resume the
   user's own selectors (`-r`, `-c`, `--session`, `--session-id`, `--fork`)
   and initial messages/@files are dropped from the original argv
-  (`lib/restart-args.mjs`, checked against pi's real `parseArgs`) — pi
+  (`lib/restart-args.mjs`, checked against pi's real `parseArgs`): pi
   rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
 
 ## Verifying changes
 
 - Anything touching pi internals (editor, completions, providers) must be
-  verified against the pinned pi — extend `test/extension-ux.test.mjs`. In
+  verified against the pinned pi: extend `test/extension-ux.test.mjs`. In
   ad-hoc harnesses, never emit `session_start` through the full extension
   set: Pion initializes the real OS sandbox (hangs the process in
   sandboxed environments); invoke individual extensions' handlers directly.
@@ -221,7 +221,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
   `addAutocompleteProvider`). Two suites now do most of the watching for you
   and must be read, not silenced, when they fail:
-  - `test/tool-coverage.test.mjs` — every built-in tool pi ships must have a
+  - `test/tool-coverage.test.mjs`: every built-in tool pi ships must have a
     Pion verdict (`GUARDED_TOOLS` / `SANDBOXED_TOOLS` / `EXCLUDED_TOOLS` in
     `lib/guard.mjs`). A pi bump that adds a tool fails here instead of
     silently leaving it unguarded. `FORWARD_LISTED` holds names added ahead
@@ -275,16 +275,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - context's hosted registry search misses packages that exist (check the
   GitHub index: neuledge/context `registry/`); maven ids are indexed but do
   not resolve. The catalog (`templates/context-catalog.txt`) works around
-  both — verify recipes by installing, not by searching.
+  both: verify recipes by installing, not by searching.
 - Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in five ways
-  the adversarial suite encodes — assert substance, not phrasing, when
+  the adversarial suite encodes: assert substance, not phrasing, when
   extending it:
   1. Denied reads are **masks**, not errors: a denied dir is an empty tmpfs
      (`ls` exits 0 with no entries), a denied file is `/dev/null` (reads
      "succeed" with 0 bytes). Writes inside a tmpfs mask may succeed but never
      reach the host. Check host bytes and file creation, not just exit codes.
   2. **Glob DENY_WRITE entries (`*id_rsa*`, `*.pem`, `*.key`, `.env.*`, …)
-     are dropped by the runtime on Linux** — bwrap denies by mounting over
+     are dropped by the runtime on Linux**: bwrap denies by mounting over
      concrete paths. `buildRuntimeConfig` expands them to EXISTING matches
      (`expandWriteDenies`: ripgrep listing, node_modules/.git skipped, capped,
      symlinks to realpath) at every sandbox (re)initialization. New matching
@@ -292,7 +292,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      GAP in the adversarial suite). Bare wildcard names are rewritten to
      `<cwd>/**/<name>` on both platforms; without that they matched the
      project's top level only, macOS included.
-  3. **bwrap cannot mount over a path whose final component is a symlink** —
+  3. **bwrap cannot mount over a path whose final component is a symlink**:
      `--tmpfs`/`--ro-bind` die with "Can't mount tmpfs on /newroot/…: No such
      file or directory", killing EVERY wrapped command. Endemic on WSL2 where
      dotdirs are symlinked into /mnt/c (`~/.aws -> /mnt/c/Users/…/.aws`), and
@@ -300,7 +300,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      skip the entry (upstream bug, worth reporting). Pion's fix:
      `resolveProfileSymlinks` (profiles.mjs) rewrites concrete symlinked
      deny entries to their realpath at every materialization point (applyMode,
-     launcher reconcile, adversarial suite) — mounting on the realpath works
+     launcher reconcile, adversarial suite): mounting on the realpath works
      and masks both routes (same inode). Tool-layer SECRET_PATTERNS matching
      stays lexical on the as-typed `~/…` form, so it is unaffected.
   4. The suite waits for the in-sandbox proxy port before network checks. The
@@ -310,11 +310,11 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      session and removes child mounts before parents. The tests look at
      discovery output while a command runs, as well as for leftovers after.
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
-  vendored `node_modules/.bin/pi` shim even though the package installs fine —
+  vendored `node_modules/.bin/pi` shim even though the package installs fine:
   the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
   recreates it from the pi package's own `bin` manifest when `.bin/pi` is
-  missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**
-  — update it on a pi rename/pin bump. The same block also `chmod +x`es
+  missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**,
+  so update it on a pi rename/pin bump. The same block also `chmod +x`es
   `bin/pion`, since zip/tarball extraction strips the execute bit.
 
 ## Pion-owned authorization
@@ -327,7 +327,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   launcher's behaviour end to end with a stub pi; extend them, not the shim.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Since pi 0.84.3 `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
-  own private ModelRuntime, which the preload cannot patch — under it, model
+  own private ModelRuntime, which the preload cannot patch: under it, model
   authorization silently did nothing (an unapproved model received prompts).
   `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
   asserts an unapproved model gets zero requests. Patching a class from the

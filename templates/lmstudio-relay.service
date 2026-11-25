@@ -5,7 +5,7 @@
 # delivers the Windows LM Studio server.
 #
 # Install as a systemd USER unit in the WSL distro that runs the docker engine
-# (not needed on Docker Desktop — there host.docker.internal:1234 reaches the
+# (not needed on Docker Desktop: there host.docker.internal:1234 reaches the
 # host loopback by itself):
 #   mkdir -p ~/.config/systemd/user
 #   cp templates/lmstudio-relay.service ~/.config/systemd/user/

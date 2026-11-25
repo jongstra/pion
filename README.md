@@ -1,14 +1,14 @@
 <h1><img src="docs/brand/banner.png" alt="Pion. The coding agent for sensitive work. Contained. Controlled. Pragmatic." width="100%"></h1>
 
-Pion is the [Pi](https://pi.dev) coding agent, packaged for safe use in the
-org: every command the agent runs is **sandboxed**, network access is
-**locked down by default**, and everything security-relevant is pinned.
-It talks to a local model (LM Studio) or the org LLM endpoint — never a public
-provider.
+Pion is a coding agent for sensitive work, built on the open-source
+[Pi](https://pi.dev) coding agent. Every command runs in a **sandbox**, the
+network is **closed by default**, and everything security-relevant is pinned.
+It uses a model you host yourself: locally, for example with LM Studio, or
+behind your own LLM endpoint.
 
-Pion installs its own pinned copy of pi and keeps its config in
-`~/.pion/agent`. If you already use plain `pi`, it is not touched. On org
-machines: **use `pion`, not `pi`**.
+Pion is a separate project, not made by the developers of Pi. It installs its
+own pinned copy of pi and keeps its config in `~/.pion/agent`. If you already
+use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
 
 **Contents:** [How it works](#how-it-works) ·
 [1. Prerequisites](#1-install-the-prerequisites) ·
@@ -42,18 +42,12 @@ shows only its source.
 | **fd** (optional) | file-path completion in the editor |
 | **bubblewrap** + **socat** (Linux/WSL only) | the Linux sandbox; macOS has one built in |
 
-Pion refuses to start without the sandbox tools — it never runs unprotected.
+Pion refuses to start without the sandbox tools. It never runs unprotected.
 
 ### macOS ([Homebrew](https://brew.sh))
 
 ```bash
 brew install node ripgrep fd
-```
-
-To update later:
-
-```bash
-brew upgrade node ripgrep fd
 ```
 
 ### Debian / Ubuntu / WSL
@@ -86,7 +80,7 @@ sudo dnf install -y nodejs npm ripgrep fd-find bubblewrap socat
 
 To update later: `sudo dnf upgrade -y nodejs npm ripgrep fd-find`. On older
 releases whose Node is below 22.19, use nvm as above. RHEL UBI containers need
-an extra repository for bubblewrap — see
+an extra repository for bubblewrap: see
 [platform notes](docs/reference.md#rhel-ubi-containers).
 
 ### Check versions and update npm
@@ -110,7 +104,7 @@ git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion && cd pion && sh install.s
 
 The installer builds Pion into `~/.pion/dist` and puts the `pion` command in
 `~/.local/bin`. It may offer to download offline documentation for common
-languages — press Enter to skip; you can add docs any time later with
+languages. Press Enter to skip; you can add docs any time later with
 `/context install <language>`.
 
 If your shell can't find `pion` afterwards, add `~/.local/bin` to your `PATH`
@@ -146,18 +140,19 @@ any downloaded model inside Pion with `/model`.
 > is never overwritten, so it still names the old default. Change
 > `"defaultModel"` there to `"sharp-spark-x2.6-4b"`.
 
-### Using Pion in an organization
+### Using your own LLM endpoint
 
-Pion ships with no organization settings. Two edits set it up:
+Instead of LM Studio, or next to it, you can use an LLM server that you host
+elsewhere:
 
-1. **Your model endpoint**, per machine, in `~/.pion/agent/`:
-   - `models.json`: add `"your_org": { "baseUrl": "https://llm.example.internal/v1" }`
-   - `auth.json`: add `"your_org": { "type": "api_key", "key": "…" }`
-   - `settings.json`: add `"your_org/**"` to `enabledModels`
-2. **Hosts the agent may always reach**, in `org-config.json` in the Pion
-   checkout: list your own services (a package mirror, for example) under
+1. **The endpoint**, per machine, in `~/.pion/agent/`:
+   - `models.json`: add `"your_endpoint": { "baseUrl": "https://llm.example.internal/v1" }`
+   - `auth.json`: add `"your_endpoint": { "type": "api_key", "key": "…" }`
+   - `settings.json`: add `"your_endpoint/**"` to `enabledModels`
+2. **Other hosts the agent may always reach** (optional), in `org-config.json`
+   in the Pion checkout: list your own services, such as a package mirror, under
    `restrictedDomains`, then run `sh install.sh` again. Leave it empty and
-   `closed` mode reaches no host at all.
+   commands reach no host at all in `closed` mode.
 
 Details: [endpoint configuration](docs/reference.md#endpoints-modelsjson).
 
@@ -188,7 +183,7 @@ remembers its own mode:
 
 | Mode | Network access | Web search |
 |---|---|---|
-| `closed` *(default)* | org endpoints only | no |
+| `closed` *(default)* | only hosts you listed yourself | no |
 | `restricted` | + GitHub, GitLab, PyPI, Hugging Face, Google Drive | yes |
 | `open` | any public host | yes, plus page fetching |
 
@@ -197,7 +192,8 @@ couple of seconds and continues the same conversation. The sandbox and
 secret-file protection stay on in every mode. When the agent needs something
 outside the rules, Pion asks you first.
 
-Only `closed` keeps your code from leaving the machine. In `restricted` the
+Only `closed` keeps the agent off the internet, apart from hosts you listed
+yourself. Your model still receives what the agent reads. In `restricted` the
 agent can reach services such as GitHub, where anyone can upload with their
 own account, so a misled agent could send files there. Use `restricted` and
 `open` for work you would be comfortable sharing with those services.
@@ -245,7 +241,7 @@ missing and what to do next.
 
 ### WSL: Pion can't reach LM Studio on Windows
 
-Run LM Studio on Windows only — no second copy inside WSL is needed.
+Run LM Studio on Windows only. No second copy inside WSL is needed.
 
 1. Check whether WSL can see LM Studio's API:
 
@@ -276,26 +272,26 @@ Running inside a dev container instead? See
 
 ### Other common problems
 
-- **`pion: command not found`** — add `~/.local/bin` to your `PATH`.
-- **`missing sandbox dependencies`** — install the
+- **`pion: command not found`**: add `~/.local/bin` to your `PATH`.
+- **`missing sandbox dependencies`**: install the
   [prerequisites](#1-install-the-prerequisites) for your system.
-- **Sandbox fails on Linux/WSL** (e.g. `write /proc/self/uid_map`) — run Pion as
+- **Sandbox fails on Linux/WSL** (e.g. `write /proc/self/uid_map`): run Pion as
   a normal user (not root) with user namespaces enabled; see
   [platform notes](docs/reference.md#linux-and-wsl-user-namespaces).
-- **The agent can't `git init`, add a remote or change git config** — that's
+- **The agent can't `git init`, add a remote or change git config**: that's
   deliberate: git hooks and config run outside the sandbox, so Pion keeps the
   agent away from them. Run those git commands yourself.
-- **`git push` or `gh` fails** — also deliberate: the agent has no access to
+- **`git push` or `gh` fails**: also deliberate: the agent has no access to
   your SSH keys, git credentials or tokens. Push yourself.
 - **A tool fails on its cache folder** (uv, Hugging Face, pre-commit:
-  `Operation not permitted` or `Read-only file system` under `~/.cache`) —
+  `Operation not permitted` or `Read-only file system` under `~/.cache`):
   commands may write in the project and `/tmp` only. Pion asks whether to
   allow that one cache folder; answer "Allow for all projects" and the agent
   runs the command again. Or allow it yourself: `/allow ~/.cache/uv`, "Read and change".
-- **A gated or private Hugging Face model fails to download** — the agent has
+- **A gated or private Hugging Face model fails to download**: the agent has
   no Hugging Face login on purpose. Download it yourself in a normal
   terminal; public models work inside Pion.
-- **No models in `/model`** — make sure the LM Studio server is running and
+- **No models in `/model`**: make sure the LM Studio server is running and
   restart Pion; `/doctor` says whether the endpoint was reachable.
 
 ## Updating

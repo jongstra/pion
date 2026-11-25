@@ -209,7 +209,7 @@ test("guard: leaves ordinary paths and ungated tools alone", async () => {
 test("guard: fails closed when there is no UI to ask", async () => {
   const res = await fireToolCall("read", { path: "~/.npmrc" });
   assert.equal(res?.block, true);
-  assert.match(res.reason, /failing closed/, "a UI-less mode must refuse, never silently allow");
+  assert.match(res.reason, /access is refused/, "a UI-less mode must refuse, never silently allow");
 });
 
 test("guard: a session allowance covers one tool only, never a second one", async () => {

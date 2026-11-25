@@ -9,7 +9,7 @@ export default function (pi: ExtensionAPI) {
       const tokens = (label: string, n: unknown) => typeof n === 'number' && n > 0 ? ` · ${label} ${n.toLocaleString('en-US')} tokens` : '';
       const activeModel = model
         ? `${model.provider}/${model.id}${tokens('context', model.contextWindow)}${tokens('longest reply', model.maxTokens)}`
-        : 'none selected — check endpoint results below, then use /model';
+        : 'none selected: check endpoint results below, then use /model';
       const report = { ...await diagnostics(ctx.cwd), activeModel, loadedTools: pi.getActiveTools() };
       ctx.ui.notify(args.trim() ? JSON.stringify(report, null, 2) : formatDiagnostics(report), 'info');
     },

@@ -1,6 +1,6 @@
-# Pion — agent notes
+# Pion: agent notes
 
-Org-internal distribution of the pi coding agent: sandboxed, locked down by
+A sandboxed coding agent built on pi (a separate project), locked down by
 default, security-relevant parts pinned. User story: `README.md`. Full
 reference: `docs/reference.md`.
 

@@ -1,4 +1,4 @@
-// Pion LLM endpoints. Each provider needs only a baseUrl — Pion discovers its
+// Pion LLM endpoints. Each provider needs only a baseUrl: Pion discovers its
 // models and their live context limits from <baseUrl>/models automatically.
 // Omit contextWindow to follow server-side changes after restarting Pion. API
 // keys live in auth.json under the same provider ids. Add/rename/remove

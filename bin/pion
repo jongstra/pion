@@ -30,7 +30,7 @@ var launcher = path.join(pionDir, "lib", "launcher.mjs");
 if (!fs.existsSync(launcher)) {
   console.error(fs.existsSync(path.join(pionDir, "org-config.json"))
     ? "ERROR: " + pionDir + " is missing its vendored dependencies.\n       Installed runtime: re-run \"sh install.sh\" from a Pion checkout.\n       Dev checkout ($PION_DIR): run \"npm install\" in it first."
-    : "ERROR: Pion package not found at " + pionDir + " — re-run \"sh install.sh\" from a Pion checkout.");
+    : "ERROR: Pion package not found at " + pionDir + ". Re-run \"sh install.sh\" from a Pion checkout.");
   process.exit(1);
 }
 process.env.PI_CODING_AGENT_DIR = agentDir;

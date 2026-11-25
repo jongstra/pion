@@ -36,7 +36,7 @@ remove_link() {
       echo "    left $link alone (symlink does not point at this installation: $target)" >&2
     fi
   elif [ -e "$link" ]; then
-    echo "    left $link alone (not a symlink — not created by install.sh)" >&2
+    echo "    left $link alone (not a symlink, not created by install.sh)" >&2
   else
     echo "    no $what symlink at $link"
   fi
@@ -64,21 +64,21 @@ if [ "$PURGE" -eq 1 ]; then
   rmdir "$HOME/.pion" 2>/dev/null || true
 else
   echo "==> Left in place (remove yourself if you want them gone):"
-  [ -d "$PION_AGENT_DIR" ] && echo "    $PION_AGENT_DIR   (your API key, sessions, sandbox profile) — or re-run with --purge"
-  echo "    the Pion checkout, if you still have one — delete it manually"
+  [ -d "$PION_AGENT_DIR" ] && echo "    $PION_AGENT_DIR   (your API key, sessions, sandbox profile), or re-run with --purge"
+  echo "    the Pion checkout, if you still have one: delete it manually"
 fi
 
 echo
 echo "Not touched (shared / general-purpose):"
-echo "    ~/.pi                    your personal pi config — untouched by design"
+echo "    ~/.pi                    your personal pi config, untouched by design"
 echo "    ~/.context               offline doc packages (shared store; delete it"
 echo "                             yourself if nothing else uses the context CLI)"
-echo "    pi, context (global)     if present, those are YOUR installs — Pion vendored"
+echo "    pi, context (global)     if present, those are YOUR installs; Pion vendored"
 echo "                             its own copies and never touched them. (Older Pion"
 echo "                             versions installed them globally; if yours came from"
 echo "                             that and nothing else needs them:"
 echo "                             npm rm -g @earendil-works/pi-coding-agent @neuledge/context)"
-echo "    node, ripgrep,           left installed — general-purpose tools you may"
+echo "    node, ripgrep,           left installed: general-purpose tools you may"
 echo "    bubblewrap, socat        have had before Pion; remove them yourself only"
 echo "                             if nothing else needs them."
 echo "==> Done."
