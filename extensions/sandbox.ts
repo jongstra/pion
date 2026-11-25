@@ -13,6 +13,7 @@ import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs'
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
+import { nestedRepositoryMessage, nestedRepositoryWatch } from '../lib/nested-repositories.mjs';
 import { classifyTarget } from '../lib/allow-target.mjs';
 import { addFolder, checkFolder, folderAccess, folderNote, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
 import { homedir } from 'node:os';
@@ -42,6 +43,8 @@ export default function (pi: ExtensionAPI) {
       if (fresh.length > MAX_NOTICES) ctx.ui.notify(`Pion: ${fresh.length - MAX_NOTICES} more messages like these. Every folder they are about is closed to commands.`, 'warning');
       await startSandbox(runtime, ctx.cwd);
       ctx.ui.setStatus('sandbox', 'sandbox on');
+      watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];
+      nestedRepositories(ctx);
     } catch (error) {
       sandboxState.ready = false;
       sandboxState.failure = error instanceof Error ? error.message : String(error);
@@ -49,12 +52,25 @@ export default function (pi: ExtensionAPI) {
       throw error;
     }
   };
+  // Says which repositories lie in another one that git looks into, once each
+  // per session and again when one comes back, and returns what is new.
+  const nestedRepositories = (ctx: ExtensionContext) => {
+    const now = new Set(nested(watched).map(one => nestedRepositoryMessage(one, ctx.cwd)));
+    const fresh = [...now].filter(message => !named.has(message));
+    named = now;
+    const said = fresh.slice(0, MAX_NOTICES);
+    if (fresh.length > MAX_NOTICES) said.push(`Pion: ${fresh.length - MAX_NOTICES} more messages like these, about other git repositories inside yours.`);
+    for (const message of said) ctx.ui.notify(message, 'warning');
+    return said;
+  };
   const bash = createBashToolDefinition(process.cwd(), { operations: { exec: runSandboxed }, shellPath: '/bin/bash' });
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
   let closedHome = '', held = '';
   const noticed = new Set<string>();
+  let nested = nestedRepositoryWatch(process.platform);
+  let watched: string[] = [], named = new Set<string>();
   const refusedReads = new Set<string>();
   const refusedHosts = new Set<string>();
   // The session a running command belongs to: where a question about it goes.
@@ -67,13 +83,15 @@ export default function (pi: ExtensionAPI) {
     refusedHosts.clear();
     // Listed again for each session: what the agent cloned in the last one counts from here on.
     sandboxState.repositories = undefined;
+    nested = nestedRepositoryWatch(process.platform);
+    named = new Set();
     await refresh(ctx);
   });
   pi.on('session_shutdown', stopSandbox);
   pi.on('user_bash', async (_event, ctx) => {
     live = ctx;
     return sandboxState.ready
-      ? { operations: { exec: runSandboxed } }
+      ? { operations: { exec: async (...args: Parameters<typeof runSandboxed>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
       : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
   });
 
@@ -256,6 +274,13 @@ export default function (pi: ExtensionAPI) {
       const text = failure ?? `the user allowed reading ${visible(target)}. Run the command again.`;
       return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
     } catch { /* an offer is a convenience: never change a result because it failed */ }
+  });
+  // After every tool: a file tool can add what a command left out.
+  pi.on('tool_result', (event, ctx) => {
+    const said = nestedRepositories(ctx);
+    if (!said.length) return;
+    const text = [...said.map(message => message.replace(/^Pion: /, '')), "Don't add a git repository to another one. Tell the user about this message."].join('\n');
+    return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
   });
   // A cache folder is a write grant like any other, but a command cannot ask
   // while it runs. When its output shows that a cache folder refused a write,

@@ -224,8 +224,11 @@ request: "update the client in `~/Projects/other` too".
 
 Or start Pion in the folder above your projects, to work on all of them.
 
-Git hooks, git config and `.env` files stay protected either way. The agent is told
-to read an added folder's `AGENTS.md` before it works there, for that folder only.
+The git hooks, git config and `.env` files in your projects stay protected either
+way, with gaps on Linux. **A git repository the agent makes inside one of yours** is
+not: once it is added there, your own `git status` can run programs from it. Pion
+warns you when it sees one ([details](docs/reference.md#a-repository-inside-your-repository)).
+The agent is told to read an added folder's `AGENTS.md` before it works there, for that folder only.
 `/allow` is for everything else: one website, one file, a cache folder.
 
 **Sessions:** `pion -c` continues your last conversation in this project,

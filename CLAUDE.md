@@ -121,7 +121,8 @@ Sandbox runtime
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox. So are those of
   repositories in the project folder (`projectRepositories`): listed once per session,
-  none skipped past a limit.
+  none skipped past a limit. A repository inside another one is only seen
+  (`lib/nested-repositories.mjs`): never run git on it outside the sandbox.
 - Commands get a temp folder Pion makes (`commandTempFolder`,
   `CLAUDE_CODE_TMPDIR`): the runtime names `/tmp/claude` and never creates it.
 - An existing `.pi` or `.agents` in a project is write-protected. A missing

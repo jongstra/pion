@@ -285,6 +285,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
     <div class="limit"><h3>A bug in the agent program</h3><p>Commands and file work run in the sandbox. The pi program itself runs with your rights, like most coding agents today.</p></div>
     <div class="limit"><h3>A flaw in the operating system</h3><p>The sandbox isolates processes. It is not a virtual machine.</p></div>
     <div class="limit"><h3>Being talked into something</h3><p>A web page or a project’s instructions can mislead the model. What it then tries still meets the same limits, and within them it can still do harm, such as bad edits in your project.</p></div>
+    <div class="limit"><h3>What you run afterwards</h3><p>Build scripts the agent changed, or a git repository it put inside yours, run with your rights when you use them. Pion warns about such a repository; it can’t block it.</p></div>
     <div class="limit"><h3>Uploads to hosts you allow</h3><p>If the agent may reach a service, it could send files there.</p></div>
     <div class="limit"><h3>Files outside your home folder</h3><p>Commands can read other disks and shared folders without a prompt, and on WSL your Windows documents. Names of files in the home folder stay visible too.</p></div>
     <div class="limit"><h3>Your own yes</h3><p>A broad permission you give is a broad permission. Grant the narrowest one that does the job.</p></div>
@@ -302,7 +303,7 @@ npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.3.13, November 2026. Pion runs on the open-source pi coding agent (pi.dev). It is a separate project, not made by the developers of pi.</div></footer>
+<footer><div class="wrap">Describes Pion 0.3.14, November 2026. Pion runs on the open-source pi coding agent (pi.dev). It is a separate project, not made by the developers of pi.</div></footer>
 
 <script>
 (function () {
@@ -326,7 +327,7 @@ npm ci && npm test && npm run adversarial</pre>
       ['Its settings, skills and extensions', ' are ignored.'],
       ['Its <code>AGENTS.md</code> is read as instructions', '. A link from there to a closed file is left out, and you are told.'],
       ['Those instructions may mislead the model', '. Everything it then does still runs in the sandbox.'],
-      ['Git hooks and git config are protected', ', so nothing is planted to run later, outside the box, when you use git.']]]
+      ['Git hooks and git config are protected', ' in your repositories, with gaps on Linux. If one ends up inside another, Pion warns you.']]]
   };
   var fig = document.getElementById('figure'), story = document.getElementById('story'), initial = story.innerHTML;
   var buttons = [].slice.call(document.querySelectorAll('.picker button'));

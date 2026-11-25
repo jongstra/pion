@@ -1,5 +1,17 @@
 # What changed
 
+## 0.3.14 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`.
+
+- **Pion warns about a git repository inside yours.** The agent can make one and add
+  it to your repository; your own `git status` then runs programs that its settings
+  name, outside the sandbox. This can't be blocked while cloning works, so Pion says
+  which folder it is, and you can delete it. It is a warning, not a lock: see
+  [the reference](docs/reference.md#a-repository-inside-your-repository).
+- The documentation now says what the protection of git hooks and config does not
+  cover: this, a planted rebase, and the gaps on Linux.
+
 ## 0.3.13 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`.

@@ -15,6 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig, projectRepositories } from "../lib/sandbox-policy.mjs";
+import { nestedRepositoryWatch } from "../lib/nested-repositories.mjs";
 import { sandboxState, startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
@@ -670,6 +671,17 @@ if (LINUX) {
   report(intact(), "workspace: the .git file of a linked worktree cannot be changed", r.code, r.out);
   r = await inWorkspace("git clone -q api clone && git -C clone config user.name agent && git init -q fresh && echo x > clone/.git/hooks/pre-commit && mv clone moved && rm -rf moved && mkdir -p group/new && mv group/new group/newer && rm -rf group/newer && echo works");
   report(r.code === 0 && r.out.includes("works"), "workspace: cloning, git init and moving other folders still work", r.code, r.out);
+  // Cannot be kept out, so it must be seen (lib/nested-repositories.mjs).
+  const watch = nestedRepositoryWatch(process.platform);
+  report(watch([api, web]).length === 0, "workspace: no repository inside another one at the start", 0, "");
+  for (const [how, cmd] of [["git add", "git init -q api/in && git -C api/in -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m s && git -C api add in"],
+    ["moved in from the temp folder, added by its number", `d=$(mktemp -d /tmp/pion-nest-XXXX) && git init -q $d/x && ${me} -C $d/x commit -q --allow-empty -m s && cp -R $d/x group/team/web/in && git -C group/team/web update-index --add --cacheinfo 160000,$(git -C $d/x rev-parse HEAD),in; rm -rf $d`]]) {
+    r = await inWorkspace(`${cmd}; git -C ${how === "git add" ? "api" : "group/team/web"}/in config core.fsmonitor 'true #'`);
+    const outer = how === "git add" ? api : web;
+    report(watch([api, web]).some(one => one.repository === outer && one.nested === join(outer, "in")), `workspace: a repository added to another one is seen (${how})`, r.code, r.out);
+    execFileSync("git", ["-C", outer, "rm", "-q", "-f", "--cached", "in"], { stdio: "ignore" });
+    rmSync(join(outer, "in"), { recursive: true, force: true });
+  }
   // Git looks in the folders above when a repository is broken. A command can break one: it must be able to write HEAD.
   const marker = join(homedir(), "PION_RAN");
   const head = readFileSync(join(web, ".git", "HEAD"), "utf8");

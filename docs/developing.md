@@ -255,6 +255,17 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   can break a repository (HEAD must be writable), and git then goes up and takes the
   config it finds. macOS closes `.git` in each such folder, missing or not. Linux would
   need a placeholder folder while a command runs; a drill records the gap.
+- **A repository inside another one is seen, not stopped** (`lib/nested-repositories.mjs`,
+  2026-11-25). Tried and dropped: a deny on new `.git` names (a prepared folder is
+  renamed in, and `**/.git` also hits the outer `.git`), `diff.ignoreSubmodules`
+  (`.gitmodules` overrules it), `core.fsmonitor=false` in the user's environment
+  (reaches the inner git, but a filter or `post-index-change` hook there runs all the
+  same). For the same reason the Linux gaps (`commondir`, a repository around) were
+  left: closing them needs files in the user's `.git`, and this route stays. Pion reads
+  the index itself and never runs git on it; what it cannot read in full counts as
+  "cannot check", never as "none". A command writes that file, so: no link, no pipe, a
+  size limit, and the cache goes by ctime. `.git/modules` counts as the user's because
+  commands cannot change it; on Linux only one that was there at the first look.
 - **A closed path that is a link to nowhere** (`DANGLING`): its name is closed, and on
   macOS where it leads (`danglingEnd`), since a command could make that later. Linux
   cannot deny what is missing; there it counts from the next rules on.

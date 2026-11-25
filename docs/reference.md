@@ -1244,11 +1244,8 @@ submodule. Git work in all of them keeps working as described above. Pion looks
 once, when the session starts, and:
 
 - Repositories the agent creates or clones during the session are not protected,
-  since cloning must keep working: review
-  their hooks and config before you run git in them, **or in the project once the
-  agent has put one in its index** (`git add` of such a folder): `git status` in
-  the project also runs git in there. From the next session on they are protected,
-  as you left them.
+  since cloning must keep working: review their hooks and config before you run git
+  in them. From the next session on they are protected, as you left them.
 - A command can break a repository, since it must be able to write `.git/HEAD`,
   and git then looks for one in the folders above. So on macOS a command cannot
   make a repository in the folders between a protected one and the project
@@ -1269,6 +1266,38 @@ once, when the session starts, and:
 
 On macOS each command takes longer with many of them: about 0.06 s more with 50
 repositories and 0.4 s more with 200.
+
+#### A repository inside your repository
+
+Git looks into a repository that yours lists as a submodule: `git status` and
+`git diff` in yours also run git in there, with its config, filters and hooks,
+outside the sandbox. A command can make such a repository and add it to yours
+(`git add` of a clone does it by accident), and once it is committed `git status`
+shows nothing of it. No sandbox rule stops this while cloning must work. So Pion
+looks after every tool call, after each command you type with `!` and when a
+session starts, and says once per session:
+
+> Pion: using git in api may run programs from api/sub, a git repository inside it.
+> Delete api/sub unless you trust it.
+
+Delete the folder itself; nothing has to be done with git first. The agent gets
+the message too. Your own submodules do not count: commands cannot change their
+git folders in `.git/modules`. On Linux that is so only if `.git/modules` was there
+when the session started, so a submodule you fetch during a session is named.
+
+**It is a warning, not a lock.** It comes after the command, and an editor or
+shell prompt that runs git by itself can be faster. Pion does not judge what is in
+the repository. And it does not see:
+
+- one that is added in another branch only, until that branch is checked out;
+- git that you run in the inner folder itself, or in a clone the agent made;
+- a half-finished rebase that a command writes into `.git`: your next
+  `git rebase --continue` would run its steps. If `git status` speaks of a rebase
+  you did not start, use `git rebase --quit`;
+- repositories that are not found at the start (see above).
+
+When Pion cannot read git's list of files in a repository (a split or sparse
+index), it says that it cannot check there.
 
 A folder that Pion cannot list or read, in `.git`, in a folder you allowed for
 writing, or anywhere in the project while it looks for `.env` and key files, is
