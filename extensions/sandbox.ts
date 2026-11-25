@@ -5,7 +5,7 @@ import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/p
 import { insideRoots, isWithin, normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
+import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, canonicalRule, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
@@ -165,7 +165,7 @@ export default function (pi: ExtensionAPI) {
     if (!ctx) return refuse('host is not on the allow list');
     const config = effectivePolicy(ctx.cwd);
     // Granted while this request waited in line.
-    const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+    const allowed = allowedDomains(config, allowances);
     if (allowed.some(p => p !== '*' && domainMatches(host, p))) return true;
     if (refusedHosts.has(host)) return refuse(`${host} was declined earlier in this session; the user can allow it with /sandbox-allow domain ${host}`);
     const failure = await grant('domain', host, ctx, isPrivate ? LOCAL_ADDRESS_REASON : RUNNING_COMMAND_REASON);
@@ -213,7 +213,7 @@ export default function (pi: ExtensionAPI) {
             if (failure) throw new Error(failure);
             continue;
           }
-          const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+          const allowed = allowedDomains(config, allowances);
           if (!allowed.some(p => domainMatches(domain, p))) {
             const failure = await grant('domain', domain, ctx);
             if (failure) throw new Error(failure);
@@ -382,7 +382,7 @@ export default function (pi: ExtensionAPI) {
     const config = effectivePolicy(ctx.cwd);
     if (domain !== undefined) {
       const host = domain;
-      const allowed = [...config.network.allowedDomains, ...(config.mode === 'closed' ? [] : allowances.domains)];
+      const allowed = allowedDomains(config, allowances);
       if (!config.network.deniedDomains.some(p => domainMatches(host, p)) && allowed.some(p => (p !== '*' || host === '*') && domainMatches(host, p))) {
         ctx.ui.notify(`${visible(host)} is already allowed.`, 'info'); return;
       }

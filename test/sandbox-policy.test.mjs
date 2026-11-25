@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
+import { allowedDomains, matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
@@ -979,4 +979,10 @@ test('linked dotfiles and tools stay readable; a link in a writable place opens 
 test('a folder holds itself and what lies in it; `/` holds everything, and a longer name is another folder', () => {
   const lies = [['/a/b', '/a'], ['/a', '/a'], ['/a', '/'], ['/', '/'], ['/ab', '/a'], ['/', '/a'], ['/a', '/a/b']];
   assert.deepEqual(lies.map(([path, root]) => isWithin(path, root)), [true, true, true, true, false, false, false]);
+});
+
+test("closed mode suspends the session's domain exceptions; the other modes add them, each once", () => {
+  const network = { allowedDomains: ['llm.internal', 'a.example'] }, session = { domains: ['a.example', 'b.example'] };
+  assert.deepEqual(allowedDomains({ mode: 'closed', network }, session), ['llm.internal', 'a.example']);
+  for (const mode of ['restricted', 'open']) assert.deepEqual(allowedDomains({ mode, network }, session), ['llm.internal', 'a.example', 'b.example']);
 });

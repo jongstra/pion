@@ -84,6 +84,20 @@ test('only paths.mjs decides which errors say that nothing is there', () => {
   assert.deepEqual(using(/ENOTDIR/), ['lib/paths.mjs', 'lib/sandbox-files.mjs']);
 });
 
+// Closed mode suspends the session's domain exceptions. Put together by hand,
+// one caller forgets the mode and lets a suspended exception through. Use
+// allowedDomains. profiles.mjs adds a saved profile to the base one: another thing.
+test("only allowedDomains adds the session's domains to the allowed ones", () => {
+  assert.deepEqual(using(/allowedDomains,\s*\.\.\./), ['lib/profiles.mjs', 'lib/sandbox-policy.mjs']);
+});
+
+// A saved "open" that a policy file forbids is restricted. Whoever decides by
+// the saved mode alone opens what the policy closed. Use effectiveMode. mode.ts
+// reads the saved one to say that the two differ, and to refuse a switch to open.
+test('only effectiveMode turns the saved mode into the mode in force', () => {
+  assert.deepEqual(using(/\b(getMode|openModeAllowed)\(/), ['extensions/mode.ts', 'lib/mode.mjs']);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);

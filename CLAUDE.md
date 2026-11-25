@@ -11,7 +11,8 @@ Each rule below is one line. **Its reason and details are in
 
 - **Modes** (`lib/mode.mjs`): closed (default; org hosts only, no web search),
   restricted (+ curated `openModeExtraDomains`, web search), open (public
-  internet, web search and fetch). Unknown modes mean closed.
+  internet, web search and fetch). Unknown modes mean closed. Decide by
+  `effectiveMode`, never the saved mode: a forbidden open is restricted.
 - **Project state lives outside the repository**, in
   `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath`): mode, grants,
   added folders, restart marker. Never read `pion.json` or `sandbox.json` from a project;
@@ -72,7 +73,7 @@ Authorization
   and discovery reject redirects.
 - Denies survive grants (`lib/policy.mjs`), and a read deny also stops
   writes (`writeDenies`). Closed mode suspends saved and session exceptions
-  without deleting them.
+  without deleting them: session domains count through `allowedDomains` only.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
   (`lib/guard.mjs`), never both. Ask-first files are readable from the shell.
 - A denied credential file must not break its tool: `agentEnvironment` sets
@@ -155,7 +156,8 @@ Other
 - Launcher: `test/launcher.test.mjs` and `test/launcher-marker.test.mjs`, with
   a stub pi.
 - The structural rules above (extension order, one editor owner, one file
-  authorizer, who may start a process, one spelling of the path helpers) are checked by
+  authorizer, who may start a process, one spelling of the path helpers, of the
+  domains and of the mode in force) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

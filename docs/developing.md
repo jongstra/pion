@@ -130,6 +130,13 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   first. The same for "nothing is there" (`gone`, `present`), the start of a
   rule with a `*` (`fixedPart`) and the temp folders (`TEMP_FOLDERS`,
   profiles.mjs). Before writing such a helper, look in paths.mjs.
+- **One place adds the session's domains to the policy's**: `allowedDomains`
+  (sandbox-policy.mjs), for the shell, the web tools and what the user is shown.
+  Written out per caller, as it was in seven places, the next one forgets that
+  closed mode suspends them. **One place turns the saved mode into the mode in force**:
+  `effectiveMode` (mode.mjs), where a saved "open" that a policy file forbids
+  is restricted. `getMode` alone decides nothing; mode.ts reads it to say that
+  the two differ and to compare with the mode the user asks for.
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`

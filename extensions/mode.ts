@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { audit } from "../lib/audit.mjs";
-import { applyMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
+import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
 // Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: lib/launcher.mjs
 // starts pi with --no-extensions and passes -e flags for Pion plus — in
@@ -39,12 +39,9 @@ function setStatus(ctx: ExtensionContext, mode: Mode): void {
 
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
-    let mode = getMode(ctx.cwd);
-    if (mode === "open" && !openModeAllowed(ctx.cwd)) {
-      // Policy forbids the unbounded ("*") mode; fall back to the curated
-      // middle rather than all the way to closed — that keeps web search and
-      // the vetted domains, which the policy did not object to.
-      mode = "restricted";
+    const mode = effectiveMode(ctx.cwd);
+    // Only a saved "open" that a policy file forbids differs: it is saved as restricted below.
+    if (mode !== getMode(ctx.cwd)) {
       ctx.ui.notify(
         "Open mode is forbidden by a policy file (/sandbox names it). Reverting this repo to restricted.",
         "warning",

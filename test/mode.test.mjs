@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyMode, getMode, openModeAllowed, repoStateNotice, requestRestart } from "../lib/mode.mjs";
+import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { projectStatePath } from "../lib/paths.mjs";
 import { writeJson } from "../lib/settings.mjs";
@@ -39,6 +39,18 @@ test("policy file forbids open mode", () => {
   const cwd = repo();
   writeJson(join(cwd, ".pi", "policy.json"), { allowOpenMode: false });
   assert.equal(openModeAllowed(cwd), false);
+});
+
+test("the mode in force is the saved one, but a forbidden open counts as restricted", () => {
+  const cwd = repo();
+  for (const mode of /** @type {const} */ (["closed", "restricted", "open"])) {
+    applyMode(cwd, mode, org);
+    assert.equal(effectiveMode(cwd), mode);
+  }
+  writeJson(join(cwd, ".pi", "policy.json"), { allowOpenMode: false });
+  assert.deepEqual([getMode(cwd), effectiveMode(cwd), effectivePolicy(cwd).mode], ["open", "restricted", "restricted"]);
+  applyMode(cwd, "closed", org);
+  assert.equal(effectiveMode(cwd), "closed");
 });
 
 test("applyMode open materializes pion.json and an unbounded ('*') sandbox", () => {
