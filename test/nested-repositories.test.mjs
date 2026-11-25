@@ -125,13 +125,16 @@ test('a changed index is read again, whatever its time and size say', () => {
   const added = index(api);
   // Same size, same time: a file in the place of the entry.
   const plain = Buffer.from(added); plain.writeUInt32BE(0o100644, plain.indexOf('sub\0') - 62 + 24);
-  writeFileSync(join(api, '.git/index'), plain);
-  const { atime, mtime } = lstatSync(join(api, '.git/index'));
+  const file = join(api, '.git/index');
   const look = nestedRepositoryWatch('darwin');
-  assert.deepEqual(look([api]), []);
-  writeFileSync(join(api, '.git/index'), added);
-  utimesSync(join(api, '.git/index'), atime, mtime);
-  assert.deepEqual(found(look([api])), [[api, sub]]);
+  const { atime, mtime } = lstatSync(file);
+  const put = bytes => { writeFileSync(file, bytes); utimesSync(file, atime, mtime); };
+  for (let i = 0; i < 20; i++) {
+    put(plain);
+    assert.deepEqual(look([api]), [], `${i}`);
+    put(added);
+    assert.deepEqual(found(look([api])), [[api, sub]], `${i}: within one step of the file system's clock`);
+  }
 });
 
 test("the user's own submodules are not named, what a command puts in their place is", () => {
