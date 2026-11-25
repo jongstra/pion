@@ -144,6 +144,17 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   session's allowances or knows which list holds which kind: `/sandbox-revoke`
   and `/revoke` each had their own way to take one back, and the mapping was
   written out four times. A command keeps its own words and its own audit line.
+- **The rules are made from one look at the disk.** `observe` (sandbox-policy.mjs)
+  looks at what a command can change between two tool calls: where commands
+  may write, which folders hold a closed file (macOS) and what lies in the home
+  folder. `buildRuntimeConfig` makes the rules from that look, sandbox.ts keeps
+  it, and before the next tool call `sameLook` compares a later look with it
+  (`lookBefore`: all of it before a command on macOS, else the home folder
+  alone). Before, two strings were kept beside the rules and had to say what
+  the rules were made from; nothing held them to it. The search for closed files
+  ran twice per refresh, the home folder was listed up to three times per
+  command, and one string counted folders that the rules left out. What a look
+  finds is passed along (`Observed`, `Dangling`), never kept in the module.
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
@@ -290,7 +301,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   "cannot check", never as "none". A command writes that file, so: no link, no pipe, a
   size limit, and no cache: file times on Linux miss a change (10 ms for 100,000 files). `.git/modules` counts as the user's because
   commands cannot change it; on Linux only one that was there at the first look.
-- **A closed path that is a link to nowhere** (`DANGLING`): its name is closed, and on
+- **A closed path that is a link to nowhere** (`Dangling`): its name is closed, and on
   macOS where it leads (`danglingEnd`), since a command could make that later. Linux
   cannot deny what is missing; there it counts from the next rules on.
 - **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
@@ -300,7 +311,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
-  bash call (`heldState`; 20 ms here, 150 ms with 100,000 files, 90,000 of them in
+  bash call (`observe`; 20 ms here, 150 ms with 100,000 files, 90,000 of them in
   node_modules). node_modules and folders called `.git` are searched too
   (`everywhere`): a package with a `.env` or a test key moves like any other
   folder. ripgrep is then asked for the names only, which keeps it at that. An

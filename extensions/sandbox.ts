@@ -6,7 +6,7 @@ import { addException, removeException, userExceptions } from '../lib/exceptions
 import { insideRoots, isWithin, normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
+import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, observe, projectRepositories, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { commandHostNeeds, promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, canonicalRule, ipLiteral } from '../lib/address.mjs';
@@ -29,7 +29,8 @@ export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
-  let closedHome = '', held = '';
+  // What the running rules were made from: a later look is compared with it.
+  let observed: ReturnType<typeof observe> | undefined;
   const noticed = new Set<string>();
   let nested = nestedRepositoryWatch(process.platform);
   let watched: string[] = [], named = new Set<string>();
@@ -40,12 +41,11 @@ export default function (pi: ExtensionAPI) {
   const refresh = async (ctx: ExtensionContext) => {
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
-      // Before the rules are built: what appears in between is seen next time.
       const config = effectivePolicy(ctx.cwd);
-      closedHome = homeContentRules(config, allowances, ctx.cwd).rules.join('\0');
-      held = heldState(config, allowances, ctx.cwd);
+      // One look, and the rules from it: what appears after it is seen at the next tool call.
+      observed = observe(config, allowances, ctx.cwd);
       const notices = new Set<string>();
-      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string) => { notices.add(message); } });
+      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { observed, repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string) => { notices.add(message); } });
       // Once each, and a few at a time: a command can bring about hundreds
       // before every next one, and bury the one that matters.
       const fresh = [...notices].filter(message => !noticed.has(message));
@@ -191,12 +191,13 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
       const config = effectivePolicy(ctx.cwd);
-      // What appeared in the home folder since the last listing is closed too,
-      // and a folder that got a closed file since is held in place.
-      if (homeContentRules(config, allowances, ctx.cwd).rules.join('\0') !== closedHome ||
-          (event.toolName === 'bash' && heldState(config, allowances, ctx.cwd) !== held)) {
+      // What appeared in the home folder since the last look is closed too, and
+      // before a command a folder that got a closed file since is held in place.
+      let look = lookBefore(event.toolName === 'bash', config, allowances, ctx.cwd);
+      if (!observed || !sameLook(look, observed)) {
         await refresh(ctx);
         requireSandbox();
+        look = observed!;
       }
       if (event.toolName === 'bash') {
         // One name per host: `Example.com.` in a command is example.com in the question and in the rule.
@@ -211,7 +212,7 @@ export default function (pi: ExtensionAPI) {
         // not read gets the question first. Without it the command would see
         // a refusal on macOS and, on Linux, a folder that looks empty.
         if (config.protectHome) {
-          const denies = homeContentRules(config, allowances, ctx.cwd).denies;
+          const denies = look.home.denies;
           const granted: string[] = [];
           for (const named of pathsInCommand(String(event.input.command), homedir(), ctx.cwd)) {
             let target: string | undefined;

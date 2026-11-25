@@ -76,6 +76,9 @@ Authorization
   without deleting them: session domains count through `allowedDomains` only.
 - What the user allowed is one model (`lib/exceptions.mjs`): the only place
   that lists, adds or takes back an exception, in the session or saved.
+- The sandbox rules are made from one look at the disk (`observe`), and the
+  next tool call compares a later look with that one (`sameLook`). Never a
+  list kept beside it, and no state in `lib/sandbox-policy.mjs` between calls.
 - An extension asks; lib decides what there is to ask (`authorizeFile`,
   `commandHostNeeds` in `lib/permissions.mjs`), where it is tested without a UI.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
@@ -161,7 +164,8 @@ Other
   a stub pi.
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
-  domains and of the mode in force, one model of the user's exceptions) are checked by
+  domains and of the mode in force, one model of the user's exceptions, one
+  look for the sandbox rules) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { allowedDomains, matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
+import { allowedDomains, matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, observe, sameLook, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
@@ -435,11 +435,11 @@ test('a folder that cannot be searched for closed files is closed whole; a searc
     for (const file of ['apps/web/.env', 'other/.env', 'apps/web/server.key']) writeFileSync(join(root, file), 'x');
     const none = { domains: [], readPaths: [], writePaths: [] };
     const rules = [join(root, '**/.env')];
-    const before = heldState(effectivePolicy(root), none, root, 'darwin');
+    const before = observe(effectivePolicy(root), none, root, 'darwin');
     chmodSync(apps, 0);
     const held = foldersWithSecrets(rules);
     assert.deepEqual(held, { folders: [join(root, 'other')], complete: true, unread: [apps] });
-    assert.notEqual(before, heldState(effectivePolicy(root), none, root, 'darwin'), 'the rules are built again');
+    assert.ok(!sameLook(observe(effectivePolicy(root), none, root, 'darwin'), before), 'the rules are built again');
     for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
       /** @type {string[]} */ const notices = [];
       const { denyWrite } = buildRuntimeConfig(effectivePolicy(root), none, root, { platform, onNotice: m => notices.push(m) }).filesystem;
@@ -451,9 +451,9 @@ test('a folder that cannot be searched for closed files is closed whole; a searc
     assert.deepEqual(foldersWithSecrets(rules).unread, []);
     // A folder with nothing to hold in it changes the state too: it must be closed before the next command.
     mkdirSync(join(root, 'empty'));
-    const shown = heldState(effectivePolicy(root), none, root, 'darwin');
+    const shown = observe(effectivePolicy(root), none, root, 'darwin');
     chmodSync(join(root, 'empty'), 0);
-    assert.notEqual(shown, heldState(effectivePolicy(root), none, root, 'darwin'));
+    assert.ok(!sameLook(observe(effectivePolicy(root), none, root, 'darwin'), shown));
     chmodSync(join(root, 'empty'), 0o755);
     // The folder to search cannot even be reached: that is not "nothing there".
     mkdirSync(join(root, 'closed/inner'), { recursive: true });
@@ -489,11 +489,11 @@ test('macOS holds folders with closed files in place, and closes more when it ca
     assert.ok(!linux.denyRead.some(path => path.startsWith('/dev/')) && !linux.denyWrite.some(path => path.endsWith('.pion-pin')));
 
     // A folder that gets such a file later changes the state, so the rules are built again.
-    const before = heldState(effectivePolicy(root), none, root, 'darwin');
-    assert.equal(before, heldState(effectivePolicy(root), none, root, 'darwin'));
+    const before = observe(effectivePolicy(root), none, root, 'darwin');
+    assert.ok(sameLook(observe(effectivePolicy(root), none, root, 'darwin'), before));
     writeFileSync(join(root, 'plain/.env'), 'x');
-    assert.notEqual(before, heldState(effectivePolicy(root), none, root, 'darwin'));
-    assert.equal(heldState(effectivePolicy(root), none, root, 'linux'), '');
+    assert.ok(!sameLook(observe(effectivePolicy(root), none, root, 'darwin'), before));
+    assert.deepEqual(observe(effectivePolicy(root), none, root, 'linux').held, { folders: [], complete: true, unread: [] }, 'nothing is held there');
     // An added folder too.
     const other = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-held-other-')));
     mkdirSync(join(other, 'sub'));
@@ -1006,4 +1006,27 @@ test('a host named in a command needs a domain grant, local ports or nothing, or
   assert.equal(await needs('public.example', open), 'nothing');
   assert.deepEqual(await commandHostNeeds('wiki.corp.example', open, { domains: [] }, 'linux', lookup), { need: 'domain', reason: LOCAL_ADDRESS_REASON });
   assert.deepEqual([await needs('10.0.0.5', open), await needs('169.254.169.254', open)], ['nothing', 'refusal']);
+});
+
+test('the rules are made from the look they are given, and from nothing else that a look finds', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-look-')));
+  try {
+    mkdirSync(join(root, 'app'));
+    writeFileSync(join(root, 'app/.env'), 'x');
+    const none = { domains: [], readPaths: [], writePaths: [] }, config = effectivePolicy(root);
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      const observed = observe(config, none, root, platform);
+      assert.deepEqual(buildRuntimeConfig(config, none, root, { platform, observed }), buildRuntimeConfig(config, none, root, { platform }), platform);
+      // What the look says is what the rules say, and its messages are passed on.
+      /** @type {string[]} */ const notices = [];
+      const marked = { ...observed, home: { ...observed.home, rules: ['/marked/home'] }, held: { ...observed.held, folders: ['/marked/held'] }, notices: ['seen at the look'] };
+      const { denyRead, denyWrite } = buildRuntimeConfig(config, none, root, { platform, observed: marked, onNotice: m => notices.push(m) }).filesystem;
+      assert.ok(denyRead.includes('/marked/home'), platform);
+      assert.equal(denyWrite.includes('/marked/held/.pion-pin'), platform === 'darwin', platform);
+      assert.ok(notices.includes('seen at the look'), platform);
+      // A later look is the same until something a command can change has changed.
+      assert.ok(sameLook(observe(config, none, root, platform), observed), platform);
+      assert.ok(!sameLook({ home: marked.home }, observed) && sameLook({ home: observed.home }, observed), platform);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

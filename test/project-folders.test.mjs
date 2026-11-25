@@ -217,8 +217,8 @@ test('messages of a refresh come once, and a few at a time', { skip: skip || (pr
     assert.ok(notices.some(notice => /more messages like these/.test(notice)));
     await run('sandbox-enable');
     assert.equal(about().length, 0, 'not again');
-    const { heldState } = await load('lib/sandbox-policy.mjs'), { effectivePolicy } = await load('lib/policy.mjs');
-    const states = new Set(Array.from({ length: 6 }, () => heldState(effectivePolicy(cwd), sandboxState.allowances, cwd, 'darwin')));
-    assert.equal(states.size, 1, 'the same folders are the same state');
+    const { observe, sameLook } = await load('lib/sandbox-policy.mjs'), { effectivePolicy } = await load('lib/policy.mjs');
+    const looks = Array.from({ length: 6 }, () => observe(effectivePolicy(cwd), sandboxState.allowances, cwd, 'darwin'));
+    assert.ok(looks.every(look => sameLook(look, looks[0])), 'the same folders are the same look');
   } finally { for (const dir of odd) { chmodSync(dir, 0o755); rmSync(dir, { recursive: true }); } }
 });

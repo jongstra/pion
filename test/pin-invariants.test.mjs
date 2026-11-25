@@ -112,6 +112,19 @@ test('only permissions.mjs decides what a host named in a command needs', () => 
   assert.deepEqual(using(/\b(shellHostVerdict|loopbackNeeds)\(/), ['lib/address.mjs', 'lib/permissions.mjs']);
 });
 
+// The rules are made from one look at the disk (observe), and the next tool
+// call compares a later look with that same one. Two lists kept beside it had
+// to say what the rules were made from, and nothing held them to it: a search
+// ran twice per refresh, and one list counted folders the rules left out.
+test('the sandbox rules are made from the look that the next tool call is compared with', () => {
+  assert.deepEqual(using(/\bbuildRuntimeConfig\(/), ['extensions/sandbox.ts', 'lib/sandbox-policy.mjs']);
+  const extension = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8');
+  assert.match(extension, /observed = observe\([^)]*\);[^]{0,300}buildRuntimeConfig\([^;]*\{ observed,/);
+  assert.match(extension, /sameLook\(look, observed\)/);
+  // What a look finds is passed along, never kept in the module between two calls.
+  assert.doesNotMatch(readFileSync(join(PKG_ROOT, 'lib/sandbox-policy.mjs'), 'utf8'), /^(?:const \w+ = new (?:Map|Set)\(|let )/m);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);
