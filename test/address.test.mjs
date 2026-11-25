@@ -110,3 +110,35 @@ test("a host no rule covers is allowed, put to the user, or refused", async () =
   assert.equal(await hostVerdict("169.254.169.254", false, never), "blocked");
   assert.equal(await hostVerdict("169.254.169.254", true, lookup), "blocked");
 });
+
+// IPv6 has more ways to carry an IPv4 address than the mapped form, and older
+// ranges for private use. Where a network delivers them, they lead to the same
+// local places; none of them is the public internet.
+test("IPv6 forms that carry or stand for a local address are not public", async () => {
+  for (const [ip, expected] of /** @type {const} */ ([
+    ["::127.0.0.1", "private"], ["::7f00:1", "private"], ["::10.0.0.5", "private"], ["::169.254.169.254", "blocked"],
+    ["2002:7f00:1::", "private"], ["2002:a9fe:a9fe::1", "blocked"], ["2002:c0a8:101::1", "private"],
+    ["::ffff:0:127.0.0.1", "private"], ["::ffff:0:a9fe:a9fe", "blocked"],
+    ["64:ff9b:1::7f00:1", "private"], ["64:ff9b:1:abcd::1", "private"],
+    ["fec0::1", "private"], ["feff::1", "private"],
+  ])) {
+    assert.equal(addressClass(ip), expected, ip);
+    assert.notEqual(await hostVerdict(`[${ip}]`, true), "allow", ip);
+    assert.notEqual(await hostVerdict("named.test", true, resolver({ "named.test": [ip] })), "allow", `a name that resolves to ${ip}`);
+  }
+  // The same forms around a public address stay public, and so does ordinary IPv6.
+  for (const ip of ["::8.8.8.8", "2002:808:808::1", "::ffff:0:8.8.8.8", "2001:db8::1", "2606:4700:4700::1111", "2001::1"]) assert.equal(addressClass(ip), "public", ip);
+});
+
+test("the metadata addresses of other clouds can never be allowed", async () => {
+  for (const ip of ["100.100.100.200", "192.0.0.192", "168.63.129.16", "fd20:ce::254", "fd00:ec2::254", "169.254.169.254", "::ffff:100.100.100.200", "64:ff9b::c000:c0"]) {
+    assert.equal(addressClass(ip), "blocked", ip);
+    assert.equal(await hostVerdict(ip.includes(":") ? `[${ip}]` : ip, false), "blocked", `${ip} without a wildcard`);
+    assert.equal(await shellHostVerdict(ip.includes(":") ? `[${ip}]` : ip, true), "blocked", `${ip} under a rule that names it`);
+  }
+  assert.equal(await hostVerdict("metadata.test", true, resolver({ "metadata.test": ["100.100.100.200"] })), "blocked");
+  // Their neighbours are ordinary private or public addresses.
+  assert.equal(addressClass("100.100.100.201"), "private");
+  assert.equal(addressClass("192.0.0.191"), "private");
+  assert.equal(addressClass("168.63.129.17"), "public");
+});

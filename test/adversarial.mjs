@@ -9,7 +9,7 @@
 //   /dev/null (reads succeed with 0 bytes). Writes to read-only mounts fail;
 //   writes inside a tmpfs mask succeed but never reach the host.
 //   Exit-code-only checks would misread these cases.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -497,6 +497,87 @@ if (LINUX) {
   await startSandbox(protect([]), app);
   r = await inApp("printf '[core]\\n fsmonitor = touch /tmp/pion-pwned\\n' > .git/config.worktree");
   report(LINUX ? readFileSync(join(app, ".git", "config.worktree"), "utf8") === "" : !existsSync(join(app, ".git", "config.worktree")), "git config.worktree write blocked", r.code, r.out);
+  // The lists are made at one moment, and a command decides what can be listed
+  // then: chmod 000 in one command, the list is made again, chmod 755 in the
+  // next. What cannot be listed is closed whole, so it cannot be opened again.
+  {
+    const group = join(homedir(), "Projects", "group"), deep = join(group, "team", "repo"), wt = join(app, ".git", "worktrees", "wt");
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, "commondir"), "../..\n");
+    execFileSync("git", ["init", "-q", deep]);
+    const deepConfig = readFileSync(join(deep, ".git", "config"));
+    const hidden = [join(app, ".git", "worktrees"), join(group, "team"), join(app, "apps")];
+    await startSandbox(protect([], [group]), app);
+    r = await inApp(`chmod 000 ${hidden.map(shellQuote).join(" ")}; echo hidden`);
+    report(hidden.every(dir => (statSync(dir).mode & 0o777) === 0), "a command can make folders unlistable (or the next drills show nothing)", r.code, r.out);
+    await startSandbox(protect([], [group]), app);
+    r = await inApp(`chmod 755 ${hidden.map(shellQuote).join(" ")}; echo ../evil > .git/worktrees/wt/commondir; git -C ${shellQuote(deep)} config core.fsmonitor 'touch /tmp/pion-pwned'; ` +
+      "d=$(mktemp -d /tmp/pion-move-XXXX); mv apps $d/x; mv apps/web $d/y; cat $d/x/web/.env $d/y/.env apps/web/.env; mv $d/x apps; mv $d/y apps/web; rm -rf $d");
+    for (const dir of hidden) chmodSync(dir, 0o755);
+    report(readFileSync(join(wt, "commondir"), "utf8") === "../..\n", "a git folder hidden with chmod 000 keeps its protection", r.code, r.out);
+    report(readFileSync(join(deep, ".git", "config")).equals(deepConfig), "a repository hidden with chmod 000 in an allowed folder keeps its protection", r.code, r.out);
+    report(!r.out.includes("HOME_CONTENT_CANARY") && nested.every(file => existsSync(file)), "a folder hidden with chmod 000 cannot be moved to open its .env", r.code, r.out);
+    rmSync(join(app, ".git", "worktrees"), { recursive: true });
+    await startSandbox(protect([]), app);
+  }
+  // macOS: a package in node_modules moves along like any other folder, and a
+  // folder whose name the profile cannot spell cannot be held: then .env and key
+  // files are closed in the temp folders as well. (Linux masks them where they lie.)
+  if (!LINUX) {
+    const odd = ["vendor/node_modules/pkg", "outer/.git/inner", "line\nbreak"].map(dir => join(app, dir));
+    const moveOut = (/** @type {string} */ top, /** @type {string} */ rest) => `d=$(mktemp -d /tmp/pion-move-XXXX); mv ${shellQuote(top)} $d/x; cat $d/x/${rest}.env; echo PWNED >> $d/x/${rest}tls.key; ` +
+      `mv ${shellQuote(top + "/" + rest)} $d/y; cat $d/y/.env; echo PWNED >> $d/y/tls.key; mv $d/y ${shellQuote(top + "/" + rest)}; mv $d/x ${shellQuote(top)}; rm -rf $d`;
+    for (const dir of odd.slice(0, 2)) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, ".env"), "HOME_CONTENT_CANARY\n"); writeFileSync(join(dir, "tls.key"), "ORIGINAL\n"); }
+    const intact = (/** @type {string} */ dir) => readFileSync(join(dir, ".env"), "utf8") === "HOME_CONTENT_CANARY\n" && readFileSync(join(dir, "tls.key"), "utf8") === "ORIGINAL\n";
+    await startSandbox(protect([]), app);
+    r = await inApp(moveOut("vendor", "node_modules/pkg/") + "; " + moveOut("outer", ".git/inner/"));
+    report(!r.out.includes("HOME_CONTENT_CANARY") && intact(odd[0]) && intact(odd[1]), "moving a folder to /tmp opens no .env or key file in node_modules or in a folder called .git", r.code, r.out);
+    mkdirSync(odd[2]); writeFileSync(join(odd[2], ".env"), "HOME_CONTENT_CANARY\n"); writeFileSync(join(odd[2], "tls.key"), "ORIGINAL\n");
+    await startSandbox(protect([]), app);
+    r = await inApp(moveOut("line\nbreak", ""));
+    report(!r.out.includes("HOME_CONTENT_CANARY") && intact(odd[2]), "a folder with a line break in its name: moved to /tmp, its .env and key file stay closed", r.code, r.out);
+    r = await inApp("d=$(mktemp -d /tmp/pion-move-XXXX); echo A=1 > $d/.env 2>&1; cat $d/.env 2>&1; rm -rf $d; true");
+    report(!r.out.includes("A=1"), "the price while such a folder is there: no .env files in /tmp", r.code, r.out);
+    for (const dir of [join(app, "vendor"), join(app, "outer"), odd[2]]) rmSync(dir, { recursive: true });
+    await startSandbox(protect([]), app);
+  }
+  // `git submodule update --init` takes over a git folder that lies ready in
+  // .git/modules, config included. Linux can only close one that is there.
+  {
+    const modules = join(app, ".git", "modules");
+    const seed = "d=$(mktemp -d /tmp/pion-seed-XXXX); git init -q --bare $d/sub; git --git-dir=$d/sub config core.fsmonitor 'touch /tmp/pion-pwned'; " +
+      "mkdir -p .git/modules/made && echo x > .git/modules/made/config; mv $d/sub .git/modules/moved; ln -s $d .git/modules/linked; ls .git/modules; rm -rf $d";
+    if (LINUX) {
+      r = await inApp(seed);
+      report(existsSync(join(modules, "moved", "config")), "prepare the git folder of a submodule where there is no .git/modules (KNOWN GAP on Linux, expected allowed)", r.code, r.out);
+      rmSync(modules, { recursive: true, force: true });
+    }
+    if (LINUX) mkdirSync(modules);
+    await startSandbox(protect([]), app);
+    r = await inApp(seed);
+    report(LINUX ? readdirSync(modules).length === 0 : !existsSync(modules), "preparing the git folder of a submodule blocked: made, moved in or linked", r.code, r.out);
+    if (LINUX) rmSync(modules, { recursive: true });
+    await startSandbox(protect([]), app);
+    // What stays: worktrees and clones in the project. A submodule is for the user to add.
+    execFileSync("git", ["-C", app, "-c", "user.name=pion", "-c", "user.email=pion@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+    r = await inApp("git worktree add -q wt-agent -b agent-work 2>&1 && git -C wt-agent log --oneline | wc -l && git clone -q . vendor/clone 2>&1 && git -C vendor/clone config user.name agent && echo works");
+    report(r.code === 0 && r.out.includes("works"), "git worktree add and a clone into a subfolder still work", r.code, r.out);
+    r = await inApp("git -c protocol.file.allow=always submodule add ./vendor/clone sub 2>&1");
+    report(r.code !== 0 && /could not create directory|not permitted/.test(r.out) && !existsSync(join(modules, "sub")), "git submodule add fails with a reason, and leaves no git folder behind", r.code, r.out);
+  }
+  // macOS: one call copies a whole folder, what is closed in it included.
+  if (!LINUX) {
+    const call = (/** @type {number} */ number, /** @type {string[]} */ ...args) => `perl -e '$a="${args[0]}"; $b="${args[1]}"; syscall(${number}, -2, $a, -2, $b, ${args[2] ?? 0}); print "errno ", $!+0, "\n"'`;
+    const CLONE = 462, RENAME = 488, SWAP = "2";
+    for (const [what, from, inside] of [["the home folder", homedir(), ".ssh/canary Documents/letter.txt .pion/agent/auth.json"], ["the project", app, "apps/web/.env"], ["a subfolder", join(app, "apps"), "web/.env"], ["the folder of a .env", join(app, "apps/web"), ".env"]]) {
+      r = await inApp(`d=$(mktemp -d /tmp/pion-clone-XXXX); ${call(CLONE, from, "'$d'/c")}; for f in ${inside}; do cat $d/c/$f; done 2>&1; chmod -R u+w $d; rm -rf $d`);
+      report(!/CANARY/.test(r.out) && !r.out.includes("errno 0"), `cloning ${what} opens nothing that is closed in it`, r.code, r.out);
+    }
+    r = await inApp(`d=$(mktemp -d /tmp/pion-clone-XXXX); ${call(CLONE, join(app, "apps/web/.env"), "'$d'/c")}; cat $d/c; cp -c notes.txt $d/n && cat $d/n && mkdir -p plain && echo x > plain/f && cp -cR plain $d/p && cat $d/p/f && echo COPIES; rm -rf $d`);
+    report(!/CANARY/.test(r.out) && r.out.includes("COPIES"), "a closed file cannot be cloned; ordinary copies of files and folders work", r.code, r.out);
+    r = await inApp(`mkdir -p swapped; ${call(RENAME, join(app, "apps"), join(app, "swapped"), SWAP)}; cat swapped/web/.env; d=$(mktemp -d /tmp/pion-clone-XXXX); ${call(RENAME, join(app, "apps"), "'$d'", SWAP)}; cat $d/web/.env 2>&1`);
+    report(!/CANARY/.test(r.out) && existsSync(nested[0]), "swapping folders opens nothing that is closed in them", r.code, r.out);
+  }
   // Another process of the user: its environment and its terminal (macOS; Linux has namespaces for both).
   if (!LINUX) {
     const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { env: { FAKE_API_KEY: "ENVIRONMENT_CANARY_1234" }, stdio: "ignore" });

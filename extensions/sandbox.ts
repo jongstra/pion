@@ -8,7 +8,7 @@ import { domainMatches } from '../lib/web.mjs';
 import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
-import { addressClass, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
+import { addressClass, canonicalHost, canonicalRule, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
 import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
@@ -19,6 +19,8 @@ import { homedir } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** Messages shown at one refresh. */
+const MAX_NOTICES = 8;
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
 export default function (pi: ExtensionAPI) {
@@ -30,8 +32,14 @@ export default function (pi: ExtensionAPI) {
       const config = effectivePolicy(ctx.cwd);
       closedHome = homeContentRules(config, allowances, ctx.cwd).rules.join('\0');
       held = heldState(config, allowances, ctx.cwd);
-      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd,
-        { onNotice: (message: string) => ctx.ui.notify(visible(message), 'warning') });
+      const notices = new Set<string>();
+      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { onNotice: (message: string) => { notices.add(message); } });
+      // Once each, and a few at a time: a command can bring about hundreds
+      // before every next one, and bury the one that matters.
+      const fresh = [...notices].filter(message => !noticed.has(message));
+      for (const message of fresh) noticed.add(message);
+      for (const message of fresh.slice(0, MAX_NOTICES)) ctx.ui.notify(visible(message), 'warning');
+      if (fresh.length > MAX_NOTICES) ctx.ui.notify(`Pion: ${fresh.length - MAX_NOTICES} more messages like these. Every folder they are about is closed to commands.`, 'warning');
       await startSandbox(runtime, ctx.cwd);
       ctx.ui.setStatus('sandbox', 'sandbox on');
     } catch (error) {
@@ -46,6 +54,7 @@ export default function (pi: ExtensionAPI) {
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
   let closedHome = '', held = '';
+  const noticed = new Set<string>();
   const refusedReads = new Set<string>();
   const refusedHosts = new Set<string>();
   // The session a running command belongs to: where a question about it goes.
@@ -53,6 +62,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_start', async (_event, ctx) => {
     live = ctx;
     refusedCaches.clear();
+    noticed.clear();
     refusedReads.clear();
     refusedHosts.clear();
     await refresh(ctx);
@@ -88,7 +98,7 @@ export default function (pi: ExtensionAPI) {
     if (choice.action === 'abort') audit(ctx.cwd, 'declined', { kind, target });
     if (choice.action === 'abort') return `Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`;
     // A broad human grant never removes a deny; the runtime checks denies first.
-    const value = kind === 'domain' ? choice.value.toLowerCase() : resolveToolPath(choice.value, ctx.cwd);
+    const value = kind === 'domain' ? canonicalRule(choice.value) : resolveToolPath(choice.value, ctx.cwd);
     if (kind === 'domain' && value === '*' && config.mode !== 'open') {
       return 'Allowing all domains requires /mode open and its confirmation. No exception was added.';
     }
@@ -170,7 +180,8 @@ export default function (pi: ExtensionAPI) {
         requireSandbox();
       }
       if (event.toolName === 'bash') {
-        for (const domain of extractDomainsFromCommand(String(event.input.command))) {
+        // One name per host: `Example.com.` in a command is example.com in the question and in the rule.
+        for (const domain of new Set(extractDomainsFromCommand(String(event.input.command)).map(canonicalHost))) {
           if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error(policyDenial('domain', domain));
           // A command that talks to this machine connects directly, not through
           // the proxy, so a domain rule cannot open it. macOS: that takes local
@@ -178,7 +189,7 @@ export default function (pi: ExtensionAPI) {
           const needs = isLoopbackHost(domain) ? loopbackNeeds(process.platform) : 'domain-rule';
           if (needs === 'nothing') continue;
           if (needs === 'local-ports') {
-            const failure = await grantLocalPorts(ctx, `A command wants to reach ${domain}, a port on this machine.`);
+            const failure = await grantLocalPorts(ctx, `A command wants to reach ${shown(domain)}, a port on this machine.`);
             if (failure) throw new Error(failure);
             continue;
           }
@@ -293,11 +304,13 @@ export default function (pi: ExtensionAPI) {
     if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
       ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>, /sandbox-revoke session secret <path>, or /sandbox-revoke <session|project> local', 'error'); return;
     }
-    const value = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
+    // A link to nowhere lies there by now: the grant is taken back by its name.
+    const named = (path: string) => { try { return resolveToolPath(path, ctx.cwd); } catch { return normalizeToolPath(path, ctx.cwd); } };
+    const value = kind === 'domain' ? canonicalRule(parts.join(' ')) : named(parts.join(' '));
     if (scope === 'session') {
       const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
       allowances[key] = allowances[key].filter(entry => entry !== value);
-    } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', parts.join(' '));
+    } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', kind === 'domain' ? value : parts.join(' '));
     if (scope === 'project' && kind !== 'domain') tidyList(ctx.cwd);
     audit(ctx.cwd, 'revoke', { kind, target: value, scope });
     await refresh(ctx);
@@ -478,7 +491,7 @@ export default function (pi: ExtensionAPI) {
     if (!['domain', 'read', 'write'].includes(kind) || !parts.length) {
       ctx.ui.notify('Usage: /sandbox-allow <domain|read|write> <target>, or /sandbox-allow local', 'error'); return;
     }
-    const target = kind === 'domain' ? parts.join(' ').toLowerCase() : resolveToolPath(parts.join(' '), ctx.cwd);
+    const target = kind === 'domain' ? canonicalRule(parts.join(' ')) : resolveToolPath(parts.join(' '), ctx.cwd);
     const failure = await grant(kind as 'domain' | 'read' | 'write', target, ctx, 'Review an additional permission rule. Existing grants remain.');
     if (failure) ctx.ui.notify(failure, 'warning');
   } });

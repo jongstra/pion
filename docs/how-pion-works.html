@@ -272,7 +272,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
     <div class="fact"><h3>A project cannot configure Pion</h3><p>Settings, skills and extensions in a repository are ignored. The one file Pion accepts can only make the rules stricter.</p></div>
     <div class="fact"><h3>Nothing security-relevant floats</h3><p>pi and Anthropic’s sandbox runtime are pinned to exact versions. Pion’s patch to the runtime is verified by hash before it starts.</p></div>
     <div class="fact"><h3>Only models you approved get prompts</h3><p>Any other model or address is refused, also when a provider tries to change the destination. Redirects are not followed.</p></div>
-    <div class="fact"><h3>Every permission leaves a trace</h3><p>Grants, refusals and mode switches go to an audit log the agent can neither read nor write. It never records command text or file content.</p></div>
+    <div class="fact"><h3>Every permission leaves a trace</h3><p>Grants and mode switches go to an audit log, refusals to a second one, and the agent can read or write neither. They never record command text or file content.</p></div>
     <div class="fact"><h3>It is attacked before each release</h3><p>Automated tests, and drills that try to break out of the real sandbox, on macOS and Linux.</p></div>
     <div class="fact"><h3>No plug-ins, no MCP servers</h3><p>They would run outside the sandbox with your rights, so Pion leaves them out.</p></div>
   </div>
@@ -302,7 +302,7 @@ npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.3.10, November 2026. Pion runs on the open-source pi coding agent (pi.dev). It is a separate project, not made by the developers of pi.</div></footer>
+<footer><div class="wrap">Describes Pion 0.3.11, November 2026. Pion runs on the open-source pi coding agent (pi.dev). It is a separate project, not made by the developers of pi.</div></footer>
 
 <script>
 (function () {

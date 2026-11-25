@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { matchesPattern, buildRuntimeConfig, expandWriteDenies, foldersWithSecrets, heldState, gitProtections, gitSafeDirectories, extractDomainsFromCommand, homeContentRules, insideRoots, writeRoots } from '../lib/sandbox-policy.mjs';
@@ -142,7 +142,7 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.ok(mac.filesystem.denyRead.includes(join(root, '**/.env.*')), 'read denies cover nested .env.* too');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '.env')), 'concrete entries stay concrete');
     assert.ok(mac.filesystem.denyWrite.includes(join(root, '**/.env')), 'and .env is also denied at any depth');
-    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/commondir', '.git/config', '.git/config.worktree', '.git/hooks', '.pi', 'apps/web/.pion-pin', 'deep/x/.pion-pin'], 'no expansion off Linux: the folders are held instead');
+    assert.deepEqual(relative(mac.filesystem.denyWrite).filter(p => !p.includes('*') && p !== '.pion-pin'), ['.agents', '.env', '.git/.pion-pin', '.git/commondir', '.git/config', '.git/config.worktree', '.git/hooks', '.git/modules', '.pi', 'apps/web/.pion-pin', 'deep/x/.pion-pin', 'node_modules/p/.pion-pin'], 'no expansion off Linux: the folders are held instead');
 
     /** @type {string[]} */ const notices = [];
     const linux = buildRuntimeConfig(effectivePolicy(root), allowances, root, { platform: 'linux', onNotice: m => notices.push(m) });
@@ -174,23 +174,23 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
 test('git protections cover hooks and config of the project repository on both platforms', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-')));
   try {
-    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config'), join(root, '.git/config.worktree'), join(root, '.git/commondir')],
+    assert.deepEqual(gitProtections(root, 'darwin'), [join(root, '.git/hooks'), join(root, '.git/config'), join(root, '.git/config.worktree'), join(root, '.git/commondir'), join(root, '.git/modules')],
       'macOS denies them before a repository exists');
     assert.deepEqual(gitProtections(root, 'linux'), [], 'Linux: no repository, nothing to mount');
 
     for (const dir of ['.git/hooks', '.git/modules/sub/hooks', '.git/worktrees/wt']) mkdirSync(join(root, dir), { recursive: true });
     for (const file of ['.git/config', '.git/modules/sub/config', '.git/worktrees/wt/config.worktree']) writeFileSync(join(root, file), '');
-    const expected = ['.git/config', '.git/hooks', '.git/modules/sub/config', '.git/modules/sub/hooks',
-      '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort();
+    // The git folders of submodules are closed whole, those of worktrees name by name.
+    const expected = ['.git/config', '.git/hooks', '.git/modules', '.git/worktrees/wt/config.worktree'].map(p => join(root, p)).sort();
     assert.deepEqual([...gitProtections(root, 'linux')].sort(), expected);
     // `commondir` sends git to another folder for its config: macOS denies it before there is one.
-    const missing = ['commondir', 'config.worktree'].flatMap(name => ['.git/' + name, '.git/modules/sub/' + name]).map(p => join(root, p));
+    const missing = ['.git/commondir', '.git/config.worktree', ...['hooks', 'config', 'commondir', 'modules'].map(name => '.git/worktrees/wt/' + name)].map(p => join(root, p));
     assert.deepEqual([...gitProtections(root, 'darwin')].sort(), [...expected, ...missing].sort());
-    for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) writeFileSync(path, '');
+    for (const path of missing) writeFileSync(path, '');
     for (const platform of /** @type {const} */ (['linux', 'darwin'])) {
-      for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) assert.ok(gitProtections(root, platform).includes(path), path);
+      for (const path of missing) assert.ok(gitProtections(root, platform).includes(path), path);
     }
-    for (const path of [...missing, join(root, '.git/worktrees/wt/commondir')]) rmSync(path);
+    for (const path of missing) rmSync(path);
 
     // A linked worktree: .git is a pointer file into the main repository.
     const main = join(root, 'main.git'), wt = join(root, 'checkout'), gitdir = join(main, 'worktrees', 'checkout');
@@ -290,6 +290,186 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
   }
 });
 
+// A list is made at one moment, and a command decides what is readable at that
+// moment: `chmod 000` on a folder, and what is in it was skipped. What cannot be
+// listed or read is closed whole. Only "not there" means nothing is there.
+const cannotHide = process.getuid?.() === 0 && 'root reads every folder';
+test('a git folder that cannot be listed or read is closed whole, never skipped', { skip: cannotHide }, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-hidden-')));
+  /** @type {string[]} */ const hidden = [];
+  const hide = (/** @type {string} */ path) => { chmodSync(path, 0); hidden.push(path); };
+  const show = () => { for (const path of hidden.splice(0)) chmodSync(path, 0o755); };
+  try {
+    for (const dir of ['.git/hooks', '.git/worktrees/wt']) mkdirSync(join(root, dir), { recursive: true });
+    for (const file of ['.git/config', '.git/worktrees/wt/commondir']) writeFileSync(join(root, file), '');
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      assert.ok(gitProtections(root, platform).includes(join(root, '.git/worktrees/wt/commondir')), `${platform}: listed`);
+      /** @type {string[]} */ const notices = [];
+      hide(join(root, '.git/worktrees'));
+      assert.ok(gitProtections(root, platform, m => notices.push(m)).includes(join(root, '.git/worktrees')), `${platform}: worktrees unlistable`);
+      assert.ok(notices.length === 1 && notices[0].includes(join(root, '.git/worktrees')), 'the notice names the folder');
+      show();
+      hide(join(root, '.git/worktrees/wt'));
+      const one = gitProtections(root, platform);
+      assert.ok(one.includes(join(root, '.git/worktrees/wt')) || one.includes(join(root, '.git/worktrees/wt/commondir')), `${platform}: one worktree unlistable`);
+      show();
+      hide(join(root, '.git'));
+      const all = gitProtections(root, platform);
+      assert.ok(all.includes(join(root, '.git')) || ['hooks', 'config', 'worktrees'].every(name => all.includes(join(root, '.git', name))), `${platform}: .git unlistable`);
+      show();
+    }
+    // The project folder itself: whether there is a `.git` cannot be told.
+    const shut = join(root, 'shut');
+    mkdirSync(join(shut, '.git'), { recursive: true });
+    hide(shut);
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) assert.ok(gitProtections(shut, platform).includes(join(shut, '.git')), `${platform}: project unreadable`);
+    show();
+    // Neither a folder nor a file: nothing git can use, and nothing a command may put something in.
+    const odd = join(root, 'odd');
+    mkdirSync(odd);
+    assert.equal(spawnSync('mkfifo', [join(odd, '.git')]).status, 0);
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) assert.deepEqual(gitProtections(odd, platform), [join(odd, '.git')]);
+    // A link to a git folder: the folder it leads to is the repository.
+    const linked = join(root, 'linked');
+    mkdirSync(linked);
+    symlinkSync(join(root, '.git'), join(linked, '.git'));
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) assert.ok(gitProtections(linked, platform).includes(join(root, '.git/config')), `${platform}: linked .git`);
+
+    // A linked worktree whose git folder cannot be read: where it sends git is unknown.
+    const main = join(root, 'main.git'), wt = join(root, 'checkout'), gitdir = join(main, 'worktrees', 'checkout');
+    mkdirSync(gitdir, { recursive: true }); mkdirSync(wt);
+    writeFileSync(join(gitdir, 'commondir'), '../..\n');
+    writeFileSync(join(wt, '.git'), `gitdir: ${gitdir}\n`);
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      hide(gitdir);
+      assert.ok(gitProtections(wt, platform).includes(gitdir), `${platform}: git folder of a worktree unreadable`);
+      show();
+      hide(join(gitdir, 'commondir'));
+      const denies = gitProtections(wt, platform);
+      assert.ok(denies.includes(gitdir) || denies.includes(join(gitdir, 'commondir')), `${platform}: commondir unreadable`);
+      show();
+    }
+  } finally { show(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a folder that cannot be listed in an allowed folder is closed whole, with a notice', { skip: cannotHide || noClosedHome() }, () => {
+  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-hidden-')));
+  const before = process.env.HOME;
+  process.env.HOME = home;
+  const project = join(home, 'Projects/app'), added = join(home, 'work'), group = join(added, 'group'), repo = join(group, 'repo');
+  try {
+    for (const dir of [project, join(repo, '.git/hooks')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(repo, '.git/config'), '');
+    const rules = (/** @type {NodeJS.Platform} */ platform, /** @type {string[]} */ notices = []) =>
+      buildRuntimeConfig({ ...effectivePolicy(project), protectHome: false }, { domains: [], readPaths: [], writePaths: [added] }, project, { platform, onNotice: m => notices.push(m) }).filesystem;
+    // A cache folder is not searched for `.env` files, so only the look for repositories can see it.
+    const cache = join(home, '.cache/tool'), sub = join(cache, 'sub');
+    mkdirSync(join(sub, 'repo/.git'), { recursive: true });
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      chmodSync(sub, 0);
+      /** @type {string[]} */ const notices = [];
+      try {
+        const { denyWrite } = buildRuntimeConfig({ ...effectivePolicy(project), protectHome: false }, { domains: [], readPaths: [], writePaths: [cache] }, project, { platform, onNotice: m => notices.push(m) }).filesystem;
+        assert.ok(denyWrite.includes(sub), `${platform}: unlistable folder in a cache folder`);
+        assert.equal(notices.filter(notice => notice.includes(sub)).length, 1);
+      } finally { chmodSync(sub, 0o755); }
+      chmodSync(join(sub, 'repo/.git'), 0);
+      try {
+        // One level down only there, so `sub/repo` is not looked at; `sub` as the allowed folder is.
+        const seen = /** @type {string[]} */ ([]);
+        const { denyWrite } = buildRuntimeConfig({ ...effectivePolicy(project), protectHome: false }, { domains: [], readPaths: [], writePaths: [sub] }, project, { platform, onNotice: m => seen.push(m) }).filesystem;
+        assert.ok(denyWrite.some(path => path.startsWith(join(sub, 'repo/.git'))), `${platform}: unlistable .git in a cache folder`);
+        if (platform === 'linux') assert.ok(seen.some(notice => notice.includes(join(sub, 'repo/.git'))), 'the notice of a git folder reaches the user');
+      } finally { chmodSync(join(sub, 'repo/.git'), 0o755); }
+    }
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      assert.ok(rules(platform).denyWrite.includes(join(repo, '.git/config')), `${platform}: listed`);
+      for (const folder of [group, repo, join(repo, '.git')]) {
+        chmodSync(folder, 0);
+        /** @type {string[]} */ const notices = [];
+        try {
+          const { denyWrite, allowWrite } = rules(platform, notices);
+          assert.ok(denyWrite.some(path => folder === path || folder.startsWith(path + '/') || path === join(repo, '.git/config')), `${platform}: ${folder} is closed`);
+          assert.ok(allowWrite.includes(added), 'the rest of the allowed folder stays writable');
+          assert.ok(notices.some(notice => notice.includes(folder)), `${platform}: the notice names ${folder}`);
+        } finally { chmodSync(folder, 0o755); }
+      }
+    }
+  } finally {
+    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// `git submodule update --init` takes over a git folder that lies ready in
+// .git/modules, with its config. Rules for names there (config, hooks) do not
+// stop a prepared folder that is moved in, nor a link, so the folder is closed whole.
+test('.git/modules is closed whole: a later submodule cannot be prepared', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-git-modules-')));
+  try {
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.git/config'), '');
+    assert.ok(gitProtections(root, 'darwin').includes(join(root, '.git/modules')), 'macOS: before there is one');
+    assert.ok(!gitProtections(root, 'linux').includes(join(root, '.git/modules')), 'Linux cannot close what is not there');
+    mkdirSync(join(root, '.git/modules/sub/hooks'), { recursive: true });
+    writeFileSync(join(root, '.git/modules/sub/config'), '');
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      const denies = buildRuntimeConfig(effectivePolicy(root), { domains: [], readPaths: [], writePaths: [] }, root, { platform }).filesystem.denyWrite;
+      assert.ok(denies.includes(join(root, '.git/modules')), platform);
+      assert.ok(!denies.some(path => path.startsWith(join(root, '.git/modules/'))), 'one rule, whatever is in it');
+    }
+    const none = { domains: [], readPaths: [], writePaths: [] };
+    for (const name of ['.git/modules/new/HEAD', '.git/modules/sub/index', '.git/modules']) {
+      assert.equal(authorizeFile('write', join(root, name), root, effectivePolicy(root), none, 'prompt').verdict, 'deny', name);
+    }
+    assert.equal(authorizeFile('write', join(root, 'src/modules/a.ts'), root, effectivePolicy(root), none, 'prompt').verdict, 'allow');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a folder that cannot be searched for closed files is closed whole; a search that failed otherwise counts as incomplete', { skip: cannotHide }, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-held-hidden-')));
+  const apps = join(root, 'apps');
+  try {
+    mkdirSync(join(apps, 'web'), { recursive: true });
+    mkdirSync(join(root, 'other'));
+    for (const file of ['apps/web/.env', 'other/.env', 'apps/web/server.key']) writeFileSync(join(root, file), 'x');
+    const none = { domains: [], readPaths: [], writePaths: [] };
+    const rules = [join(root, '**/.env')];
+    const before = heldState(effectivePolicy(root), none, root, 'darwin');
+    chmodSync(apps, 0);
+    const held = foldersWithSecrets(rules);
+    assert.deepEqual(held, { folders: [join(root, 'other')], complete: true, unread: [apps] });
+    assert.notEqual(before, heldState(effectivePolicy(root), none, root, 'darwin'), 'the rules are built again');
+    for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      /** @type {string[]} */ const notices = [];
+      const { denyWrite } = buildRuntimeConfig(effectivePolicy(root), none, root, { platform, onNotice: m => notices.push(m) }).filesystem;
+      assert.ok(denyWrite.includes(apps), `${platform}: closed whole`);
+      assert.ok(notices.some(notice => notice.includes(apps)), `${platform}: the notice names it`);
+    }
+    assert.ok(expandWriteDenies(rules).includes(apps));
+    chmodSync(apps, 0o755);
+    assert.deepEqual(foldersWithSecrets(rules).unread, []);
+    // A folder with nothing to hold in it changes the state too: it must be closed before the next command.
+    mkdirSync(join(root, 'empty'));
+    const shown = heldState(effectivePolicy(root), none, root, 'darwin');
+    chmodSync(join(root, 'empty'), 0);
+    assert.notEqual(shown, heldState(effectivePolicy(root), none, root, 'darwin'));
+    chmodSync(join(root, 'empty'), 0o755);
+    // The folder to search cannot even be reached: that is not "nothing there".
+    mkdirSync(join(root, 'closed/inner'), { recursive: true });
+    chmodSync(join(root, 'closed'), 0);
+    assert.equal(foldersWithSecrets([join(root, 'closed/inner/**/.env')]).complete, false);
+    chmodSync(join(root, 'closed'), 0o755);
+    // An error that names no folder, and an exit code that says "not everything".
+    const rg = join(root, 'rg');
+    for (const [script, complete] of /** @type {const} */ ([['printf "other/.env\\0"; echo "something else went wrong" >&2; exit 2', false],
+      ['printf "other/.env\\0"; exit 2', false], ['printf "other/.env\\0"; exit 0', true], ['exit 1', true]])) {
+      writeFileSync(rg, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      assert.equal(foldersWithSecrets(rules, { rg }).complete, complete, script);
+    }
+  } finally { chmodSync(apps, 0o755); rmSync(root, { recursive: true, force: true }); }
+});
+
 // A rule for `.env` at any depth closes the file where it lies. On macOS a
 // command could move the folder to /tmp and read it there.
 test('macOS holds folders with closed files in place, and closes more when it cannot list them all', () => {
@@ -301,10 +481,10 @@ test('macOS holds folders with closed files in place, and closes more when it ca
     }
     const none = { domains: [], readPaths: [], writePaths: [] };
     const mac = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin' }).filesystem;
-    for (const folder of ['apps/web', 'apps/web/deep', 'certs']) assert.ok(mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
-    for (const folder of ['only', 'plain', 'node_modules/x']) assert.ok(!mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
+    for (const folder of ['apps/web', 'apps/web/deep', 'certs', 'node_modules/x']) assert.ok(mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
+    for (const folder of ['only', 'plain']) assert.ok(!mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
     assert.ok(!mac.denyRead.some(path => /^\/(?:private\/)?tmp\/\*\*/.test(path)), 'temp folders stay usable');
-    for (const terminal of ['/dev/tty*', '/dev/pty*', '/dev/cu.*']) assert.ok(mac.denyRead.includes(terminal), terminal);
+    for (const terminal of ['/dev/tty*', '/dev/pty*', '/dev/cu.*', '/dev/console']) assert.ok(mac.denyRead.includes(terminal), terminal);
     const linux = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'linux' }).filesystem;
     assert.ok(!linux.denyRead.some(path => path.startsWith('/dev/')) && !linux.denyWrite.some(path => path.endsWith('.pion-pin')));
 
@@ -332,7 +512,40 @@ test('macOS holds folders with closed files in place, and closes more when it ca
     for (const list of [full.denyRead, full.denyWrite]) {
       for (const name of ['**/.env', '**/.env.*']) assert.ok(list.some(path => /^\/(?:private\/)?tmp\//.test(path) && path.endsWith('/tmp/' + name)), name);
     }
-    assert.equal(notices.filter(notice => /too many folders/.test(notice)).length, 1);
+    assert.equal(notices.filter(notice => /cannot hold every folder/.test(notice)).length, 1);
+    // Key files are closed for writing only, so elsewhere too.
+    assert.ok(full.denyWrite.some(path => path.endsWith('/tmp/**/*.key')) && !full.denyRead.some(path => path.endsWith('/tmp/**/*.key')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('macOS holds folders in node_modules and in a folder called .git too, and a name it cannot write as a rule counts as incomplete', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-held-names-')));
+  try {
+    const rules = [join(root, '**/.env'), join(root, '**/*.key')];
+    for (const file of ['vendor/node_modules/pkg/.env', 'vendor/node_modules/pkg/tls.key', 'outer/.git/inner/.env', 'tab\tname/.env', 'star*name/.env']) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), 'x');
+    }
+    assert.deepEqual(foldersWithSecrets(rules), { folders: ['outer/.git/inner', 'star*name', 'tab\tname', 'vendor/node_modules/pkg'].map(folder => join(root, folder)), complete: true, unread: [] });
+    // A rule's `?` and brackets are plain characters; ripgrep is not asked for such a name.
+    mkdirSync(join(root, 'brackets'));
+    writeFileSync(join(root, 'brackets/odd[1]?.txt'), 'x');
+    assert.deepEqual(foldersWithSecrets([join(root, '**/odd[1]?.txt')]).folders, [join(root, 'brackets')]);
+    // A line break or another control character: the sandbox profile cannot spell the rule.
+    for (const name of ['line\nbreak', 'carriage\rreturn', 'bell\x07']) {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, '.env'), 'x');
+      const held = foldersWithSecrets(rules);
+      assert.ok(!held.complete && !held.folders.includes(join(root, name)), JSON.stringify(name));
+      rmSync(join(root, name), { recursive: true });
+    }
+    // Nor one that cannot be listed.
+    if (!cannotHide) {
+      mkdirSync(join(root, 'hidden\x07folder'));
+      chmodSync(join(root, 'hidden\x07folder'), 0);
+      assert.deepEqual({ ...foldersWithSecrets(rules), folders: [] }, { folders: [], complete: false, unread: [] });
+      chmodSync(join(root, 'hidden\x07folder'), 0o755);
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -116,6 +116,8 @@ Sandbox runtime
   git, `.env`, `.pi`, `.agents`. A `.git` never ends the search for repositories.
 - macOS: folders with a closed file are pinned (`foldersWithSecrets`), terminals and
   other processes are closed (`TERMINALS`, the patch). Keep all three.
+- What cannot be listed or read is closed whole, never skipped (`gone`, `present`):
+  a command can `chmod 000` a folder. Never `existsSync` for a protection.
 - Git hooks and config are Pion's to protect (`gitProtections`,
   `isGitProtectedPath`); git must keep working inside the sandbox.
 - Commands get a temp folder Pion makes (`commandTempFolder`,
@@ -135,7 +137,10 @@ Other
 - A repository's `sessionDir` is overruled by the launcher
   (`lib/session-folder.mjs`): pi reads it before its trust check.
 - Audit log (`lib/audit.mjs`): targets and Pion's own reasons, never command
-  text or file content.
+  text or file content. Refusals go to `audit-refused.log`, never to
+  `audit.log`: the agent chooses how many there are.
+- Hosts are compared under one name (`canonicalHost`, `lib/address.mjs`).
+  What pi prints beside its screen is filtered in the preload.
 
 ## Verifying changes
 

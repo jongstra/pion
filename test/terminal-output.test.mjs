@@ -115,6 +115,21 @@ test('print mode: a terminal gets clean text, a file or pipe gets the bytes', ()
   assert.deepEqual(written, [`answer\n${E}[32mok${E}[0m\n`, `answer${ATTACKS.clipboard}\n${E}[32mok${E}[0m\n`]);
 });
 
+test('bytes and other encodings printed to a terminal are cleaned like text; callbacks still run', () => {
+  /** @type {any[][]} */
+  const written = [];
+  const terminal = /** @type {any} */ ({ isTTY: true, write: (/** @type {any[]} */ ...args) => { written.push(args); const last = args.at(-1); if (typeof last === "function") last(); return true; } });
+  cleanPrintOutput(terminal);
+  let called = 0;
+  terminal.write(Buffer.from(`a${ATTACKS.clipboard}b`));
+  terminal.write(new TextEncoder().encode(`c${ATTACKS.title}d`));
+  terminal.write(Buffer.from(`e${ATTACKS.clipboard}f`).toString('base64'), 'base64');
+  terminal.write(`g${ATTACKS.title}h\n`, 'utf8', () => { called++; });
+  terminal.write(`i${ATTACKS.title}j`, () => { called++; });
+  assert.deepEqual(written.map(args => args[0]), ['ab', 'cd', 'ef', 'gh\n', 'ij']);
+  assert.equal(called, 2);
+});
+
 test('a long text of unfinished sequences takes no time to speak of', () => {
   for (const start of [`${E}]`, `${E}_`, `${E}[`, E, `${E}]${E}[`, `${E}[1A${E}]1337;File=`, `${E}P`]) {
     const begin = performance.now();

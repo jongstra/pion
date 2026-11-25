@@ -360,7 +360,9 @@ One entry per provider in `models.json`:
   another allowed model or reports that none is available.
 - **`enabledModels`** lists, as patterns, the models sessions may use. A
   pattern is matched without regard to case against `provider/id` and against
-  the bare id. Write `provider/**`, not `provider/*`: a single `*` stops at a
+  the bare id. A pattern that begins with one of your providers (`org/**`)
+  is about that provider only: a model that another endpoint calls `org/x`
+  is not covered by it. Write `provider/**`, not `provider/*`: a single `*` stops at a
   `/`, so `lmstudio/*` leaves out ids such as `lmstudio/google/gemma-4-12b`,
   and pi then starts on another model without a warning. The launcher rewrites
   single-star entries when it starts.
@@ -520,8 +522,16 @@ entries and the deny lists back, and keeps what you added. Good to know:
 The `*` of open mode covers the public internet only. This machine
 (`localhost`, `127.0.0.1`), private networks (`10.x`, `172.16–31.x`,
 `192.168.x`) and their IPv6 equivalents need a rule that names the host.
-Link-local and cloud-metadata addresses (`169.254.x`) cannot be allowed at
-all.
+Link-local and cloud-metadata addresses cannot be allowed at all: `169.254.x`,
+and the metadata addresses of Alibaba (`100.100.100.200`), Oracle
+(`192.0.0.192`), Azure (`168.63.129.16`), and of AWS and Google on IPv6.
+IPv6 addresses that carry an IPv4 address (`::ffff:…`, `::127.0.0.1`,
+`2002:…`, NAT64) count as that IPv4 address.
+
+**One name per host.** `Example.com`, `example.com.` and, for a name in
+Unicode, its punycode are the same host: a deny rule holds for all of them,
+and a rule is saved and shown under one name (`bücher.example` as
+`xn--bcher-kva.example`).
 
 | Route | Not allowed by name | Allowed by name |
 |-------|---------------------|-----------------|
@@ -556,8 +566,9 @@ ranges. Loopback, link-local and metadata answers are refused by the sandbox
 runtime for shell traffic; the web tools have no such second check.
 
 Web requests time out, responses are bounded, and every redirect is checked
-against the same rules. Model requests and model discovery reject redirects
-entirely, so an approved endpoint cannot forward a prompt elsewhere.
+against the same rules. Model requests of every kind and model discovery
+reject redirects entirely, so an approved endpoint cannot forward a prompt
+elsewhere.
 
 ### What commands may read
 
@@ -681,6 +692,10 @@ allow the repositories you work on instead. Limits:
 
 - A repository that appears later is protected from the next start, mode
   switch or grant.
+- A folder in it that Pion cannot list is closed whole for commands, with a
+  message that names it: a repository in it would go unseen.
+- Repositories deeper than three levels, in `node_modules` or below a hidden
+  folder are not found, so not protected.
 - In cache folders, tool folders and other hidden folders of your home, and
   when you allow the home folder itself, commands are only kept out of a `.env`
   directly in the allowed folder. In the first three, repositories are looked
@@ -759,17 +774,31 @@ from.
 
 ### Audit log
 
-Pion appends one line to `~/.pion/agent/audit.log` for every permission event:
-a grant, a declined prompt, a refusal, a revocation, a secret-file allowance
-and a mode switch. Each line is JSON with the time, the project folder and the
-target (a path or host name):
+Pion appends one line for every permission event, to two files in
+`~/.pion/agent`:
+
+| File | Holds |
+|------|-------|
+| `audit.log` | what you decided: a grant, a declined question, a revocation, a secret-file allowance, a mode switch |
+| `audit-refused.log` | what Pion refused: a file tool on a closed path, a command that names a host that is not allowed, a host a running command was refused at the proxy, a `web_search` or `web_fetch` that the rules forbid |
+
+Each line is JSON with the time, the project folder and the target (a path
+or host name):
 
     {"time":"2026-11-12T16:02:11.412Z","project":"/work/app","event":"grant","kind":"domain","target":"example.com","scope":"session"}
 
-The agent can neither read nor write that folder. The log never contains
-command text or file contents. It stays on the machine; at 5 MB it is renamed
-to `audit.log.1` and a new one starts. Writing it is best effort: a log that
-cannot be written does not stop a session.
+Refusals have their own file because the agent decides how many there are:
+however many, they cannot push a decision out of `audit.log`. The same
+refusal within a minute is written once; the next one after that minute, or
+the end of the session, adds `"repeated": n`. A value is cut at 300 bytes.
+
+The agent can neither read nor write that folder. The logs never contain
+command text or file contents; of a web address only the host. They stay on
+the machine; at 5 MB a file is renamed to `audit.log.1` or
+`audit-refused.log.1` and a new one starts, so the older refusals go first.
+Not logged: what the operating system refuses a command (a closed file, a
+direct connection). Writing the logs is best effort: a log that cannot be
+written does not stop a session.
 
 ### Secret files
 
@@ -1056,8 +1085,10 @@ cannot move the cursor, erase a line, set your clipboard or draw an image over a
 question: Pion lets only colors, links and images the read tool opened reach
 the terminal. In a question a space in a path shows as `␣` and an invisible
 character as `\u{…}`; a path or host that could disguise itself is refused
-without a question. Output that you send to a file or another program is not
-changed.
+without a question. The same filter is on everything else Pion prints to a
+terminal: answers in print mode, `--list-models` (a model server chooses those
+names), warnings and errors. Output that you send to a file or another
+program is not changed.
 
 **It does not stop:**
 
@@ -1144,6 +1175,17 @@ or key file, or a folder above it: elsewhere the file would be open. With more
 than 300 such folders, or when listing them takes over two seconds, Pion says so
 and closes `.env` files in temporary and other allowed folders instead.
 
+On macOS a folder that holds a `.env` or key file, at any depth, in
+`node_modules` too, cannot be moved, renamed or removed by a command, nor can
+the folders above it: moved to `/tmp`, the file would be open. Pion makes that
+list again before every command. When it cannot hold every such folder (more
+than 300, a search that did not finish, or a folder with a line break or
+control character in its name), it says so, and commands can then not use
+`.env` files in `/tmp` and other allowed folders either, nor write key files
+there. In a project with 100,000 files this costs about 0.15 s per command.
+A process that a command leaves running keeps the rules of its start: a `.env`
+you add later in a subfolder is not held against that process.
+
 Creating a new `.env` is blocked on macOS. Linux could only block it with an
 empty placeholder in the project, which a model takes for a real file, so
 there a command can create one where none exists. It holds only what the
@@ -1178,18 +1220,39 @@ agent's own write and edit tools are guarded either way.
 (`core.hooksPath`, `core.fsmonitor`, aliases, filters) run outside the
 sandbox the next time you use git. So the agent cannot write `.git/hooks`,
 `.git/config`, `.git/config.worktree` or `.git/commondir`, which sends git to
-another folder for the rest (submodule and worktree git folders included), and cannot
+another folder for the rest (the git folders of linked worktrees included), and cannot
 rename or replace `.git` or the folders above it, from a command or from the
-write and edit tools. Ordinary git work (add, commit, branch, checkout) keeps
-working. What the agent cannot do: `git init` in the project root (macOS),
-and anything that writes git config, such as adding a remote, `git push -u`
-or `git config`, and removing a linked worktree. Do those yourself. Repositories the agent creates or clones
+write and edit tools. Ordinary git work (add, commit, branch, checkout,
+`git worktree add`) keeps working. What the agent cannot do: `git init` in the
+project root (macOS), and anything that writes git config, such as adding a
+remote, `git push -u` or `git config`, and removing a linked worktree. Do those yourself.
+
+**Submodules.** `.git/modules` holds the git folders of submodules, each with
+its own hooks and config, and `git submodule update --init` takes over one that
+already lies there. So `.git/modules` is closed whole: the agent can edit a
+submodule's files and read its history, but cannot commit, fetch or switch
+branches in it, and `git submodule add` or `update` stops with "could not
+create directory" or "Operation not permitted". Do the git work in a submodule
+yourself. Rules for single names in that folder would not do: a prepared git
+folder can be moved in whole.
+
+Repositories the agent creates or clones
 in subfolders are not protected, since cloning must keep working: review
 their hooks and config before you run git in them, **or in the project once the
-agent has added one to it as a submodule**: `git status` in the project also
-runs git in its submodules. On Linux a command can create a `commondir` or
-`config.worktree` that is not there yet (git reads the second only with
-`extensions.worktreeConfig` on), and a repository created after
+agent has put one in its index** (`git add` of such a folder): `git status` in
+the project also runs git in there.
+
+A folder that Pion cannot list or read, in `.git`, in a folder you allowed for
+writing, or anywhere in the project while it looks for `.env` and key files, is
+closed whole for commands, and Pion names it: it cannot tell what is in it, and
+a command could have made it unreadable to be skipped. Make the folder readable
+for yourself and the message goes away at the next command or grant.
+
+On Linux a command can create a `commondir`, a `config.worktree` or a
+`.git/modules` folder that is not there yet (git reads the second only with
+`extensions.worktreeConfig` on; in a clone whose submodules are not fetched,
+look at `.git/modules` before you run `git submodule update --init`, or run it
+before you start Pion), and a repository created after
 the sandbox started is protected from the next start, mode switch or grant.
 Project files that run code by design (`package.json` scripts, a `.husky/`
 folder, Makefiles) stay the agent's to edit: review them before you run them.

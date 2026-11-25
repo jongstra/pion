@@ -370,22 +370,27 @@ test('a secret-file allowance is session state like any other: listed by /sandbo
 });
 
 test('grants, refusals and revocations are written to the audit log, without command text', async () => {
-  const log = () => readFileSync(join(agent, 'audit.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  // Decisions in one file, refusals in another: the agent decides how many refusals there are.
+  const read = name => existsSync(join(agent, name)) ? readFileSync(join(agent, name), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+  const log = () => read('audit.log'), refused = () => read('audit-refused.log');
   const commands = ext('sandbox.ts').commands;
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   ctx.hasUI = true;
   ctx.ui.select = async () => 'Allow for this session';
   try {
-    const before = log().length;
+    const before = log().length, refusedBefore = refused().length;
     assert.equal(await call('bash', { command: 'curl -H "Authorization: Bearer FAKE_TOKEN_123" https://audited.example/x' }), undefined);
-    assert.equal((await call('read', { path: '.env' }))?.block, true);
+    // A name of its own: the same refusal within a minute is counted, not written again.
+    assert.equal((await call('read', { path: '.env.audited' }))?.block, true);
+    assert.equal((await call('read', { path: '.env.audited' }))?.block, true);
     await commands.get('sandbox-revoke').handler('session domain audited.example', ctx);
-    const added = log().slice(before);
-    assert.deepEqual(added.map(entry => entry.event), ['grant', 'deny', 'revoke']);
+    const added = log().slice(before), denied = refused().slice(refusedBefore);
+    assert.deepEqual(added.map(entry => entry.event), ['grant', 'revoke']);
+    assert.deepEqual(denied.map(entry => entry.event), ['deny']);
     assert.deepEqual([added[0].kind, added[0].target, added[0].scope], ['domain', 'audited.example', 'session']);
-    assert.deepEqual([added[1].tool, added[1].target], ['read', '.env']);
-    assert.equal(added.every(entry => entry.project === cwd), true);
-    assert.doesNotMatch(readFileSync(join(agent, 'audit.log'), 'utf8'), /FAKE_TOKEN_123/);
+    assert.deepEqual([denied[0].tool, denied[0].target], ['read', '.env.audited']);
+    assert.equal([...added, ...denied].every(entry => entry.project === cwd), true);
+    for (const name of ['audit.log', 'audit-refused.log']) assert.doesNotMatch(readFileSync(join(agent, name), 'utf8'), /FAKE_TOKEN_123/);
   } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; }
 });
 

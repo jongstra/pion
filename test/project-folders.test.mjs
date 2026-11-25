@@ -1,7 +1,7 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -121,6 +121,8 @@ test('/project-add --read gives reading only, and changes between the two', { sk
 
   // Another rule still allows it: that is said, not hidden.
   sandboxState.allowances.writePaths.push(docs);
+  // A grant always comes with a restart of the sandbox, and only then counts for writing.
+  await run('sandbox-enable');
   assert.match(await run('project-add', `--read ${docs}`), /another rule/);
   assert.match(await run('project-remove', docs), /another rule/);
   sandboxState.allowances.writePaths.length = 0;
@@ -201,4 +203,22 @@ test('the list of added folders is only a list: it grants nothing', { skip }, as
   assert.match(await run('project-add'), /other.*not there/);
   assert.match(await run('project-remove', other), /Removed/, 'and can still be removed');
   assert.ok(!saved().allowWrite.includes(other));
+});
+
+// A command can make any number of folders unreadable, and each is closed whole
+// with a message. Before every next command they would bury the one that matters.
+test('messages of a refresh come once, and a few at a time', { skip: skip || (process.getuid?.() === 0 && 'root can list every folder') }, async () => {
+  const odd = Array.from({ length: 40 }, (_, i) => join(cwd, `odd-${i}`));
+  for (const dir of odd) { mkdirSync(dir); chmodSync(dir, 0); }
+  try {
+    await run('sandbox-enable');
+    const about = () => notices.filter(notice => /odd-\d+/.test(notice) || /more messages like these/.test(notice));
+    assert.ok(about().length > 1 && about().length <= 9, `${about().length}`);
+    assert.ok(notices.some(notice => /more messages like these/.test(notice)));
+    await run('sandbox-enable');
+    assert.equal(about().length, 0, 'not again');
+    const { heldState } = await load('lib/sandbox-policy.mjs'), { effectivePolicy } = await load('lib/policy.mjs');
+    const states = new Set(Array.from({ length: 6 }, () => heldState(effectivePolicy(cwd), sandboxState.allowances, cwd, 'darwin')));
+    assert.equal(states.size, 1, 'the same folders are the same state');
+  } finally { for (const dir of odd) { chmodSync(dir, 0o755); rmSync(dir, { recursive: true }); } }
 });

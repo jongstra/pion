@@ -136,6 +136,54 @@ test('mandatory runtime preload filters what pi draws and prints', () => {
   assert.doesNotMatch(run.stderr, /\]52;/);
 });
 
+// Outside the main screen pi prints too: model names an endpoint chose
+// (--list-models), warnings that quote a repository's file, errors. On a
+// terminal none of it may carry an escape sequence, whatever the mode.
+test('mandatory runtime preload filters what pi prints beside its screen: lists, warnings and errors', () => {
+  const agent = join(dir, 'preload-printed'); mkdirSync(agent);
+  writeFileSync(join(agent, 'models.json'), '{"providers":{"local":{"baseUrl":"http://localhost:1234/v1"}}}');
+  writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["local/**"]}');
+  const attack = 'x\\x1b]52;c;YQ==\\x07\\x1b]0;title\\x07\\x1b[2Jy';
+  const after = join(dir, 'printed.mjs');
+  // Stops before pi starts: only the preload's own work is looked at.
+  writeFileSync(after, `const attack = '${attack}';
+    process.stdout.write('<out ' + attack + '>\\n'); process.stderr.write('<err ' + attack + '>\\n');
+    console.log('<log ' + attack + '>'); console.info('<info %s>', attack); console.error('<error ' + attack + '>'); console.warn(new Error('<warn ' + attack + '>').message);
+    console.log({ nested: attack }); console.log(new Error('<thrown ' + attack + '>'));
+    process.exit(0);`);
+  const run = (/** @type {{stdin: boolean, stdout: boolean, stderr: boolean}} */ tty, /** @type {string[]} */ args) => {
+    const before = join(dir, `tty-${Object.values(tty).join('-')}.mjs`);
+    writeFileSync(before, `process.stdin.isTTY = ${tty.stdin}; process.stdout.isTTY = ${tty.stdout}; process.stderr.isTTY = ${tty.stderr};`);
+    const result = spawnSync(process.execPath, ['--import', before, '--import', join(root, 'lib/runtime.mjs'), '--import', after, PI_CLI, ...args],
+      { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+  const raw = /\x1b\]52;|\x1b\]0;|\x1b\[2J/;
+  const all = { stdin: true, stdout: true, stderr: true };
+  // At the keyboard, not the main screen: everything is cleaned.
+  for (const args of [['--list-models'], ['--help'], ['--version'], ['--export', 'x.jsonl'], ['-p', 'hi'], ['--mode', 'json', 'hi']]) {
+    const printed = run(all, args);
+    assert.doesNotMatch(printed.stdout + printed.stderr, raw, args.join(' '));
+    for (const mark of ['<out xy>', '<log xy>', '<info xy>']) assert.ok(printed.stdout.includes(mark), `${args.join(' ')}: ${mark} in ${JSON.stringify(printed.stdout)}`);
+    for (const mark of ['<err xy>', '<error xy>', '<warn xy>']) assert.ok(printed.stderr.includes(mark), `${args.join(' ')}: ${mark} in ${JSON.stringify(printed.stderr)}`);
+  }
+  // The main screen: pi draws on stdout itself (filtered line by line elsewhere),
+  // so only its direct writes stay as they are. Warnings and console output are cleaned.
+  const screen = run(all, []);
+  assert.match(screen.stdout, /<out x\x1b\]52;/, 'the screen is drawn through this stream');
+  assert.doesNotMatch(screen.stdout.replace(/<out [^\n]*\n/, '') + screen.stderr, raw);
+  for (const mark of ['<log xy>', '<info xy>']) assert.ok(screen.stdout.includes(mark), mark);
+  for (const mark of ['<err xy>', '<error xy>', '<warn xy>']) assert.ok(screen.stderr.includes(mark), mark);
+  // Print mode with the answer sent to a file: warnings still go to the terminal.
+  const piped = run({ stdin: true, stdout: false, stderr: true }, ['-p', 'hi']);
+  assert.match(piped.stdout, /<out x\x1b\]52;/, 'output for a file or another program is left alone');
+  assert.doesNotMatch(piped.stderr, raw);
+  // Nothing is a terminal: nothing is changed.
+  const files = run({ stdin: false, stdout: false, stderr: false }, ['-p', 'hi']);
+  assert.match(files.stdout, /<log x\x1b\]52;/); assert.match(files.stderr, /<error x\x1b\]52;/);
+});
+
 // The preload is what makes the security extensions mandatory. A manifest that
 // drops one, or loads the sandbox before the mode it reads, must stop pi.
 test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', () => {

@@ -4,7 +4,6 @@ import { existsSync, realpathSync } from "node:fs";
 import { normalizeToolPath } from "../lib/paths.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
-import { getMode } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { readPolicy } from "../lib/settings.mjs";
 import { requireSandbox, sandboxState } from "../lib/sandbox-state.mjs";
@@ -20,7 +19,8 @@ export default function (pi: ExtensionAPI) {
   const block = (reason: string) => ({ block: true as const, reason: reason.startsWith("Pion:") ? reason : `Pion: ${reason}` });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName === "web_fetch" && getMode(ctx.cwd) !== "open") {
+    // The mode in force: a policy file that forbids open mode turns a saved "open" into "restricted".
+    if (event.toolName === "web_fetch" && effectivePolicy(ctx.cwd).mode !== "open") {
       return block("web_fetch requires open mode. The user can review /mode open; a domain exception does not enable this tool.");
     }
     if (!guardedTools.has(event.toolName)) return;

@@ -1,5 +1,77 @@
 # What changed
 
+## 0.3.11 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`. Please do: these were
+found in a security test of Pion itself. The first one is in every version so far.
+
+- **One call could copy a whole folder, closed files included** (macOS): your
+  home folder with `~/.ssh`, documents and `.env` files, to `/tmp`, where the
+  copy was readable. Cloning a folder that way is refused now; `cp` works.
+- **A folder a command made unreadable was skipped.** Pion lists what it must
+  protect: git folders, repositories in an allowed folder, folders with `.env`
+  files. After `chmod 000` on a folder the list was made without it, and what
+  was in it was open once the command made it readable again: a submodule's git
+  config, the git config of a repository in an allowed folder, a `.env` moved
+  to `/tmp`. Now a folder that cannot be listed or read is closed whole for
+  commands, and Pion names it. If you made the folder unreadable yourself,
+  nothing changes for you but that message.
+- **The git folder of a submodule could be prepared.** In a clone whose
+  submodule is not fetched yet, a command could put a git folder in
+  `.git/modules`; `git submodule update --init` then took it over, config
+  included. `.git/modules` is closed whole now, on Linux only once it exists:
+  see [Known gaps](docs/reference.md#known-gaps-and-limitations).
+- **`.env` and key files in `node_modules`, or in a folder with a line break
+  in its name,** could still be read and changed by moving the folder to `/tmp`
+  (macOS). Folders in `node_modules` are held in place now like the others.
+  A folder whose name cannot be written as a rule cannot be held: while there
+  is one, commands cannot use `.env` files in `/tmp` either, and Pion says so.
+- **The audit log could be emptied by the agent.** About 1,800 refused tool
+  calls pushed earlier grants out of it. Refusals now have a file of their
+  own, `~/.pion/agent/audit-refused.log`; `audit.log` keeps what you decided
+  (grants, revocations, declined questions, mode switches). The same refusal
+  within a minute is one line with a count, and a line is at most about 2 KB.
+- **More refusals are logged:** a host a running command was refused at the
+  proxy, and what `web_search` and `web_fetch` refused (the host, never the
+  path or query).
+- **A denied host could be reached under another spelling** by the web tools:
+  with a dot at the end (`example.com.`), and a deny rule written in Unicode
+  (`bücher.example`) matched nothing, for commands either. Rules and hosts are
+  now compared under one name, and saved that way.
+- **Escape sequences from a model server or a repository reached the terminal**
+  outside the main screen: in `pion --list-models`, and in pi's warnings and
+  errors. Everything Pion prints to a terminal is filtered now.
+- **A second endpoint that is listed but not enabled** could be chosen when it
+  named its model after an enabled provider (`org/model`).
+- **Model requests of every kind refuse redirects**, not only chat.
+- **More addresses are never reached by `*`:** older IPv6 forms that carry a
+  local IPv4 address (`::127.0.0.1`, `2002:…`), site-local IPv6, and the
+  metadata addresses of Alibaba, Oracle, Azure and Google can no longer be
+  allowed at all.
+- **A pipe or device** named `.env.example`, or in place of a project's
+  `.pi/policy.json`, could freeze Pion. Such a file is refused now.
+- **A folder that commands cannot write** (too many repositories, or inside a
+  closed folder) is read only for the write and edit tools too.
+- **A closed path** stays closed under its `/System/Volumes/Data` name (macOS),
+  and one that is a link to nowhere no longer stops every file tool.
+- `/revoke` and `/project-remove` work when the folder became a link that leads
+  nowhere, and `web_fetch` is refused when a policy file forbids open mode.
+- **`/share` is off outside open mode, and `/bug` is off:** they send a session
+  to GitHub or to the developers of pi. `/export` makes a file on your machine.
+- What you may notice:
+  - the agent cannot commit, fetch or switch branches
+    **inside a submodule** any more, and cannot add one. Reading (status, diff,
+    log) works, and so does editing the submodule's files. Do the git work in a
+    submodule yourself;
+  - refusals are in `audit-refused.log`, no longer in `audit.log`;
+  - a rule you wrote as `Example.com.` or `bücher.example` is rewritten to
+    `example.com` and `xn--bcher-kva.example` in `sandbox.json`, and questions
+    show that name;
+  - in `enabledModels`, `org/**` no longer covers a model called `org/x` on
+    another of your endpoints. Enable it as `other/org/x` or `other/**`;
+  - `100.100.100.200`, `192.0.0.192` and `168.63.129.16` cannot be granted;
+  - text you pipe to a file is unchanged, as before.
+
 ## 0.3.10 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. **Please do, on macOS

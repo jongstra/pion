@@ -248,8 +248,40 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
-  bash call (`heldState`; 20 ms here, 250 ms with 100,000 files). An incomplete
-  list closes `.env` files in all other write roots instead.
+  bash call (`heldState`; 20 ms here, 150 ms with 100,000 files, 90,000 of them in
+  node_modules). node_modules and folders called `.git` are searched too
+  (`everywhere`): a package with a `.env` or a test key moves like any other
+  folder. ripgrep is then asked for the names only, which keeps it at that. An
+  incomplete list closes what the rules close by name (`**/.env`, `**/*.key`) in
+  all other write roots instead, for reading only where the rule is a read rule.
+  A folder name that the profile cannot spell (`UNSPELLED`: a line break or
+  control character, measured; tab, quotes, `*` and backslash hold) is not
+  pinned and makes the list incomplete. The match itself needs the `s` flag: a
+  `.` does not match a line break, and the file was not even found.
+- **What cannot be listed or read is closed whole, never skipped.** Every list
+  above is made at one moment, and a command decides what is readable then:
+  `chmod 000 x`, the list is made without `x`, `chmod 755 x`. So in
+  sandbox-policy.mjs only ENOENT and ENOTDIR mean "nothing there" (`gone`,
+  `present`; never `existsSync`, which says no to every error). Anything else
+  becomes a write deny of the folder itself, with a notice that names it:
+  `gitProtections` (`.git`, its `worktrees`, the git folder a `.git` file names),
+  `repositoriesIn` and `existingMatches` (ripgrep without `--no-messages`: it
+  names each folder it may not list; its text is a hint only, so a line that
+  names nothing that is there, or exit code 2 without a line, counts as
+  incomplete). A write deny covers `chmod`, so the command cannot open the
+  folder again. A new list or stat that protects something follows this rule.
+- **`.git/modules` is closed whole** (`GIT_CONTROL`). Rules for the names in it
+  (`**/config`, `**/hooks`) were tried and do not hold: a prepared git folder is
+  moved in with one rename, which is checked at the top name only, or linked.
+  The price: no git writes inside a submodule. Worktree git folders must stay
+  writable for `git worktree add`, so those are listed name by name; on macOS
+  every control name in each is denied whether it exists or not, so only the
+  one listing of `.git/worktrees` can fail, and then that folder is closed.
+- **`clonefile(2)` on a folder is one check, at its top** (macOS): the clone held all
+  that the read rules close below it, in a place where they do not apply. The patch
+  denies `file-clone` for folders; single files are checked as reads. Two operations
+  (this and process-info) were open under `deny default`: on a bump of the runtime or
+  of macOS, look for a third.
 - **The host's own process is readable unless denied** (macOS): under `deny default`
   the kernel still hands out `kern.procargs2`, the environment included, until a
   rule names `process-info*`. The runtime patch adds that deny; `lsof` does not work
@@ -258,8 +290,8 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Git hooks/config are Pion's to protect.** Pion's patch strips the
   runtime's built-in git denies (their any-depth form breaks git init/clone
   into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
-  `.git/hooks`, `.git/config`, `.git/config.worktree` and `.git/commondir` (git
-  then takes the rest from elsewhere; Linux cannot deny a missing one) (plus submodule/worktree git dirs and a
+  `.git/hooks`, `.git/config`, `.git/config.worktree`, `.git/commondir` (git
+  then takes the rest from elsewhere) and `.git/modules`; Linux cannot deny a missing one (plus worktree git dirs and a
   worktree's pointer file); macOS also denies them before a repo exists, Linux
   only existing paths. The runtime pins parent folders of every deny (macOS
   move rules, Linux self-binds), so `.git` cannot be renamed to escape them.
@@ -443,9 +475,25 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   tighten their own installation without root and without changing
   `org-config.json` for everyone; the agent can neither read nor write that
   folder.
-- **Audit log** (`lib/audit.mjs`, `~/.pion/agent/audit.log`): one JSON line
-  per grant, refusal, revocation and mode switch. Log targets (paths, hosts)
-  and Pion's own reasons only, never a command line or file content.
+- **Audit log** (`lib/audit.mjs`): one JSON line per event. What a person
+  decided (grant, revocation, declined question, secret allowance, mode switch)
+  goes to `~/.pion/agent/audit.log`; every `deny` goes to `audit-refused.log`.
+  Keep them apart: the agent chooses how many refusals there are and what is
+  in them, so in one file they push the decisions out. For the same reason a
+  value is cut by its bytes as written (JSON makes six of a control character)
+  and a refusal that repeats within a minute is counted. Log targets (paths,
+  hosts) and Pion's own reasons only, never a command line, a file's content
+  or more of a web address than its host (`WebRefusal`). Refusals at the proxy
+  are logged in `decideHost` (`lib/sandbox-state.mjs`).
+- **One name per host** (`canonicalHost`, `canonicalRule` in
+  `lib/address.mjs`): lower case, no dot at the end, punycode. `domainMatches`
+  compares in that form and `reconcileSandbox` saves rules in it, because the
+  proxy reads a host that way: a rule in another spelling matched nothing
+  there. A question never shows a name with a dot at the end (`isHostSyntax`).
+- **What pi prints beside its screen** is filtered in the preload
+  (`lib/runtime.mjs`): stderr always, stdout whenever pi does not draw its
+  screen there, and `console.log` in every case. pi takes these streams over
+  after the preload has wrapped them; keep that order.
 - **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
   decision about a file tool call (fixed order: unresolvable, Pion config,
   git, deny list, ask-first secret, grant). A read deny counts for writes too
