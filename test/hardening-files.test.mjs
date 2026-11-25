@@ -325,7 +325,8 @@ test('in an allowed folder a repository counts whatever the case of `.git`; tool
   for (const platform of ['darwin', 'linux']) {
     const { filesystem, git } = rules(parent, platform);
     assert.ok(git.safeDirectories.includes(join(parent, 'upper')), `${platform}: found by another case`);
-    assert.ok(filesystem.denyWrite.some(path => path.toLowerCase() === join(parent, 'upper/.git/hooks').toLowerCase()), `${platform}: and its hooks are closed`);
+    // Where case counts, git does not use `.GIT`, and Linux rules name only what is there.
+    if (existsSync(join(parent, 'upper/.git'))) assert.ok(filesystem.denyWrite.some(path => path.toLowerCase() === join(parent, 'upper/.git/hooks').toLowerCase()), `${platform}: and its hooks are closed`);
     assert.ok(git.safeDirectories.includes(join(parent, 'a/b/c')), `${platform}: three levels down`);
     assert.ok(!git.safeDirectories.includes(join(parent, 'a/b/c/d')), `${platform}: not four`);
     const cache = rules(tool, platform);

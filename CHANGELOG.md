@@ -1,5 +1,23 @@
 # What changed
 
+## 0.3.12 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`.
+
+- **Start Pion in a folder with several repositories** and each of them is
+  protected like a single project: the agent can commit, branch and merge in all
+  of them, but can no longer change their git hooks and git config, which run
+  outside the sandbox when you use git. Up to three levels down; what the agent
+  clones itself is protected from the next session on. See
+  [the reference](docs/reference.md#known-gaps-and-limitations) for the limits.
+- **A template file (`.env.example`) is no longer written into a folder that Pion
+  closed whole.**
+- **A closed path that is a link to nowhere** (a `.pi` that a repository ships, for
+  one) could be written through once a command made what it leads to (macOS).
+- `/revoke example.com` also finds a host that was saved in another spelling.
+- Linux: one test of 0.3.11 expected file names to work as on a Mac, so the
+  release checks stopped there. Nothing in Pion itself was wrong.
+
 ## 0.3.11 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`. Please do: these were

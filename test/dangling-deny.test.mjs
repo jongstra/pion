@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixture with dynamic imports.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -35,4 +35,23 @@ test('a denied path that is a link to nowhere does not stop the sandbox: it is n
     assert.ok(filesystem.denyRead.includes(join(home, '.ssh')), 'the other rules are as before');
     assert.ok(filesystem.allowWrite.includes(cwd));
   }
+});
+
+test('where such a link leads is closed too, and the links of an earlier look are forgotten', { skip: noClosedHome() }, () => {
+  for (const path of [join(home, '.kube'), join(cwd, '.env'), join(cwd, '.pi')]) unlinkSync(path);
+  // A repository can ship this: the target is made later, and then the link leads somewhere.
+  mkdirSync(join(cwd, 'x'));
+  symlinkSync('x/policies', join(cwd, '.pi'));
+  symlinkSync('second', join(cwd, '.agents')); symlinkSync('x/agents', join(cwd, 'second'));
+  symlinkSync('.env', join(cwd, '.env'));
+  for (const platform of ['darwin', 'linux']) {
+    /** @type {string[]} */ const notices = [];
+    const { filesystem } = buildRuntimeConfig(effectivePolicy(cwd), none, cwd, { platform, onNotice: m => notices.push(m) });
+    for (const path of ['.pi', '.agents', 'x/policies', 'x/agents']) assert.equal(filesystem.denyWrite.includes(join(cwd, path)), platform === 'darwin', `${platform}: ${path}`);
+    assert.ok(notices.some(m => m.includes(join(cwd, '.pi'))));
+  }
+  for (const name of ['.pi', '.agents', '.env']) unlinkSync(join(cwd, name));
+  /** @type {string[]} */ const notices = [];
+  buildRuntimeConfig(effectivePolicy(cwd), none, cwd, { onNotice: m => notices.push(m) });
+  assert.deepEqual(notices.filter(m => /leads nowhere/.test(m)), [], 'a link that is gone is not named again');
 });

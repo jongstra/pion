@@ -222,8 +222,10 @@ Start Pion in one project and add others, inside Pion:
 Pion asks once and remembers it for this project. Then name the folder in your
 request: "update the client in `~/Projects/other` too".
 
-Git hooks, git config and `.env` files stay protected there. The agent is told
-to read the folder's `AGENTS.md` before it works there, for that folder only.
+Or start Pion in the folder above your projects, to work on all of them.
+
+Git hooks, git config and `.env` files stay protected either way. The agent is told
+to read an added folder's `AGENTS.md` before it works there, for that folder only.
 `/allow` is for everything else: one website, one file, a cache folder.
 
 **Sessions:** `pion -c` continues your last conversation in this project,

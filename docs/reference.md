@@ -1236,11 +1236,32 @@ create directory" or "Operation not permitted". Do the git work in a submodule
 yourself. Rules for single names in that folder would not do: a prepared git
 folder can be moved in whole.
 
-Repositories the agent creates or clones
-in subfolders are not protected, since cloning must keep working: review
-their hooks and config before you run git in them, **or in the project once the
-agent has put one in its index** (`git add` of such a folder): `git status` in
-the project also runs git in there.
+**A folder with several repositories.** Start Pion in the folder above them and
+every repository in it, up to three levels down, is protected like the project
+itself: its hooks and config, and the `.git` file of a linked worktree or
+submodule. Git work in all of them keeps working as described above. Pion looks
+once, when the session starts, and:
+
+- Repositories the agent creates or clones during the session are not protected,
+  since cloning must keep working: review
+  their hooks and config before you run git in them, **or in the project once the
+  agent has put one in its index** (`git add` of such a folder): `git status` in
+  the project also runs git in there. From the next session on they are protected,
+  as you left them.
+- A command cannot move or remove a protected repository, nor a folder above it.
+  That includes one a build tool fetched earlier (CMake's `build/_deps`): remove
+  it yourself.
+- Repositories deeper than three levels, in `node_modules` or below a hidden
+  folder are not found, so not protected. Nor are bare repositories.
+- With more than 200 repositories, git works in the first 200 by name; in the
+  others commands may not change anything in `.git`, and Pion says so.
+- With more than 200,000 folders in three levels Pion does not start the
+  sandbox: start it in a smaller folder.
+- A folder that cannot be looked into stays closed for commands during that
+  session, with a message that names it.
+
+On macOS each command takes longer with many of them: about 0.06 s more with 50
+repositories and 0.4 s more with 200.
 
 A folder that Pion cannot list or read, in `.git`, in a folder you allowed for
 writing, or anywhere in the project while it looks for `.env` and key files, is

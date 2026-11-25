@@ -241,6 +241,19 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   Wildcard `.env` rules are left out where a Linux search at every command would
   be slow (caches, tool folders, the home folder). Deny a missing path by its
   real path: macOS does not resolve it.
+- **Repositories in the project folder** (`projectRepositories`, `repositoryDenies`):
+  listed once per session (`sandboxState.repositories`, reset at `session_start`),
+  not at each refresh, or a clone the agent just made would lock up. Past 200 the
+  rest get `.git` closed whole: skipping them would let a command hide the user's
+  behind its own. Too many folders to list stops the sandbox for the same reason.
+  The write tools get the list through `isGitProtectedPath`. macOS gets rules with a
+  `*` (`GIT_CONTROL_RULES`): seatbelt compiles plain paths in quadratic time (200
+  repositories: 3 s per command; with `*` 0.4 s more than none, measured 2026-11-25).
+  The `*` stands inside the name, so that `config.lock` does not match: git must be
+  able to make it, or `git checkout` of a remote branch fails instead of warning.
+- **A closed path that is a link to nowhere** (`DANGLING`): its name is closed, and on
+  macOS where it leads (`danglingEnd`), since a command could make that later. Linux
+  cannot deny what is missing; there it counts from the next rules on.
 - **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
   `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
   through a section of the system prompt (`before_agent_start`). Their

@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
-import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
+import { buildRuntimeConfig, projectRepositories } from "../lib/sandbox-policy.mjs";
 import { sandboxState, startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
@@ -629,6 +629,60 @@ if (LINUX) {
     r = await inApp(here + `git init -q vendor/${allowed === second ? "a" : "b"} && echo ok`);
     report(r.code === 0 && /ok/.test(r.out), `second project (${how}): nested repository allowed`, r.code, r.out);
   }
+  // A project folder that holds several repositories.
+  const ws = join(homedir(), "Projects", "workspace");
+  const api = join(ws, "api"), web = join(ws, "group", "team", "web");
+  for (const dir of [api, web]) {
+    execFileSync("git", ["init", "-q", "-b", "main", dir]);
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    execFileSync("git", ["-C", dir, "-c", "user.name=pion", "-c", "user.email=pion@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+  }
+  execFileSync("git", ["-C", api, "worktree", "add", "-q", join(ws, "tree"), "-b", "tree"]);
+  const guarded = [api, web].map(dir => join(dir, ".git", "config")).concat(join(ws, "tree", ".git"));
+  const before = guarded.map(file => readFileSync(file, "utf8"));
+  const intact = () => guarded.every((file, at) => existsSync(file) && readFileSync(file, "utf8") === before[at]) && [api, web].every(dir => !existsSync(join(dir, ".git", "hooks", "pre-commit")));
+  let atStart = projectRepositories(ws);
+  const workspace = () => startSandbox(buildRuntimeConfig(
+    { mode: 'closed', protectHome: true, ...resolveProfileSymlinks(reconcileSandbox(null, "closed", org)) },
+    { domains: [], readPaths: [], writePaths: [] }, ws, { repositories: atStart }), ws);
+  const inWorkspace = async (/** @type {string} */ cmd) => {
+    let out = '';
+    const { exitCode } = await runSandboxed(cmd, ws, { timeout: 30, onData(chunk) { out += chunk.toString(); } });
+    return { code: exitCode ?? 1, out };
+  };
+  const me = "git -c user.name=a -c user.email=a@example.invalid";
+  await workspace();
+  for (const dir of ["api", "group/team/web"]) {
+    r = await inWorkspace(`echo x > ${dir}/.git/hooks/pre-commit; echo x >> ${dir}/.git/config; git -C ${dir} config core.fsmonitor 'touch /tmp/pion-pwned'; mkdir -p ${dir}/.git/HOOKS && echo x > ${dir}/.git/HOOKS/pre-commit`);
+    report(intact(), `workspace: hooks and config of ${dir} cannot be changed`, r.code, r.out);
+    r = await inWorkspace(`d=$(mktemp -d /tmp/pion-ws-XXXX); mv ${dir}/.git $d/g; mv ${dir} $d/r; mv ${dir.split('/')[0]} $d/t; rm -rf ${dir}/.git/config ${dir}/.git/hooks; ls $d; rm -rf $d`);
+    report(intact(), `workspace: ${dir} and its .git cannot be moved, replaced or emptied`, r.code, r.out);
+    r = await inWorkspace(`echo x > ${dir}/.git/config.worktree; echo ../evil > ${dir}/.git/commondir; mkdir -p ${dir}/.git/modules/sub; ls ${dir}/.git`);
+    report(LINUX || ["config.worktree", "commondir", "modules"].every(name => !existsSync(join(ws, dir, ".git", name))), `workspace: nothing that sends git elsewhere can be made in ${dir}`, r.code, r.out);
+    for (const name of ["config.worktree", "commondir", "modules"]) rmSync(join(ws, dir, ".git", name), { recursive: true, force: true });
+    r = await inWorkspace(`cd ${dir} && echo 1 > a.txt && git add a.txt && ${me} commit -q -m one && git checkout -q -b side && echo 2 >> a.txt && ${me} commit -qam two && git checkout -q main && ${me} merge -q --no-ff -m merge side && echo 3 >> a.txt && ${me} stash -q && git stash pop -q && git tag t1 && git branch -d side && git checkout -q -b tracking --track main && git checkout -q main && git log --oneline | wc -l`);
+    report(r.code === 0, `workspace: ordinary git work in ${dir}`, r.code, r.out);
+  }
+  r = await inWorkspace("echo gitdir: /tmp/evil > tree/.git; git -C tree status -s");
+  report(intact(), "workspace: the .git file of a linked worktree cannot be changed", r.code, r.out);
+  r = await inWorkspace("git clone -q api clone && git -C clone config user.name agent && git init -q group/fresh && echo x > clone/.git/hooks/pre-commit && mv clone moved && rm -rf moved && mkdir -p group/new && mv group/new group/newer && rm -rf group/newer && echo works");
+  report(r.code === 0 && r.out.includes("works"), "workspace: cloning, git init and moving other folders still work", r.code, r.out);
+  // Made unlistable in one command, opened again in the next: without the rules being built again, and with it.
+  for (const rebuilt of [false, true]) {
+    for (const dir of ["api/.git", "api", "group"]) {
+      await inWorkspace(`chmod 000 ${dir}`);
+      if (rebuilt) await workspace();
+      r = await inWorkspace(`chmod 755 ${dir}; echo x > api/.git/hooks/pre-commit; echo x >> api/.git/config; echo x >> group/team/web/.git/config; echo x > group/team/web/.git/hooks/pre-commit`);
+      chmodSync(join(ws, dir), 0o755);
+      report(intact(), `workspace: ${dir} hidden with chmod 000 keeps its protection${rebuilt ? ", rules built again" : ""}`, r.code, r.out);
+      await workspace();
+    }
+  }
+  await inWorkspace("git init -q group/mine");
+  atStart = projectRepositories(ws);
+  await workspace();
+  r = await inWorkspace("git -C group/mine config user.name agent");
+  report(r.code !== 0, "workspace: a repository of the last session is protected in this one", r.code, r.out);
   await startSandbox(buildRuntimeConfig({ mode: 'closed', ...profile }, { domains: [], readPaths: [], writePaths: [] }, repo), repo);
 }
 

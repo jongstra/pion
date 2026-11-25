@@ -5,7 +5,7 @@ import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/p
 import { normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
-import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, insideRoots, localPortsAllowed, writeRoots } from '../lib/sandbox-policy.mjs';
+import { buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, insideRoots, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, canonicalRule, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
@@ -33,7 +33,7 @@ export default function (pi: ExtensionAPI) {
       closedHome = homeContentRules(config, allowances, ctx.cwd).rules.join('\0');
       held = heldState(config, allowances, ctx.cwd);
       const notices = new Set<string>();
-      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { onNotice: (message: string) => { notices.add(message); } });
+      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string) => { notices.add(message); } });
       // Once each, and a few at a time: a command can bring about hundreds
       // before every next one, and bury the one that matters.
       const fresh = [...notices].filter(message => !noticed.has(message));
@@ -65,6 +65,8 @@ export default function (pi: ExtensionAPI) {
     noticed.clear();
     refusedReads.clear();
     refusedHosts.clear();
+    // Listed again for each session: what the agent cloned in the last one counts from here on.
+    sandboxState.repositories = undefined;
     await refresh(ctx);
   });
   pi.on('session_shutdown', stopSandbox);
@@ -410,7 +412,7 @@ export default function (pi: ExtensionAPI) {
         found = found.filter(({ kind, value }) => {
           if (!target) return false;
           if ('local' in target) return kind === 'local';
-          if (kind === 'domain') return value.toLowerCase() === target.domain;
+          if (kind === 'domain') return canonicalRule(value) === target.domain;
           if (kind === 'local' || (target.access && kind !== target.access)) return false;
           return paths.includes(normalizeToolPath(kind === 'secret' ? value.slice(value.indexOf(':') + 1) : value, ctx.cwd));
         });
