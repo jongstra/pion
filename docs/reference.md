@@ -691,7 +691,8 @@ protects in the project: git hooks and git config, `.env` files, `.pi` and
 allow the repositories you work on instead. Limits:
 
 - A repository that appears later is protected from the next start, mode
-  switch or grant.
+  switch or grant. On macOS a command cannot make one in the folders around one
+  that is there; on Linux it can (see [Known gaps](#known-gaps-and-limitations)).
 - A folder in it that Pion cannot list is closed whole for commands, with a
   message that names it: a repository in it would go unseen.
 - Repositories deeper than three levels, in `node_modules` or below a hidden
@@ -1248,6 +1249,12 @@ once, when the session starts, and:
   agent has put one in its index** (`git add` of such a folder): `git status` in
   the project also runs git in there. From the next session on they are protected,
   as you left them.
+- A command can break a repository, since it must be able to write `.git/HEAD`,
+  and git then looks for one in the folders above. So on macOS a command cannot
+  make a repository in the folders between a protected one and the project
+  folder, nor in the project folder itself. **On Linux it can:** when git
+  suddenly says something odd in a repository there, look for a `.git` in the
+  folders above it before you go on.
 - A command cannot move or remove a protected repository, nor a folder above it.
   That includes one a build tool fetched earlier (CMake's `build/_deps`): remove
   it yourself.

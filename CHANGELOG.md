@@ -1,5 +1,18 @@
 # What changed
 
+## 0.3.13 (November 2026)
+
+Update as usual: `cd pion && git pull && sh install.sh`.
+
+- **A way around the protection of several repositories** (macOS), in a folder
+  like `workspace/group/api`, and in a folder you allowed with `/project-add`: a
+  command could break `api`, so that git looked for a repository in the folder
+  above, and make one there with its own git config. It can no longer make one
+  in the folders around your repositories. Linux still allows it: see
+  [Known gaps](docs/reference.md#known-gaps-and-limitations).
+- The release checks run on Linux again: tests and drills of 0.3.11 and 0.3.12
+  expected things that only hold on a Mac.
+
 ## 0.3.12 (November 2026)
 
 Update as usual: `cd pion && git pull && sh install.sh`.

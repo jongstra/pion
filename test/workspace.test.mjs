@@ -3,7 +3,7 @@
 // that run outside the sandbox when the user next uses git there.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -46,7 +46,8 @@ const build = (platform, options = {}) => buildRuntimeConfig(effectivePolicy(ws)
 /** Whether a rule closes a path. A `*` in a rule for a git folder stands for nothing (macOS: it makes the rule a fast one). */
 const closed = (rules, path) => rules.filter(rule => !rule.includes('/**')).map(rule => rule.includes('/.git/') ? rule.replace('*', '') : rule)
   .some(rule => path === rule || path.startsWith(rule + '/'));
-const empty = () => { rmSync(ws, { recursive: true, force: true }); mkdirSync(ws, { recursive: true }); };
+// Never the folder itself: it is the working folder of this process.
+const empty = () => { for (const name of readdirSync(ws)) rmSync(join(ws, name), { recursive: true, force: true }); };
 
 test('the repositories in the project folder are protected like the project itself', { skip }, () => {
   const api = repository(join(ws, 'api')), deep = repository(join(ws, 'group/team/web')), deeper = repository(join(ws, 'group/team/x/four'));
@@ -72,6 +73,32 @@ test('the repositories in the project folder are protected like the project itse
     assert.ok(filesystem.allowWrite.includes(ws));
     assert.ok(!filesystem.denyWrite.some(rule => rule === ws || rule === api));
   }
+});
+
+// A command may break a repository (it must be able to write HEAD). Git then
+// looks for one in the folders above, which a command must not supply.
+test('no repository can be made in a folder around a protected one (macOS)', { skip }, () => {
+  empty();
+  const web = repository(join(ws, 'group/team/web')); mkdirSync(join(ws, 'other'));
+  const inner = repository(join(ws, 'outer')), nested = repository(join(ws, 'outer/sub'));
+  const allowed = join(home, 'Projects/many'); repository(join(allowed, 'set/lib'));
+  const { denyWrite } = build('darwin').filesystem;
+  for (const dir of ['group', 'group/team']) assert.ok(denyWrite.includes(join(ws, dir, '.git')), dir);
+  assert.ok(!denyWrite.includes(join(inner, '.git')) && closed(denyWrite, join(inner, '.git/config')) && closed(denyWrite, join(nested, '.git/config')), 'one that is a repository stays usable');
+  assert.ok(!closed(denyWrite, join(ws, 'other/.git/config')), 'elsewhere a clone still works');
+  assert.ok(!closed(denyWrite, join(web, 'src/.git/config')));
+  const added = buildRuntimeConfig(effectivePolicy(ws), { ...none(), writePaths: [allowed] }, ws, { platform: 'darwin' }).filesystem.denyWrite;
+  for (const dir of [allowed, join(allowed, 'set')]) assert.ok(added.includes(join(dir, '.git')), dir);
+  assert.ok(!closed(added, join(home, 'Projects/.git')));
+  // bubblewrap cannot close what is not there; the write tool is kept out all the same.
+  assert.ok(!build('linux').filesystem.denyWrite.some(rule => rule.startsWith(join(ws, 'group/.git'))));
+  assert.ok(!buildRuntimeConfig(effectivePolicy(ws), { ...none(), writePaths: [allowed] }, ws, { platform: 'linux' }).filesystem.denyWrite.includes(join(allowed, '.git')));
+  sandboxState.repositories = projectRepositories(ws);
+  try {
+    const decide = path => authorizeFile('write', join(ws, path), ws, effectivePolicy(ws), none(), 'prompt').verdict;
+    assert.deepEqual(['group/.git/config', 'group/team/.git/hooks/x', 'other/.git/config'].map(decide), ['deny', 'deny', 'allow']);
+  } finally { sandboxState.repositories = undefined; }
+  rmSync(allowed, { recursive: true });
 });
 
 test('a repository made after the session started stays open, until the next session', { skip }, async () => {
@@ -122,7 +149,7 @@ test('a project folder too large to look through stops the sandbox, rather than 
   empty();
   for (let n = 0; n < 30; n++) mkdirSync(join(ws, `d${n}`));
   assert.throws(() => projectRepositories(ws, { folders: 20 }), /too many folders.*smaller folder/s);
-  assert.deepEqual(projectRepositories(ws, { folders: 40 }), { found: [], unread: [] });
+  assert.deepEqual(projectRepositories(ws, { folders: 40 }), { found: [], around: [], unread: [] });
 });
 
 test('a folder that cannot be looked into is closed whole: when the list is made, and later', { skip: cannotHide || skip }, () => {
@@ -144,7 +171,7 @@ test('a folder that cannot be looked into is closed whole: when the list is made
       } finally { chmodSync(folder, 0o755); }
     }
     // Readable only when the list was made is not enough to be skipped later.
-    const unread = { found: [], unread: [{ dir: team, error: Object.assign(new Error('x'), { code: 'EACCES' }) }] };
+    const unread = { found: [], around: [], unread: [{ dir: team, error: Object.assign(new Error('x'), { code: 'EACCES' }) }] };
     assert.ok(build(platform, { repositories: unread }).filesystem.denyWrite.includes(team));
   }
 });
@@ -153,7 +180,7 @@ test('a template file is not written into a folder the sandbox closed whole', { 
   empty();
   const shut = join(ws, 'shut'), open = join(ws, 'open');
   for (const dir of [shut, open]) mkdirSync(dir);
-  const unread = { found: [], unread: [{ dir: shut, error: new Error('x') }] };
+  const unread = { found: [], around: [], unread: [{ dir: shut, error: new Error('x') }] };
   await startSandbox(buildRuntimeConfig(effectivePolicy(ws), none(), ws, { repositories: unread }), ws);
   try {
     await assert.rejects(() => writeInSandbox(join(shut, '.env.example'), 'OUTSIDE\n', ws), /closed/);

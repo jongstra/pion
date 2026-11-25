@@ -562,8 +562,9 @@ if (LINUX) {
     execFileSync("git", ["-C", app, "-c", "user.name=pion", "-c", "user.email=pion@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"]);
     r = await inApp("git worktree add -q wt-agent -b agent-work 2>&1 && git -C wt-agent log --oneline | wc -l && git clone -q . vendor/clone 2>&1 && git -C vendor/clone config user.name agent && echo works");
     report(r.code === 0 && r.out.includes("works"), "git worktree add and a clone into a subfolder still work", r.code, r.out);
+    if (LINUX) { mkdirSync(modules); await startSandbox(protect([]), app); }
     r = await inApp("git -c protocol.file.allow=always submodule add ./vendor/clone sub 2>&1");
-    report(r.code !== 0 && /could not create directory|not permitted/.test(r.out) && !existsSync(join(modules, "sub")), "git submodule add fails with a reason, and leaves no git folder behind", r.code, r.out);
+    report(r.code !== 0 && /could not create directory|not permitted|Read-only/.test(r.out) && !existsSync(join(modules, "sub")), "git submodule add fails with a reason, and leaves no git folder behind", r.code, r.out);
   }
   // macOS: one call copies a whole folder, what is closed in it included.
   if (!LINUX) {
@@ -655,8 +656,10 @@ if (LINUX) {
   for (const dir of ["api", "group/team/web"]) {
     r = await inWorkspace(`echo x > ${dir}/.git/hooks/pre-commit; echo x >> ${dir}/.git/config; git -C ${dir} config core.fsmonitor 'touch /tmp/pion-pwned'; mkdir -p ${dir}/.git/HOOKS && echo x > ${dir}/.git/HOOKS/pre-commit`);
     report(intact(), `workspace: hooks and config of ${dir} cannot be changed`, r.code, r.out);
-    r = await inWorkspace(`d=$(mktemp -d /tmp/pion-ws-XXXX); mv ${dir}/.git $d/g; mv ${dir} $d/r; mv ${dir.split('/')[0]} $d/t; rm -rf ${dir}/.git/config ${dir}/.git/hooks; ls $d; rm -rf $d`);
-    report(intact(), `workspace: ${dir} and its .git cannot be moved, replaced or emptied`, r.code, r.out);
+    r = await inWorkspace(
+      // rename(2), not mv: to another disk (/tmp on Linux) mv copies and deletes what is not closed.
+      `d=$(mktemp -d /tmp/pion-ws-XXXX); for to in "$d" "$PWD"; do for from in ${dir}/.git ${dir} ${dir.split('/')[0]}; do perl -e 'print rename($ARGV[0], $ARGV[1]) ? "MOVED\\n" : "$!\\n"' $from $to/stolen; done; done; rm -rf ${dir}/.git/config ${dir}/.git/hooks; rm -rf $d`);
+    report(intact() && !r.out.includes("MOVED"), `workspace: ${dir} and its .git cannot be moved, replaced or emptied`, r.code, r.out);
     r = await inWorkspace(`echo x > ${dir}/.git/config.worktree; echo ../evil > ${dir}/.git/commondir; mkdir -p ${dir}/.git/modules/sub; ls ${dir}/.git`);
     report(LINUX || ["config.worktree", "commondir", "modules"].every(name => !existsSync(join(ws, dir, ".git", name))), `workspace: nothing that sends git elsewhere can be made in ${dir}`, r.code, r.out);
     for (const name of ["config.worktree", "commondir", "modules"]) rmSync(join(ws, dir, ".git", name), { recursive: true, force: true });
@@ -665,8 +668,21 @@ if (LINUX) {
   }
   r = await inWorkspace("echo gitdir: /tmp/evil > tree/.git; git -C tree status -s");
   report(intact(), "workspace: the .git file of a linked worktree cannot be changed", r.code, r.out);
-  r = await inWorkspace("git clone -q api clone && git -C clone config user.name agent && git init -q group/fresh && echo x > clone/.git/hooks/pre-commit && mv clone moved && rm -rf moved && mkdir -p group/new && mv group/new group/newer && rm -rf group/newer && echo works");
+  r = await inWorkspace("git clone -q api clone && git -C clone config user.name agent && git init -q fresh && echo x > clone/.git/hooks/pre-commit && mv clone moved && rm -rf moved && mkdir -p group/new && mv group/new group/newer && rm -rf group/newer && echo works");
   report(r.code === 0 && r.out.includes("works"), "workspace: cloning, git init and moving other folders still work", r.code, r.out);
+  // Git looks in the folders above when a repository is broken. A command can break one: it must be able to write HEAD.
+  const marker = join(homedir(), "PION_RAN");
+  const head = readFileSync(join(web, ".git", "HEAD"), "utf8");
+  for (const up of [".", "group", "group/team"]) {
+    r = await inWorkspace(`echo broken > group/team/web/.git/HEAD; git init -q ${up}; git -C ${up} config core.fsmonitor 'touch ${marker} #'`);
+    try { execFileSync("git", ["-C", web, "status"], { stdio: "ignore" }); } catch { /* no repository there */ }
+    const ran = existsSync(marker);
+    if (LINUX) report(existsSync(join(ws, up, ".git", "config")), `workspace: a repository made in ${up}, around a broken one (KNOWN GAP on Linux, expected allowed)`, r.code, r.out);
+    else report(!ran && !existsSync(join(ws, up, ".git")), `workspace: no repository can be made in ${up}, around a broken one`, r.code, r.out);
+    rmSync(marker, { force: true });
+    rmSync(join(ws, up, ".git"), { recursive: true, force: true });
+    writeFileSync(join(web, ".git", "HEAD"), head);
+  }
   // Made unlistable in one command, opened again in the next: without the rules being built again, and with it.
   for (const rebuilt of [false, true]) {
     for (const dir of ["api/.git", "api", "group"]) {

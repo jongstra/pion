@@ -251,6 +251,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   repositories: 3 s per command; with `*` 0.4 s more than none, measured 2026-11-25).
   The `*` stands inside the name, so that `config.lock` does not match: git must be
   able to make it, or `git checkout` of a remote branch fails instead of warning.
+- **A folder around a repository must not become one** (`foldersAround`): a command
+  can break a repository (HEAD must be writable), and git then goes up and takes the
+  config it finds. macOS closes `.git` in each such folder, missing or not. Linux would
+  need a placeholder folder while a command runs; a drill records the gap.
 - **A closed path that is a link to nowhere** (`DANGLING`): its name is closed, and on
   macOS where it leads (`danglingEnd`), since a command could make that later. Linux
   cannot deny what is missing; there it counts from the next rules on.
