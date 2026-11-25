@@ -94,7 +94,8 @@ Authorization
 Profiles
 - Profile and org-config input is untrusted, the user's own edits included:
   every list goes through `stringArray`. A file that does not parse is
-  rebuilt and the loss announced, never healed in silence.
+  rebuilt and the loss announced, never healed in silence (`materializeProfile`,
+  the one place that rewrites a saved profile).
 - `reconcileSandbox` is monotonic: deny lists never shrink. Two exceptions:
   `retractedDomains` and superseded Pion runtime roots.
 - `~/.context` is agent-readable, never writable. `~/.pion/agent` is neither.
@@ -170,7 +171,7 @@ Other
   authorizer, who may start a process, one spelling of the path helpers, of the
   domains and of the mode in force, one model of the user's exceptions, one
   look for the sandbox rules, their split and the size of a file, who a
-  refusal is from) are checked by
+  refusal is from, one way to rewrite a profile) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

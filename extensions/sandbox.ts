@@ -1,4 +1,4 @@
-import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
@@ -25,6 +25,10 @@ import { join } from 'node:path';
 /** Messages shown at one refresh. */
 const MAX_NOTICES = 8;
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+/** What a tool printed, as text. */
+const outputOf = (event: ToolResultEvent) => event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+/** A tool's result with a line from Pion below it, for the agent. */
+const withNote = (event: ToolResultEvent, text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
@@ -242,7 +246,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const config = effectivePolicy(ctx.cwd);
       if (!config.protectHome) return;
-      const output = event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+      const output = outputOf(event);
       const denies = homeContentRules(config, allowances, ctx.cwd).denies;
       const real = (path: string) => { try { return onDisk(resolveToolPath(path, ctx.cwd)); } catch { return undefined; } };
       // One question per command: the next run shows what is still missing. A
@@ -256,7 +260,7 @@ export default function (pi: ExtensionAPI) {
       // Only a person's no is remembered.
       if (failure?.byUser) refusedReads.add(entry(target));
       const text = failure?.reason ?? `the user allowed reading ${visible(target)}. Run the command again.`;
-      return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
+      return withNote(event, text);
     } catch { /* an offer is a convenience: never change a result because it failed */ }
   });
   // After every tool: a file tool can add what a command left out.
@@ -264,7 +268,7 @@ export default function (pi: ExtensionAPI) {
     const said = nestedRepositories(ctx);
     if (!said.length) return;
     const text = [...said.map(message => message.replace(/^Pion: /, '')), "Don't add a git repository to another one. Tell the user about this message."].join('\n');
-    return { content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] };
+    return withNote(event, text);
   });
   // A cache folder is a write grant like any other, but a command cannot ask
   // while it runs. When its output shows that a cache folder refused a write,
@@ -272,24 +276,23 @@ export default function (pi: ExtensionAPI) {
   pi.on('tool_result', async (event, ctx) => {
     if (event.toolName !== 'bash') return;
     try {
-      const output = event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+      const output = outputOf(event);
       const blocked = blockedCacheWrite(output, homedir(), process.platform);
       if (!blocked || refusedCaches.has(blocked.folder)) return;
-      const note = (text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
       const config = effectivePolicy(ctx.cwd);
       const { filesystem } = config;
       // A deny rule explains the refusal: there is nothing to offer.
       if (matchesDeniedPath(blocked.path, ctx.cwd, writeDenies(filesystem))) return;
       if (insideRoots(resolveToolPath(blocked.folder, ctx.cwd), writeRoots(config, allowances, ctx.cwd).roots)) {
-        return prepareCacheFolder(blocked.folder) ? note(`${blocked.folder} is allowed and now exists. Run the command again.`) : undefined;
+        return prepareCacheFolder(blocked.folder) ? withNote(event, `${blocked.folder} is allowed and now exists. Run the command again.`) : undefined;
       }
       const failure = await grant('write', blocked.folder, ctx, CACHE_FOLDER_REASON);
       if (failure) {
         refusedCaches.add(blocked.folder);
-        return note(`${failure.reason} To go on without it, point the tool's cache at a folder inside the project or /tmp.`);
+        return withNote(event, `${failure.reason} To go on without it, point the tool's cache at a folder inside the project or /tmp.`);
       }
       prepareCacheFolder(blocked.folder);
-      return note(`the user allowed writing to ${blocked.folder}. Run the command again.`);
+      return withNote(event, `the user allowed writing to ${blocked.folder}. Run the command again.`);
     } catch { /* an offer is a convenience: never change a result because it failed */ }
   });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {

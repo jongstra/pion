@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isCorruptJson, readJson, widenModelGlobs, writeJson } from "../lib/settings.mjs";
+import { readJson, readJsonChecked, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 
 const temp = mkdtempSync(join(tmpdir(), "pion-settings-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -58,13 +58,13 @@ test("widenModelGlobs is idempotent and a no-op on already-globstar or missing c
 // corrupt hand edit as "no file yet" and overwrite it with the base profile,
 // silently discarding whatever the user had added. Callers that overwrite
 // need to be able to say so first.
-test("isCorruptJson separates an unparseable file from a missing one", () => {
+test("readJsonChecked separates an unparseable file from a missing one", () => {
   const p = tempSettings();
-  assert.equal(isCorruptJson(p), false, "missing file is not corrupt");
+  assert.deepEqual(readJsonChecked(p), { found: false, value: null, corrupt: false }, "missing file is not corrupt");
   writeJson(p, { network: { allowedDomains: [] } });
-  assert.equal(isCorruptJson(p), false, "valid JSON is not corrupt");
+  assert.deepEqual(readJsonChecked(p), { found: true, value: { network: { allowedDomains: [] } }, corrupt: false }, "valid JSON is not corrupt");
   writeFileSync(p, '{"network": {"allowedDomains": ["a.example",]}\n', "utf8");
-  assert.equal(isCorruptJson(p), true, "a trailing comma is corrupt, not absent");
+  assert.deepEqual(readJsonChecked(p), { found: false, value: null, corrupt: true }, "a trailing comma is corrupt, not absent");
   assert.equal(readJson(p, null), null, "readJson still degrades to its fallback");
 });
 

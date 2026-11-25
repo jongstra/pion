@@ -173,6 +173,12 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   that is not valid was remembered as declined, and came back with the advice to
   use /sandbox-allow, which refuses it too. How a secret-file allowance is keyed
   (`tool:file`) is written out in exceptions.mjs only (`secretKey`, `secretParts`).
+- **A saved profile is brought up to date in one way**: `materializeProfile`
+  (mode.mjs), for a project's profile (`applyMode`) and the global one (the
+  launcher). It reads the file once (`readJsonChecked`, which also says whether
+  the file was there and did not parse) and writes only when something changes.
+  The caller says that a file was rebuilt. What Pion tells the agent below a
+  tool's result is written in one place too (`withNote`, sandbox.ts).
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
@@ -195,7 +201,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   thing the launcher runs, so a string where a list belongs must degrade, not
   crash or be spread into single characters. Organization defaults survive
   malformed lists, but custom denials may be lost. A file that does not PARSE is unrecoverable,
-  so it is rebuilt from base and the loss is announced (`isCorruptJson`),
+  so it is rebuilt from base and the loss is announced (`readJsonChecked`),
   never healed in silence.
 - **Sandbox profiles reconcile monotonically** (`reconcileSandbox`): org
   base entries are re-added, user grants preserved; deny lists never shrink.

@@ -162,6 +162,21 @@ test('only exceptions.mjs writes and reads the key of a secret-file allowance', 
   assert.deepEqual(using(/indexOf\(':'\)|\.replace\(':',|\$\{tool\}:/), ['lib/exceptions.mjs']);
 });
 
+// A saved profile is brought up to what its mode requires in one way
+// (materializeProfile). The launcher did by hand what applyMode does, and both
+// read the file twice to learn whether it parsed. policy.mjs reconciles too,
+// to work out the policy in force: it writes nothing.
+test('only materializeProfile rewrites a saved profile', () => {
+  assert.deepEqual(using(/\breconcileSandbox\(/), ['lib/mode.mjs', 'lib/policy.mjs', 'lib/profiles.mjs']);
+  assert.deepEqual(using(/resolveProfileSymlinks\(reconcileSandbox\(/), ['lib/mode.mjs']);
+});
+
+// What Pion tells the agent below a tool's result has one form, written once.
+test('a line from Pion below a tool result is written in one place', () => {
+  assert.deepEqual(using(/\[Pion: \$\{/), ['extensions/sandbox.ts']);
+  assert.equal(readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8').match(/\[Pion: \$\{/g)?.length, 1);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);
