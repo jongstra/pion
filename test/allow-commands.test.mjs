@@ -29,7 +29,7 @@ manager.cleanupAfterCommand = () => {};
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
-const { setLocalPorts } = await load('lib/policy.mjs');
+const { setLocalPorts } = await load('lib/exceptions.mjs');
 const { classifyTarget } = await load('lib/allow-target.mjs');
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));

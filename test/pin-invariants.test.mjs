@@ -98,6 +98,20 @@ test('only effectiveMode turns the saved mode into the mode in force', () => {
   assert.deepEqual(using(/\b(getMode|openModeAllowed)\(/), ['extensions/mode.ts', 'lib/mode.mjs']);
 });
 
+// What the user allowed is one model: a kind, a scope and a rule. Written out
+// per command, taking one back existed twice, and where each kind is kept was
+// spelled four times. Use addException, removeException and userExceptions.
+test('only exceptions.mjs knows where an exception is kept, and changes one', () => {
+  assert.deepEqual(using(/['"](readPaths|writePaths|allowRead|allowWrite)['"]/), ['lib/exceptions.mjs']);
+  assert.deepEqual(using(/allowances(\.\w+|\[\w+\])\s*(\?\?=|=(?![=>]))|\b(allowances\.\w+|domains|readPaths|writePaths|secretPaths)\.push\(/), ['lib/exceptions.mjs']);
+});
+
+// An extension asks the user. What there is to ask is decided in lib, where
+// it can be tested without one: commandHostNeeds, as authorizeFile for files.
+test('only permissions.mjs decides what a host named in a command needs', () => {
+  assert.deepEqual(using(/\b(shellHostVerdict|loopbackNeeds)\(/), ['lib/address.mjs', 'lib/permissions.mjs']);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);

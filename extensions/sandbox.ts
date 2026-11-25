@@ -1,14 +1,15 @@
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
-import { effectivePolicy, saveGrant, revokeGrant, setLocalPorts } from '../lib/policy.mjs';
+import { effectivePolicy } from '../lib/policy.mjs';
+import { addException, removeException, userExceptions } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, normalizeToolPath, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, canonicalKey, EXCLUDED_TOOLS } from '../lib/guard.mjs';
 import { domainMatches } from '../lib/web.mjs';
 import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, heldState, homeContentRules, localPortsAllowed, projectRepositories, writeRoots } from '../lib/sandbox-policy.mjs';
 import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
-import { promptPermission, promptLocalPorts, userExceptions, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
-import { addressClass, canonicalHost, canonicalRule, ipLiteral, isLoopbackHost, loopbackNeeds, shellHostVerdict } from '../lib/address.mjs';
+import { commandHostNeeds, promptPermission, promptLocalPorts, formatPermissions, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
+import { addressClass, canonicalHost, canonicalRule, ipLiteral } from '../lib/address.mjs';
 import { cannotBeShown, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
@@ -26,6 +27,16 @@ const isFolder = (path: string) => { try { return statSync(path).isDirectory(); 
 
 export default function (pi: ExtensionAPI) {
   const allowances = sandboxState.allowances;
+  // Cache folders and hosts the user declined: asked once per session, not per command.
+  const refusedCaches = new Set<string>();
+  let closedHome = '', held = '';
+  const noticed = new Set<string>();
+  let nested = nestedRepositoryWatch(process.platform);
+  let watched: string[] = [], named = new Set<string>();
+  const refusedReads = new Set<string>();
+  const refusedHosts = new Set<string>();
+  // The session a running command belongs to: where a question about it goes.
+  let live: ExtensionContext | undefined;
   const refresh = async (ctx: ExtensionContext) => {
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
@@ -65,16 +76,6 @@ export default function (pi: ExtensionAPI) {
   };
   const bash = createBashToolDefinition(process.cwd(), { operations: { exec: runSandboxed }, shellPath: '/bin/bash' });
   pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
-  // Cache folders and hosts the user declined: asked once per session, not per command.
-  const refusedCaches = new Set<string>();
-  let closedHome = '', held = '';
-  const noticed = new Set<string>();
-  let nested = nestedRepositoryWatch(process.platform);
-  let watched: string[] = [], named = new Set<string>();
-  const refusedReads = new Set<string>();
-  const refusedHosts = new Set<string>();
-  // The session a running command belongs to: where a question about it goes.
-  let live: ExtensionContext | undefined;
   pi.on('session_start', async (_event, ctx) => {
     live = ctx;
     refusedCaches.clear();
@@ -122,9 +123,7 @@ export default function (pi: ExtensionAPI) {
     if (kind === 'domain' && value === '*' && config.mode !== 'open') {
       return 'Allowing all domains requires /mode open and its confirmation. No exception was added.';
     }
-    if (choice.action !== 'session') saveGrant(ctx.cwd, choice.action, kind, value);
-    const entries = kind === 'domain' ? allowances.domains : kind === 'read' ? allowances.readPaths : allowances.writePaths;
-    if (choice.action === 'session' && !entries.includes(value)) entries.push(value);
+    addException(ctx.cwd, allowances, { scope: choice.action, kind, value });
     audit(ctx.cwd, 'grant', { kind, target: value, scope: choice.action });
     await refresh(ctx);
     ctx.ui.notify(`Allowed ${kind}: ${visible(value)}\nApplies to ${permissionScopes[choice.action]}. Explicit denials still apply.`, 'info');
@@ -142,7 +141,7 @@ export default function (pi: ExtensionAPI) {
     const choice = await promptLocalPorts(pi, ctx, why);
     audit(ctx.cwd, choice === 'abort' ? 'declined' : 'grant', { kind: 'local', scope: choice === 'abort' ? undefined : choice });
     if (choice === 'abort') return 'Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.';
-    if (choice === 'project') setLocalPorts(ctx.cwd, true); else allowances.localPorts = true;
+    addException(ctx.cwd, allowances, { scope: choice, kind: 'local', value: 'local' });
     await refresh(ctx);
     ctx.ui.notify(`Allowed local ports for ${choice === 'project' ? permissionScopes.project : permissionScopes.session}.\nRemove with /sandbox-revoke ${choice} local`, 'info');
     return undefined;
@@ -202,30 +201,11 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName === 'bash') {
         // One name per host: `Example.com.` in a command is example.com in the question and in the rule.
         for (const domain of new Set(extractDomainsFromCommand(String(event.input.command)).map(canonicalHost))) {
-          if (config.network.deniedDomains.some(p => domainMatches(domain, p))) throw new Error(policyDenial('domain', domain));
-          // A command that talks to this machine connects directly, not through
-          // the proxy, so a domain rule cannot open it. macOS: that takes local
-          // ports (refused in closed mode). Linux: nothing, it has its own loopback.
-          const needs = isLoopbackHost(domain) ? loopbackNeeds(process.platform) : 'domain-rule';
-          if (needs === 'nothing') continue;
-          if (needs === 'local-ports') {
-            const failure = await grantLocalPorts(ctx, `A command wants to reach ${shown(domain)}, a port on this machine.`);
-            if (failure) throw new Error(failure);
-            continue;
-          }
-          const allowed = allowedDomains(config, allowances);
-          if (!allowed.some(p => domainMatches(domain, p))) {
-            const failure = await grant('domain', domain, ctx);
-            if (failure) throw new Error(failure);
-          } else if (allowed.includes('*')) {
-            // Open mode's wildcard covers public hosts only.
-            const verdict = await shellHostVerdict(domain, allowed.some(p => p !== '*' && domainMatches(domain, p)));
-            if (verdict === 'blocked') throw new Error(`${domain} ${BLOCKED_ADDRESS}`);
-            if (verdict === 'ask') {
-              const failure = await grant('domain', domain, ctx, LOCAL_ADDRESS_REASON);
-              if (failure) throw new Error(failure);
-            }
-          }
+          const needs = await commandHostNeeds(domain, config, allowances, process.platform);
+          if (needs.need === 'refusal') throw new Error(needs.reason);
+          const failure = needs.need === 'local-ports' ? await grantLocalPorts(ctx, `A command wants to reach ${shown(domain)}, a port on this machine.`)
+            : needs.need === 'domain' ? await grant('domain', domain, ctx, needs.reason) : undefined;
+          if (failure) throw new Error(failure);
         }
         // With home content protected, a command that names a folder it may
         // not read gets the question first. Without it the command would see
@@ -316,7 +296,7 @@ export default function (pi: ExtensionAPI) {
     const [scope, kind, ...parts] = args.trim().split(/\s+/);
     if (kind === 'local' && !parts.length) {
       if (scope !== 'session' && scope !== 'project') { ctx.ui.notify('Usage: /sandbox-revoke <session|project> local', 'error'); return; }
-      if (scope === 'session') allowances.localPorts = false; else setLocalPorts(ctx.cwd, false);
+      removeException(ctx.cwd, allowances, { scope, kind: 'local', value: 'local' });
       audit(ctx.cwd, 'revoke', { kind: 'local', scope });
       await refresh(ctx);
       ctx.ui.notify('Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.', 'info'); return;
@@ -324,7 +304,8 @@ export default function (pi: ExtensionAPI) {
     if (kind === 'secret' && parts.length) {
       if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
       const file = canonicalKey(parts.join(' '), ctx.cwd);
-      allowances.secretPaths = (allowances.secretPaths ?? []).filter(key => key.slice(key.indexOf(':') + 1) !== file);
+      // For every tool that was allowed the file.
+      for (const value of (allowances.secretPaths ?? []).filter(key => key.slice(key.indexOf(':') + 1) === file)) removeException(ctx.cwd, allowances, { scope: 'session', kind: 'secret', value });
       audit(ctx.cwd, 'revoke', { kind: 'secret', target: file, scope: 'session' });
       ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
     }
@@ -334,10 +315,8 @@ export default function (pi: ExtensionAPI) {
     // A link to nowhere lies there by now: the grant is taken back by its name.
     const named = (path: string) => { try { return resolveToolPath(path, ctx.cwd); } catch { return normalizeToolPath(path, ctx.cwd); } };
     const value = kind === 'domain' ? canonicalRule(parts.join(' ')) : named(parts.join(' '));
-    if (scope === 'session') {
-      const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
-      allowances[key] = allowances[key].filter(entry => entry !== value);
-    } else revokeGrant(ctx.cwd, scope as 'project' | 'global', kind as 'domain' | 'read' | 'write', kind === 'domain' ? value : parts.join(' '));
+    // A saved path is taken back as it was typed: the file may hold that spelling too.
+    removeException(ctx.cwd, allowances, { scope, kind, value: scope === 'session' || kind === 'domain' ? value : parts.join(' ') } as Exception);
     if (scope === 'project' && kind !== 'domain') tidyList(ctx.cwd);
     audit(ctx.cwd, 'revoke', { kind, target: value, scope });
     await refresh(ctx);
@@ -411,14 +390,9 @@ export default function (pi: ExtensionAPI) {
     }
   } });
   async function revoke(exceptions: Exception[], ctx: ExtensionContext) {
-    for (const { scope, kind, value } of exceptions) {
-      if (kind === 'secret') allowances.secretPaths = (allowances.secretPaths ?? []).filter(key => key !== value);
-      else if (kind === 'local') { if (scope === 'session') allowances.localPorts = false; else setLocalPorts(ctx.cwd, false); }
-      else if (scope === 'session') {
-        const key = kind === 'domain' ? 'domains' : kind === 'read' ? 'readPaths' : 'writePaths';
-        allowances[key] = allowances[key].filter(entry => entry !== value);
-      } else revokeGrant(ctx.cwd, scope, kind, value);
-      audit(ctx.cwd, 'revoke', { kind, target: value, scope });
+    for (const exception of exceptions) {
+      removeException(ctx.cwd, allowances, exception);
+      audit(ctx.cwd, 'revoke', { kind: exception.kind, target: exception.value, scope: exception.scope });
     }
     tidyList(ctx.cwd);
     await refresh(ctx);

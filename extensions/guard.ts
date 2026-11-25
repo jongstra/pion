@@ -3,6 +3,7 @@ import { GUARDED_TOOLS, resolveGuardMode } from "../lib/guard.mjs";
 import { existsSync, realpathSync } from "node:fs";
 import { normalizeToolPath } from "../lib/paths.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
+import { addException } from "../lib/exceptions.mjs";
 import { loadOrgConfig } from "../lib/profiles.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { readPolicy } from "../lib/settings.mjs";
@@ -61,7 +62,7 @@ export default function (pi: ExtensionAPI) {
           );
           audit(ctx.cwd, ok ? "secret" : "declined", { kind: "secret", tool: event.toolName, target: result.path });
           if (!ok) return block(`access to secret file "${named}" was denied by the user.`);
-          (allowances.secretPaths ??= []).push(result.key);
+          addException(ctx.cwd, allowances, { scope: "session", kind: "secret", value: result.key });
           continue;
         }
         // A grant restarts the sandbox with the new rule; refusals above need no sandbox.

@@ -29,7 +29,7 @@ manager.cleanupAfterCommand = () => {};
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
-const { saveGrant } = await load('lib/policy.mjs');
+const { saveGrant } = await load('lib/exceptions.mjs');
 const { projectFolders, folderNote } = await load('lib/project-folders.mjs');
 const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js');
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');

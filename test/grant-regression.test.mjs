@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { realpathSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectivePolicy, saveGrant, revokeGrant } from '../lib/policy.mjs';
+import { effectivePolicy } from '../lib/policy.mjs';
+import { addException, removeException, saveGrant, revokeGrant, userExceptions } from '../lib/exceptions.mjs';
 import { applyMode } from '../lib/mode.mjs';
 import { buildRuntimeConfig } from '../lib/sandbox-policy.mjs';
 import { formatPermissions } from '../lib/permissions.mjs';
@@ -54,6 +55,33 @@ test('actual project/global grants preserve mandatory and custom denies', () => 
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an exception is added, listed and taken back the same way, in memory and saved', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-exceptions-')));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
+  try {
+    /** @type {import('../lib/sandbox-policy.mjs').SessionAllowances} */
+    const allowances = { domains: [], readPaths: [], writePaths: [] };
+    /** @type {import('../lib/exceptions.mjs').UserException[]} */
+    const all = [
+      { scope: 'session', kind: 'domain', value: 'a.example' }, { scope: 'project', kind: 'domain', value: 'b.example' }, { scope: 'global', kind: 'domain', value: 'c.example' },
+      { scope: 'session', kind: 'read', value: join(root, 'docs') }, { scope: 'project', kind: 'write', value: join(root, 'out') }, { scope: 'global', kind: 'read', value: join(root, 'shared') },
+      { scope: 'session', kind: 'secret', value: `read:${join(root, '.npmrc')}` }, { scope: 'session', kind: 'local', value: 'local' }, { scope: 'project', kind: 'local', value: 'local' },
+    ];
+    const sorted = (/** @type {unknown[]} */ list) => list.map(one => JSON.stringify(one)).sort();
+    // Twice: a second time adds nothing.
+    for (const one of [...all, ...all]) addException(root, allowances, one);
+    assert.deepEqual(sorted(userExceptions(root, allowances)), sorted(all));
+    assert.deepEqual(allowances, { domains: ['a.example'], readPaths: [join(root, 'docs')], writePaths: [], secretPaths: [`read:${join(root, '.npmrc')}`], localPorts: true });
+    for (const one of all) removeException(root, allowances, one);
+    assert.deepEqual(userExceptions(root, allowances), []);
+    assert.deepEqual(allowances, { domains: [], readPaths: [], writePaths: [], secretPaths: [], localPorts: false });
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
     rmSync(root, { recursive: true, force: true });
   }
 });

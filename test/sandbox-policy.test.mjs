@@ -9,7 +9,7 @@ import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
 import { insideRoots, isWithin, leadsOut, projectStatePath } from '../lib/paths.mjs';
-import { promptPermission } from '../lib/permissions.mjs';
+import { commandHostNeeds, LOCAL_ADDRESS_REASON, promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 
@@ -985,4 +985,25 @@ test("closed mode suspends the session's domain exceptions; the other modes add 
   const network = { allowedDomains: ['llm.internal', 'a.example'] }, session = { domains: ['a.example', 'b.example'] };
   assert.deepEqual(allowedDomains({ mode: 'closed', network }, session), ['llm.internal', 'a.example']);
   for (const mode of ['restricted', 'open']) assert.deepEqual(allowedDomains({ mode, network }, session), ['llm.internal', 'a.example', 'b.example']);
+});
+
+test('a host named in a command needs a domain grant, local ports or nothing, or is refused', async () => {
+  const config = (/** @type {string} */ mode, /** @type {string[]} */ allowedDomains) => ({ mode, network: { allowedDomains, deniedDomains: ['bad.example'] } });
+  const needs = async (/** @type {string} */ host, /** @type {ReturnType<typeof config>} */ policy, /** @type {NodeJS.Platform} */ platform = 'linux', /** @type {string[]} */ domains = []) =>
+    (await commandHostNeeds(host, policy, { domains }, platform, lookup)).need;
+  const lookup = async (/** @type {string} */ host) => /** @type {Record<string, string[]>} */ ({ 'public.example': ['93.184.216.34'], 'wiki.corp.example': ['10.0.0.5'] })[host] ?? [];
+  const restricted = config('restricted', ['ok.example']), open = config('open', ['ok.example', '*']);
+  assert.equal(await needs('bad.example', restricted), 'refusal');
+  assert.equal(await needs('bad.example', open), 'refusal', 'a deny holds in open mode');
+  assert.equal(await needs('ok.example', restricted), 'nothing');
+  assert.equal(await needs('new.example', restricted), 'domain');
+  assert.equal(await needs('new.example', restricted, 'linux', ['new.example']), 'nothing', 'allowed for the session');
+  assert.equal(await needs('new.example', config('closed', ['ok.example']), 'linux', ['new.example']), 'domain', 'closed mode suspends that');
+  // This machine: not through the proxy, so no domain rule opens it.
+  assert.deepEqual([await needs('localhost', restricted, 'darwin'), await needs('localhost', restricted, 'linux')], ['local-ports', 'nothing']);
+  // Open mode's `*` is for public hosts. A name on a private network is asked
+  // about; an address there is not: the sandbox refuses it whatever is granted.
+  assert.equal(await needs('public.example', open), 'nothing');
+  assert.deepEqual(await commandHostNeeds('wiki.corp.example', open, { domains: [] }, 'linux', lookup), { need: 'domain', reason: LOCAL_ADDRESS_REASON });
+  assert.deepEqual([await needs('10.0.0.5', open), await needs('169.254.169.254', open)], ['nothing', 'refusal']);
 });

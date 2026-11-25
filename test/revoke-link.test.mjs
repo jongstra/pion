@@ -23,7 +23,7 @@ manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], en
 manager.cleanupAfterCommand = () => {};
 const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile } = await load('lib/profiles.mjs');
-const { saveGrant } = await load('lib/policy.mjs');
+const { saveGrant } = await load('lib/exceptions.mjs');
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
 const loaded = await discoverAndLoadExtensions([root], cwd, agent);

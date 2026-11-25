@@ -137,6 +137,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `effectiveMode` (mode.mjs), where a saved "open" that a policy file forbids
   is restricted. `getMode` alone decides nothing; mode.ts reads it to say that
   the two differ and to compare with the mode the user asks for.
+- **What the user allowed is one model**, in `lib/exceptions.mjs`: a kind
+  (domain, read, write, secret, local), a scope (session, project, global) and
+  a rule. `userExceptions` lists them, `addException` and `removeException`
+  change one, in memory or in a sandbox.json. Nothing else writes to the
+  session's allowances or knows which list holds which kind: `/sandbox-revoke`
+  and `/revoke` each had their own way to take one back, and the mapping was
+  written out four times. A command keeps its own words and its own audit line.
+- **An extension asks, lib decides what there is to ask.** `authorizeFile` does
+  that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
+  that a command names. Both return a verdict and can be tested without a UI.
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`

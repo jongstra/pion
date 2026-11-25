@@ -25,7 +25,7 @@ manager.initialize = async config => { running = config; }; manager.reset = asyn
 manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
 manager.cleanupAfterCommand = () => {};
 const { buildRuntimeConfig, projectRepositories } = await load('lib/sandbox-policy.mjs');
-const { effectivePolicy, saveGrant } = await load('lib/policy.mjs');
+const { effectivePolicy } = await load('lib/policy.mjs'), { saveGrant } = await load('lib/exceptions.mjs');
 const { authorizeFile } = await load('lib/authorize.mjs');
 const { writeInSandbox } = await load('lib/sandbox-files.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');

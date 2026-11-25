@@ -74,6 +74,10 @@ Authorization
 - Denies survive grants (`lib/policy.mjs`), and a read deny also stops
   writes (`writeDenies`). Closed mode suspends saved and session exceptions
   without deleting them: session domains count through `allowedDomains` only.
+- What the user allowed is one model (`lib/exceptions.mjs`): the only place
+  that lists, adds or takes back an exception, in the session or saved.
+- An extension asks; lib decides what there is to ask (`authorizeFile`,
+  `commandHostNeeds` in `lib/permissions.mjs`), where it is tested without a UI.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
   (`lib/guard.mjs`), never both. Ask-first files are readable from the shell.
 - A denied credential file must not break its tool: `agentEnvironment` sets
@@ -157,7 +161,7 @@ Other
   a stub pi.
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
-  domains and of the mode in force) are checked by
+  domains and of the mode in force, one model of the user's exceptions) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on
