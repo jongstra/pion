@@ -79,6 +79,9 @@ Authorization
 - The sandbox rules are made from one look at the disk (`observe`), and the
   next tool call compares a later look with that one (`sameLook`). Never a
   list kept beside it, and no state in `lib/sandbox-policy.mjs` between calls.
+- `lib/sandbox-policy.mjs` puts the rules together. Its parts (`git-protections.mjs`,
+  `secret-files.mjs`, `home-content.mjs`) do not import it, and it never leads
+  to `sandbox-state.mjs`: the doctor imports it. No source file over 40 KB.
 - An extension asks; lib decides what there is to ask (`authorizeFile`,
   `commandHostNeeds` in `lib/permissions.mjs`), where it is tested without a UI.
 - Every secret pattern is in `DENIED_PATTERNS` or `ASK_FIRST_PATTERNS`
@@ -165,7 +168,7 @@ Other
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
   domains and of the mode in force, one model of the user's exceptions, one
-  look for the sandbox rules) are checked by
+  look for the sandbox rules, their split and the size of a file) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on

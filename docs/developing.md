@@ -155,6 +155,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   ran twice per refresh, the home folder was listed up to three times per
   command, and one string counted folders that the rules left out. What a look
   finds is passed along (`Observed`, `Dangling`), never kept in the module.
+- **The sandbox rules are split by what they are about.** `sandbox-policy.mjs`
+  puts the rules together; which git paths to close is in `git-protections.mjs`,
+  which files a rule with a wildcard matches (ripgrep) in `secret-files.mjs`,
+  the home folder in `home-content.mjs`. Those three do not import
+  sandbox-policy.mjs. `writeRoots` stays in sandbox-policy.mjs, not beside
+  `effectiveWriteRoots` in write-roots.mjs: that module loads sandbox-state.mjs,
+  which checks the engine's patch when it loads, and the doctor must work when
+  that check fails. No source file is larger than 40 KB (sandbox-policy.mjs was
+  50 KB, with six things in it): past that, split it by what it is about, or
+  raise the number in the test and say why.
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
@@ -213,7 +223,8 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   set: Pion initializes the real OS sandbox (hangs the process in
   sandboxed environments); invoke individual extensions' handlers directly.
 - **Pi/sandbox compatibility:** Pion owns the manager, runner, config conversion
-  and native permission dialogs. `lib/sandbox-policy.mjs` retains attribution
+  and native permission dialogs. `lib/sandbox-policy.mjs` and the two modules
+  split from it (`git-protections.mjs`, `secret-files.mjs`) retain attribution
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
 - **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
@@ -352,7 +363,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   reading what is typed there.
 - **Git hooks/config are Pion's to protect.** Pion's patch strips the
   runtime's built-in git denies (their any-depth form breaks git init/clone
-  into subfolders). `gitProtections` (sandbox-policy.mjs) adds concrete
+  into subfolders). `gitProtections` (git-protections.mjs) adds concrete
   `.git/hooks`, `.git/config`, `.git/config.worktree`, `.git/commondir` (git
   then takes the rest from elsewhere) and `.git/modules`; Linux cannot deny a missing one (plus worktree git dirs and a
   worktree's pointer file); macOS also denies them before a repo exists, Linux

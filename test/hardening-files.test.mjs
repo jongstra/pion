@@ -33,7 +33,7 @@ manager.cleanupAfterCommand = () => {};
 const { authorizeFile } = await load('lib/authorize.mjs');
 const { matchesDeniedPath } = await load('lib/guard.mjs');
 const { effectivePolicy } = await load('lib/policy.mjs'), { saveGrant, revokeGrant } = await load('lib/exceptions.mjs');
-const { buildRuntimeConfig, expandWriteDenies } = await load('lib/sandbox-policy.mjs');
+const { buildRuntimeConfig } = await load('lib/sandbox-policy.mjs'), { expandWriteDenies } = await load('lib/secret-files.mjs');
 const { addFolder, folderAccess, listedFolders, removeFolder } = await load('lib/project-folders.mjs');
 const { writeInSandbox } = await load('lib/sandbox-files.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');

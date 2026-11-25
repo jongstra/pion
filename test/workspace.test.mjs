@@ -24,7 +24,7 @@ let running;
 manager.initialize = async config => { running = config; }; manager.reset = async () => {}; manager.updateConfig = config => { running = config; };
 manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
 manager.cleanupAfterCommand = () => {};
-const { buildRuntimeConfig, projectRepositories } = await load('lib/sandbox-policy.mjs');
+const { buildRuntimeConfig } = await load('lib/sandbox-policy.mjs'), { projectRepositories } = await load('lib/git-protections.mjs');
 const { effectivePolicy } = await load('lib/policy.mjs'), { saveGrant } = await load('lib/exceptions.mjs');
 const { authorizeFile } = await load('lib/authorize.mjs');
 const { writeInSandbox } = await load('lib/sandbox-files.mjs');

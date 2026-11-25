@@ -3,13 +3,15 @@
 // accident. When one fails, read the rule in docs/developing.md first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 const PKG_ROOT = join(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
 
 /** Pion's own source files, as paths from the package root. */
 const sources = ['lib', 'extensions', 'bin'].flatMap(dir => readdirSync(join(PKG_ROOT, dir)).map(name => `${dir}/${name}`));
+/** What puts the sandbox rules together, and its parts. */
+const RULES = ['lib/sandbox-policy.mjs', 'lib/git-protections.mjs', 'lib/secret-files.mjs', 'lib/home-content.mjs'];
 /** The source files whose text matches. @param {RegExp} pattern */
 const using = pattern => sources.filter(file => pattern.test(readFileSync(join(PKG_ROOT, file), 'utf8'))).sort();
 
@@ -61,12 +63,12 @@ test('the file tools get their operations from the sandbox, in one place', () =>
 
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others
 // start something the agent does not choose: pi itself (launcher), ripgrep
-// with fixed arguments (sandbox-policy), and the docs tool for a command the
+// with fixed arguments (secret-files), and the docs tool for a command the
 // user typed (context.ts, install-docs). A new name here needs that question
 // answered: can the agent decide what runs?
 test('only the known places start a process', () => {
   assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'extensions/context.ts',
-    'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/sandbox-policy.mjs']);
+    'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
 });
 
 // "Does this path lie in that folder" was written out in sixteen places, and
@@ -122,7 +124,27 @@ test('the sandbox rules are made from the look that the next tool call is compar
   assert.match(extension, /observed = observe\([^)]*\);[^]{0,300}buildRuntimeConfig\([^;]*\{ observed,/);
   assert.match(extension, /sameLook\(look, observed\)/);
   // What a look finds is passed along, never kept in the module between two calls.
-  assert.doesNotMatch(readFileSync(join(PKG_ROOT, 'lib/sandbox-policy.mjs'), 'utf8'), /^(?:const \w+ = new (?:Map|Set)\(|let )/m);
+  for (const part of RULES) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /^(?:const \w+ = new (?:Map|Set)\(|let )/m, part);
+});
+
+// sandbox-policy.mjs held six things in 50 KB. What it puts together now lies
+// in modules of its own, which know nothing of it: each can be read and tested
+// alone. A file that grows past 40 KB is a decision: split it by what it is
+// about, or raise the number here and say why.
+test('the sandbox rules are split by what they are about, and no source file outgrows a reading', () => {
+  for (const part of RULES.slice(1)) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /sandbox-policy\.mjs['"]/, `${part} does not use what is made of it`);
+  assert.deepEqual(sources.filter(file => statSync(join(PKG_ROOT, file)).size > 40_000), []);
+});
+
+// The doctor must work when the sandbox engine does not: it loads
+// sandbox-state.mjs, which checks the engine's patch, inside a try. So nothing
+// it imports at its top may lead there. sandbox-policy.mjs is on that way,
+// which is why writeRoots is not in write-roots.mjs, beside effectiveWriteRoots.
+test('the doctor does not load the sandbox engine through its imports', () => {
+  const imports = (/** @type {string} */ file) => [...readFileSync(join(PKG_ROOT, file), 'utf8').matchAll(/^import [^;]*? from ['"]\.\/([\w-]+\.mjs)['"]/gm)].map(match => `lib/${match[1]}`);
+  const reached = new Set(['lib/doctor.mjs']);
+  for (const file of reached) for (const next of imports(file)) reached.add(next);
+  assert.ok(reached.has('lib/sandbox-policy.mjs') && !reached.has('lib/sandbox-state.mjs'), [...reached].join(' '));
 });
 
 // Open for writing in every profile, and skipped where folders are added.
