@@ -927,11 +927,13 @@ Two tool-level guards, adapted from
 [little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
 models from the most common self-inflicted failures:
 
-- **Overwrite guard.** Replacing an existing file requires a complete,
-  untruncated read of its current contents. Partial reads and edits alone do
-  not count. Hashes detect edits made in between; a session switch or a
-  compaction clears the remembered reads. A successful write counts as a
-  current version. Creating new files is always allowed.
+- **Overwrite guard.** Replacing an existing file as a whole requires that the
+  model has seen what is in it now: by a complete, untruncated read, by a
+  write of its own, or by its own edits to a content it had seen. A partial
+  read does not count, and a file that something else changed since has to be
+  read again. What the model has seen is taken from the conversation, so it
+  still holds after a restart or a resume, and ends where a compaction summed
+  it up. Creating new files is always allowed.
 - **Output budget.** Text from read, grep, bash and web tools is limited to
   what the context still has room for, with space kept for the answer. Long
   lines are cut too. When the current usage is unknown, the limit is half the

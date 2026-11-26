@@ -690,7 +690,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   a command chooses the host it asks the proxy for.
 - **The write guard reads on the host** (`readRealFile`), outside the sandbox: a
   regular file only, of exactly the size the model supplied or saw, never
-  waiting and never following a link.
+  waiting and never following a link. What the model has seen it reads from
+  the conversation at the moment of the write (`seenContents`, on
+  `buildSessionProjection`): the full reads, the model's own writes, and
+  those with its own edits made to them the way pi's edit tool makes them
+  (exact text only; a loose match means reading the file again). It keeps
+  nothing in memory. Before, a map was filled by events and emptied at every
+  session start, so after a reinstall and `--resume` a write to a file the
+  model had written itself was refused, and so was a write after an edit.
+  Nothing has to be forgotten when a file changes: the write is allowed only
+  when the file is, byte for byte, one of the contents the model has seen.
 - `openRealPath` picks its flags by the kernel (`os.type()`), not by
   `process.platform`, which `test:as-linux` changes.
 - **No edit preview:** pi's preview reads the file on the host while it draws the

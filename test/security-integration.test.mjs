@@ -43,12 +43,19 @@ const call = async (toolName, input) => {
     if (result?.block) return result;
   }
 };
+// What the model gets of the conversation: pi keeps a tool call in a message of
+// the assistant, and after it the result as the extensions left it.
+const conversation = [];
+ctx.sessionManager = { buildSessionProjection: () => ({ messages: conversation }) };
 const result = async (toolName, input, content, details) => {
   let event = { toolName, input, content, details, isError: false };
   for (const e of loaded.extensions) for (const h of e.handlers.get('tool_result') ?? []) {
     const replacement = await h(event, ctx);
     if (replacement) event = { ...event, ...replacement };
   }
+  const id = `call-${conversation.length}`;
+  conversation.push({ role: 'assistant', content: [{ type: 'toolCall', id, name: toolName, arguments: input }] },
+    { role: 'toolResult', toolCallId: id, toolName, isError: false, content: event.content });
   return event;
 };
 const start = async () => { for (const h of ext('sandbox.ts').handlers.get('session_start')) await h({}, ctx); };
