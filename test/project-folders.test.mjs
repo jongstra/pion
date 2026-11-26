@@ -40,17 +40,26 @@ assert.deepEqual(loaded.errors, []);
 const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
 const notices = [], asked = [];
 let answer = true, meanwhile = () => {};
-const ctx = { cwd, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s },
+// What the model still gets of the conversation: pi keeps a message of the extension there.
+const conversation = [], sentWith = [];
+loaded.runtime.sendMessage = (message, options) => { sentWith.push(options); conversation.push({ type: 'custom_message', ...message }); };
+const ctx = { cwd, hasUI: true, sessionManager: { buildContextEntries: () => conversation }, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s },
   confirm: async (title, message) => { asked.push(`${title}\n${message}`); meanwhile(); return answer; } } };
 for (const handler of extension.handlers.get('session_start')) await handler({}, ctx);
 const run = async (name, args = '') => { notices.length = 0; asked.length = 0; await extension.commands.get(name).handler(args, ctx); return notices.join('\n'); };
 const saved = () => JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8')).filesystem;
 const list = () => projectFolders(cwd, sandboxState.allowances);
-const prompt = async () => {
+// The agent starts on a prompt of the user: the system prompt it gets, and what Pion tells it in a message.
+const start = async () => {
   const systemPromptOptions = normalizeBuildSystemPromptOptions({ cwd });
-  for (const handler of extension.handlers.get('before_agent_start') ?? []) await handler({ type: 'before_agent_start', systemPromptOptions }, ctx);
-  return buildSystemPrompt(systemPromptOptions);
+  let told = '';
+  for (const handler of extension.handlers.get('before_agent_start') ?? []) {
+    const message = (await handler({ type: 'before_agent_start', systemPromptOptions }, ctx))?.message;
+    if (message) { conversation.push({ type: 'custom_message', ...message }); told += message.content; }
+  }
+  return { told, prompt: buildSystemPrompt(systemPromptOptions) };
 };
+const told = async () => (await start()).told;
 after(() => {
   Object.assign(manager, originals);
   process.chdir(prior.cwd);
@@ -60,7 +69,8 @@ after(() => {
 const skip = noClosedHome();
 
 test('/project-add asks once, saves for this project only and /project-remove takes it back', { skip }, async () => {
-  assert.doesNotMatch(await prompt(), /Projects\/other/);
+  const before = await start();
+  assert.equal(before.told, '', 'nothing to tell');
   assert.match(await run('project-add'), /No folders added/);
   answer = false;
   assert.match(await run('project-add', '~/Projects/other'), /Nothing was changed/);
@@ -84,18 +94,25 @@ test('/project-add asks once, saves for this project only and /project-remove ta
 
   // The agent hears of it, and of the folder's own instructions without getting them.
   writeFileSync(join(other, 'AGENTS.md'), 'CANARY_INSTRUCTIONS');
-  const told = await prompt();
-  assert.ok(told.includes(JSON.stringify(other)));
-  assert.match(told, /read its AGENTS\.md or CLAUDE\.md/);
-  assert.match(told, /that folder only/);
-  assert.doesNotMatch(told, /CANARY_INSTRUCTIONS/);
+  const added = await start();
+  assert.ok(added.told.includes(JSON.stringify(other)));
+  assert.match(added.told, /read its AGENTS\.md or CLAUDE\.md/);
+  assert.match(added.told, /that folder only/);
+  assert.doesNotMatch(added.told, /CANARY_INSTRUCTIONS/);
+  // In a message, and the system prompt stays as it was, to the letter: a
+  // change there makes a model server read the whole conversation again.
+  assert.equal(added.prompt, before.prompt);
+  assert.doesNotMatch(added.prompt, /Projects\/other/);
 
   assert.match(await run('project-add', '~/Projects/other'), /already/);
   assert.equal(asked.length, 0);
   assert.deepEqual(extension.commands.get('project-remove').getArgumentCompletions('').map(item => item.value), [other]);
   assert.match(await run('project-remove', '~/Projects/other'), /Removed/);
   assert.ok(!saved().allowWrite.includes(other) && !runtime.filesystem.allowWrite.includes(other));
-  assert.doesNotMatch(await prompt(), /Projects\/other/);
+  const removed = await start();
+  assert.match(removed.told, /took back the folders/);
+  assert.doesNotMatch(removed.told, /Projects\/other/);
+  assert.equal(removed.prompt, before.prompt);
   assert.match(await run('project-remove', '~/Projects/other'), /not an added folder/);
   assert.match(await run('project-add', '--write ../other'), /Added/, '--write is the default, spelled out');
   assert.deepEqual(list(), [{ path: other, access: 'write' }]);
@@ -111,7 +128,7 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   assert.match(asked[0], /read everything/);
   assert.ok(saved().allowRead.includes(docs) && !saved().allowWrite.includes(docs));
   assert.deepEqual(list(), [{ path: docs, access: 'read' }]);
-  assert.match(await prompt(), /read only/);
+  assert.match(await told(), /read only/);
   await run('project-add', docs);
   assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
   assert.ok(!saved().allowRead.includes(docs), 'one grant per folder');
@@ -132,12 +149,12 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   await run('project-add', docs);
   await run('sandbox-revoke', `project write ${docs}`);
   assert.deepEqual(list(), []);
-  assert.doesNotMatch(await prompt(), /my docs/);
+  assert.doesNotMatch(await told(), /my docs/);
   assert.deepEqual(extension.commands.get('project-remove').getArgumentCompletions(''), []);
   // Allowed again later, for another reason: that does not make it one.
   saveGrant(cwd, 'project', 'read', docs);
   assert.deepEqual(list(), []);
-  assert.doesNotMatch(await prompt(), /my docs/);
+  assert.doesNotMatch(await told(), /my docs/);
   await run('sandbox-revoke', `project read ${docs}`);
 
   // The other grant is still there: it stays an added folder.
@@ -151,10 +168,51 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   const file = projectStatePath(cwd, 'sandbox.json'), before = readFileSync(file, 'utf8'), config = JSON.parse(before);
   config.filesystem.denyRead.push(docs);
   writeFileSync(file, JSON.stringify(config));
-  assert.doesNotMatch(await prompt(), /my docs/);
+  assert.doesNotMatch(await told(), /my docs/);
   assert.match(await run('project-add'), /my docs \(closed by a rule now\)/);
   writeFileSync(file, before);
   await run('project-remove', docs);
+});
+
+test('the agent hears of added folders once, of a change, and again where what it heard is gone', { skip }, async () => {
+  await told(); // whatever the tests before left untold
+  assert.equal(await told(), '');
+  answer = true;
+  await run('project-add', other);
+  const first = await told();
+  assert.match(first, /^<added_folders>\nBesides the project, the user added these folders/);
+  assert.match(first, /<\/added_folders>$/);
+  // What it heard is read from the conversation: not said at every start, nor
+  // again in a new process on the same conversation (a restart for /mode, a resume).
+  assert.equal(await told(), '');
+  await run('project-add', `--read ${docs}`);
+  const second = await told();
+  assert.match(second, /^<added_folders>\nThis replaces what you were told about added folders before\.\nBesides the project/);
+  assert.ok(second.includes(JSON.stringify(other)) && second.includes(JSON.stringify(docs)));
+
+  // A compaction that sums up what it heard: said again, and not once more at
+  // its next start. (Here pi keeps the message at once, as when the agent is
+  // not at work. In the middle of a run pi keeps it at the end of the turn.)
+  conversation.length = 0;
+  for (const handler of extension.handlers.get('session_compact') ?? []) await handler({ type: 'session_compact' }, ctx);
+  assert.equal(conversation.length, 1);
+  assert.match(conversation[0].content, /^<added_folders>\nBesides the project/);
+  // Never as a turn of its own: at the end of a run the model would answer the note.
+  assert.deepEqual(sentWith, [{ triggerTurn: false }]);
+  assert.equal(await told(), '');
+  // One that kept it says nothing.
+  for (const handler of extension.handlers.get('session_compact') ?? []) await handler({ type: 'session_compact' }, ctx);
+  assert.equal(conversation.length, 1);
+  // Another branch of the conversation, where it never heard of them: as the first time.
+  conversation.length = 0;
+  assert.match(await told(), /^<added_folders>\nBesides the project/);
+
+  // Taken back while the agent was not at work, whatever happened in between
+  // (a restart, another session of this project): the conversation still says otherwise.
+  await run('project-remove', other);
+  await run('project-remove', docs);
+  assert.equal(await told(), '<added_folders>\nThe user took back the folders they had added: only the project is left to work in.\n</added_folders>');
+  assert.equal(await told(), '');
 });
 
 test('/project-add refuses what cannot be a project folder, without a question', { skip }, async () => {

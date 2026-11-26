@@ -179,6 +179,18 @@ test('a saved profile is rebuilt in one place, and never written without knowing
   assert.deepEqual(using(/\breadJsonChecked\(/), ['lib/exceptions.mjs', 'lib/mode.mjs', 'lib/settings.mjs']);
 });
 
+// pi folds a later change of the system prompt into its beginning, and a model
+// server that caches what it has read then reads the whole conversation again:
+// nine minutes for one added folder. What changes in a session goes into a
+// message (foldersMessage). What pi gives an extension to change the prompt
+// carries this word in its name, so no source file names it at all. Not seen
+// here: a handler that rewrites a request on its way out (context,
+// before_provider_request; Pion has neither), and the tools, which are part
+// of the prompt and change with the mode (web.ts).
+test('no source file touches the system prompt', () => {
+  assert.deepEqual(using(/systemPrompt/i), []);
+});
+
 // Open for writing in every profile, and skipped where folders are added.
 test('the temp folders are named in one place', () => {
   assert.deepEqual(using(/['"]\/private\/tmp['"]/), ['lib/profiles.mjs']);

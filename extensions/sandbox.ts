@@ -17,7 +17,7 @@ import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
 import { nestedRepositoryMessage, nestedRepositoryWatch } from '../lib/nested-repositories.mjs';
 import { classifyTarget } from '../lib/allow-target.mjs';
-import { addFolder, checkFolder, folderAccess, folderNote, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
+import { addFolder, checkFolder, folderAccess, foldersMessage, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
 import { homedir } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -492,9 +492,18 @@ export default function (pi: ExtensionAPI) {
       await refresh(ctx);
       ctx.ui.notify(`Removed ${visible(path)}.${stillAllowed(path, undefined, ctx)}`, 'info');
     } });
-  pi.on('before_agent_start', (event, ctx) => {
-    const note = folderNote(ctx.cwd, allowances);
-    if (note) event.systemPromptOptions.sections.added_folders = note;
+  // The added folders, in a message at the end of the conversation and never in
+  // the system prompt (foldersMessage): when the agent starts on a prompt, and
+  // after a compaction, which may sum up what it heard in the middle of its work.
+  // Then without a turn of its own: steered, the note would be answered by the
+  // model as if it were a prompt, when the compaction comes at the end of a run.
+  pi.on('before_agent_start', (_event, ctx) => {
+    const message = foldersMessage(ctx.sessionManager.buildContextEntries(), ctx.cwd, allowances);
+    if (message) return { message };
+  });
+  pi.on('session_compact', (_event, ctx) => {
+    const message = foldersMessage(ctx.sessionManager.buildContextEntries(), ctx.cwd, allowances);
+    if (message) pi.sendMessage(message, { triggerTurn: false });
   });
   pi.registerCommand('sandbox-enable', { description: 'Retry sandbox initialization', handler: async (_args, ctx) => {
     await refresh(ctx); ctx.ui.notify('Sandbox ready: wrapped startup command passed.', 'info');

@@ -354,8 +354,28 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   cannot deny what is missing; there it counts from the next rules on.
 - **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
   `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
-  through a section of the system prompt (`before_agent_start`). Their
-  `AGENTS.md` is not loaded: pi would give it the project's authority.
+  in a message (`foldersMessage`): when it starts on a prompt and there is
+  something to tell, and after a compaction that summed up what it had heard
+  (`session_compact`, also in the middle of its work; sent with
+  `triggerTurn: false`, because a steered note is answered by the model as if
+  it were a prompt when the compaction comes at the end of a run). What it
+  heard is read from what the model still gets of the conversation, not kept in
+  memory: a restart, a resume or another branch says nothing twice, and a
+  folder taken back meanwhile is still taken back. Two gaps are left, both
+  harmless: a compaction just before a prompt can say it twice, and a folder
+  that was taken back and then summed up away is not mentioned again, though
+  the summary may still name it (the sandbox refuses it either way). Never in
+  a section of the system prompt: pi folds a later change of the prompt into
+  its beginning
+  (models registered without `supportsMidConvoSystemMessages`, and many local
+  chat templates refuse a later system message anyway), so a model server that
+  caches what it has read reads the whole conversation again. Measured on a
+  local server: 92,600 tokens and nine minutes for one added folder. No
+  extension of Pion touches the system prompt. Two things still change it,
+  once each: a mode switch restarts pi with another set of tools, and a
+  conversation saved by a version that had the section loses it at its next
+  start. The `AGENTS.md` of an added folder is not loaded: pi would give it
+  the project's authority.
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
