@@ -698,8 +698,29 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   nothing in memory. Before, a map was filled by events and emptied at every
   session start, so after a reinstall and `--resume` a write to a file the
   model had written itself was refused, and so was a write after an edit.
-  Nothing has to be forgotten when a file changes: the write is allowed only
-  when the file is, byte for byte, one of the contents the model has seen.
+  The path is not resolved a second time: `guard.ts` hands over where the file
+  really is, a path that is not its own real path is refused, and the file is
+  only opened at that path with no link followed (`readRealFile`,
+  `statRealFile`). A command that keeps running could otherwise put a link on
+  the way, and the guard would compare, or tell the size and time of, a file
+  that was never checked.
+  Nothing has to be forgotten when a file changes: the write is allowed at
+  once only when the file is, byte for byte, one of the contents the model has
+  seen. Otherwise it is refused once (`toldOf`): the refusal begins with the
+  file's size and time (`fileVersion`, a regular file only), and the same
+  write goes through when the conversation holds such a refusal for the file
+  as it is now, from an earlier message than the one this call is in (two
+  writes in one message were both sent before either answer could be read).
+  Size and time are not the content: a change that keeps both passes for the
+  same version. Why the model has not seen the content is not said as a fact:
+  a read that was cut short, a part of the file and a change by something
+  else look the same from here. The rule is that the model knows what it replaces,
+  not that it reads it: a model that had written, edited and rewritten its own
+  file was held up, and a capable one that means to replace a file only lost a
+  call. What it costs: a model that repeats a refused call without reading
+  the reason gets through at its second try. The version stands before the
+  path in the text, so nothing the model chose can pass for one. A pipe or a
+  folder in the file's place has no version, and stays refused.
 - `openRealPath` picks its flags by the kernel (`os.type()`), not by
   `process.platform`, which `test:as-linux` changes.
 - **No edit preview:** pi's preview reads the file on the host while it draws the

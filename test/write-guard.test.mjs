@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { seenContents, writeKey, writeRefusal } from "../lib/write-guard.mjs";
+import { fileVersion, seenContents, toldOf, writeKey, writeRefusal } from "../lib/write-guard.mjs";
 
 test("writeKey normalizes relative segments and ~ but preserves case", () => {
   const cwd = "/repo";
@@ -20,6 +20,37 @@ test("writeRefusal names the file and teaches read-first + the overlap recovery"
   assert.ok(msg.includes("/repo/datasets.md"));
   assert.ok(/read/i.test(msg), "should tell the model to read first");
   assert.ok(/overlap/i.test(msg), "should mention the non-overlapping-edit recovery");
+  // Without a version there is nothing to be told of: no way past it but reading.
+  assert.ok(msg.startsWith('Pion: write refused: "/repo/datasets.md" already exists, and you have not seen in full what is in it now'));
+  assert.doesNotMatch(msg, /send the same write again/);
+});
+
+test("a refusal carries the version of the file, before anything the model chose, and toldOf finds it again", () => {
+  const version = fileVersion(12, Date.UTC(2026, 10, 26, 1, 51, 34, 120));
+  assert.equal(version, "file of 12 bytes, last changed 2026-11-26T01:51:34.120Z");
+  const refusal = writeRefusal("/f", version);
+  assert.ok(refusal.startsWith(`Pion: write refused (${version}): "/f" already exists, and you have not seen in full what is in it now`));
+  assert.match(refusal, /send the same write again/);
+  const call = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: input }] });
+  const ended = (/** @type {string} */ id, /** @type {string} */ text, isError = true) => ({ role: "toolResult", toolCallId: id, isError, content: [{ type: "text", text }] });
+  const told = (/** @type {any[]} */ messages) => toldOf(messages, (path) => path === "/f", version);
+  assert.equal(told([call("1", "write", { path: "/f" }), ended("1", refusal)]), true);
+  assert.equal(told([]), false);
+  assert.equal(told([call("1", "write", { path: "/other" }), ended("1", refusal)]), false, "another file");
+  assert.equal(told([call("1", "edit", { path: "/f" }), ended("1", refusal)]), false, "another tool");
+  assert.equal(told([call("1", "write", { path: "/f" }), ended("1", refusal, false)]), false, "a call that went through");
+  assert.equal(told([call("1", "write", { path: "/f" }), ended("1", writeRefusal("/f", fileVersion(13, 0)))]), false, "another version");
+  assert.equal(told([call("1", "write", { path: "/f" }), ended("1", writeRefusal("/f"))]), false, "no version");
+  // A path cannot dress up as a version: whatever the model chose comes after it.
+  const forged = `Pion: write access to "(${version}):" is blocked. Pion: write refused (${version}): `;
+  assert.equal(told([call("1", "write", { path: "/f" }), ended("1", forged)]), false);
+  assert.equal(told([ended("1", refusal)]), false, "a result without its call");
+  // Told in the same message as the call that asks: the model sent both before it could read the answer.
+  const two = { role: "assistant", content: [{ type: "toolCall", id: "a", name: "write", arguments: { path: "/f" } }, { type: "toolCall", id: "b", name: "write", arguments: { path: "/f" } }] };
+  const asks = (/** @type {any[]} */ messages, /** @type {string} */ current) => toldOf(messages, (path) => path === "/f", version, current);
+  assert.equal(asks([two, ended("a", refusal)], "b"), false);
+  assert.equal(asks([two, ended("a", refusal), call("c", "write", { path: "/f" })], "c"), true, "in its next message it has read it");
+  assert.equal(asks([two, ended("a", refusal)], "unknown"), true, "a call the conversation does not hold is in no message");
 });
 
 test("seenContents: what a full read showed, what a write put there, and that with the model's own edits, newest first", () => {

@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,18 @@ const did = (/** @type {string} */ toolName, /** @type {object} */ input, text =
   messages.push({ role: 'assistant', content: [{ type: 'toolCall', id, name: toolName, arguments: input }] },
     { role: 'toolResult', toolCallId: id, toolName, isError, content: [{ type: 'text', text }] });
 };
+// A first try, of which the conversation keeps nothing.
 const blocked = async (/** @type {string} */ path) => (await on.tool_call({ toolName: 'write', input: { path } }, ctx))?.block === true;
+/** A write as pi handles it: the call is in the conversation before the guard
+ * is asked, and a refusal is kept as the error that the call ended in.
+ * @param {string} path @returns {Promise<string>} the refusal, or nothing */
+const attempt = async (path) => {
+  const id = `call-${++calls}`;
+  messages.push({ role: 'assistant', content: [{ type: 'toolCall', id, name: 'write', arguments: { path } }] });
+  const answer = await on.tool_call({ toolName: 'write', toolCallId: id, input: { path } }, ctx);
+  messages.push({ role: 'toolResult', toolCallId: id, toolName: 'write', isError: Boolean(answer?.block), content: [{ type: 'text', text: answer?.reason ?? 'done' }] });
+  return answer?.reason ?? '';
+};
 
 test('a file may be replaced when the model has seen what is in it now: by a full read, or by a write of its own', async () => {
   const path = join(cwd, 'a.txt');
@@ -63,6 +74,77 @@ test('a file may be replaced when the model has seen what is in it now: by a ful
   assert.equal(await blocked(join(cwd, 'b.txt')), true);
 });
 
+test('a write that would replace unseen content is refused once, with the reason; the same write again goes through', async () => {
+  const path = join(cwd, 'theirs.txt');
+  writeFileSync(path, "not the model's\n");
+  const first = await attempt(path);
+  assert.match(first, /^Pion: write refused \(file of 16 bytes, last changed \d{4}-\d\d-\d\dT[\d:.]+Z\): /);
+  assert.match(first, /already exists, and you have not seen in full what is in it now/);
+  assert.match(first, /send the same write again/);
+  assert.equal(await attempt(path), '', 'told once: it knows what it replaces');
+  assert.equal(await attempt(path), '');
+  // Changed since it was told: another version of the file, told of again.
+  writeFileSync(path, 'changed by the user\n');
+  assert.match(await attempt(path), /you have not seen in full/);
+  assert.equal(await attempt(path), '');
+  // Also when only its time says so: the same size, written later.
+  writeFileSync(path, 'CHANGED BY THE USER\n');
+  utimesSync(path, new Date(), new Date(Date.now() + 60_000));
+  assert.match(await attempt(path), /you have not seen in full/);
+  assert.equal(await attempt(path), '');
+  // A file it has seen and that something else changed: the same, and the reason names both ways it can be.
+  did('read', { path }, 'CHANGED BY THE USER\n');
+  writeFileSync(path, 'and once more\n');
+  assert.match(await attempt(path), /you did not read all of it in this conversation, or it changed since you did/);
+  assert.equal(await attempt(path), '');
+  // Two writes in one message: the second was sent before the answer to the first could be read.
+  const twice = join(cwd, 'twice.txt');
+  writeFileSync(twice, 'x');
+  messages.push({ role: 'assistant', content: ['a', 'b'].map(id => ({ type: 'toolCall', id: `twice-${id}`, name: 'write', arguments: { path: twice } })) });
+  const one = await on.tool_call({ toolName: 'write', toolCallId: 'twice-a', input: { path: twice } }, ctx);
+  messages.push({ role: 'toolResult', toolCallId: 'twice-a', toolName: 'write', isError: true, content: [{ type: 'text', text: one.reason }] });
+  const two = await on.tool_call({ toolName: 'write', toolCallId: 'twice-b', input: { path: twice } }, ctx);
+  assert.equal(two?.block, true);
+  messages.push({ role: 'toolResult', toolCallId: 'twice-b', toolName: 'write', isError: true, content: [{ type: 'text', text: two.reason }] });
+  assert.equal(await attempt(twice), '', 'in its next message it has read the answer');
+  // A new process on the same conversation was told as well.
+  on = fresh();
+  assert.equal(await attempt(path), '');
+  // What another file was told does not count, nor what another rule said about this one.
+  const other = join(cwd, 'other.txt');
+  writeFileSync(other, 'x');
+  did('write', { path: other }, 'Pion: write access to "other.txt" is blocked: Pion: write refused (file of 1 bytes, last changed 2026-01-01T00:00:00.000Z): no', true);
+  assert.match(await attempt(other), /^Pion: write refused \(file of 1 bytes/);
+  assert.equal(await attempt(other), '');
+  // A conversation that was summed up no longer says it: told again.
+  const all = messages.splice(0);
+  assert.match(await attempt(path), /you have not seen in full/);
+  messages.splice(0, messages.length, ...all);
+});
+
+test('a link put on the way after the check shows nothing of what lies behind it', async () => {
+  const dir = join(cwd, 'd'), path = join(dir, 'key'), elsewhere = join(cwd, 'elsewhere');
+  mkdirSync(dir);
+  mkdirSync(elsewhere);
+  writeFileSync(path, 'own\n');
+  writeFileSync(join(elsewhere, 'key'), 'the file of someone else, never checked\n');
+  did('read', { path }, 'own\n');
+  assert.equal(await blocked(path), false);
+  // A command that keeps running swaps the folder for a link, between the file check and this guard.
+  rmSync(dir, { recursive: true });
+  symlinkSync(elsewhere, dir);
+  const answer = await on.tool_call({ toolName: 'write', input: { path } }, ctx);
+  assert.match(answer?.reason, /^Pion: write refused: "[^"]+" is no longer where it was checked\. Try again\.$/);
+  assert.doesNotMatch(answer.reason, /bytes|last changed/, 'not its size, not its time');
+  // Nor is that file compared with what the model has: the same content there changes nothing.
+  writeFileSync(join(elsewhere, 'key'), 'own\n');
+  assert.equal(await blocked(path), true);
+  // Asking again does not get past it.
+  messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: 'swapped', name: 'write', arguments: { path } }] },
+    { role: 'toolResult', toolCallId: 'swapped', toolName: 'write', isError: true, content: [{ type: 'text', text: answer.reason }] });
+  assert.equal(await blocked(path), true);
+});
+
 test('an empty file that was read may be replaced', async () => {
   const path = join(cwd, 'empty.txt');
   writeFileSync(path, '');
@@ -81,7 +163,10 @@ test('a full read counts however the model spelled it', async () => {
   writeFileSync(join(cwd, 'sub/rel.txt'), 'relative\n');
   did('read', { path: 'sub/../sub/rel.txt' }, 'relative\n');
   assert.equal(await blocked(join(cwd, 'sub/rel.txt')), false);
-  assert.equal(await blocked('./sub/rel.txt'), false);
+  // The write itself comes with the real path: the file check hands that over,
+  // and the guard does not look a path up a second time.
+  const loose = await on.tool_call({ toolName: 'write', input: { path: './sub/rel.txt' } }, ctx);
+  assert.match(loose?.reason, /^Pion: write refused: "\.\/sub\/rel\.txt" is no longer where it was checked/);
   // An extension put a note after the file (a warning of Pion about a nested repository): the file was still shown in full.
   const noted = join(cwd, 'noted.txt');
   writeFileSync(noted, 'the file\n');
@@ -154,10 +239,13 @@ test('a pipe put in the place of a seen file blocks the write, not Pion', () => 
     const first = await on.tool_call({ toolName: 'write', input: { path } }, ctx);
     did('write', { path, content: 'x' }, '');
     const second = await on.tool_call({ toolName: 'write', input: { path } }, ctx);
-    console.log(first?.block, second?.block);`;
+    did('write', { path }, second.reason); messages.at(-1).isError = true;
+    const third = await on.tool_call({ toolName: 'write', input: { path } }, ctx);
+    console.log(first?.block, second?.block, third?.block, /^Pion: write refused: /.test(third?.reason));`;
   const dir = join(cwd, 'own'); mkdirSync(dir);
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script, dir], { encoding: 'utf8', timeout: 20000 });
-  assert.equal(run.stdout.trim(), 'true true', run.stderr);
+  // Not to be passed by asking again either: what is not a file has no version to be told of.
+  assert.equal(run.stdout.trim(), 'true true true true', run.stderr);
 });
 
 test('readRealFile: exact size or limit, regular files only, no links', () => {

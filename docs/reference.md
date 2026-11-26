@@ -927,13 +927,19 @@ Two tool-level guards, adapted from
 [little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
 models from the most common self-inflicted failures:
 
-- **Overwrite guard.** Replacing an existing file as a whole requires that the
-  model has seen what is in it now: by a complete, untruncated read, by a
-  write of its own, or by its own edits to a content it had seen. A partial
-  read does not count, and a file that something else changed since has to be
-  read again. What the model has seen is taken from the conversation, so it
-  still holds after a restart or a resume, and ends where a compaction summed
-  it up. Creating new files is always allowed.
+- **Overwrite guard.** A write that replaces an existing file as a whole goes
+  through when the model has seen what is in it now: by a complete, untruncated
+  read, by a write of its own, or by its own edits to a content it had seen. A
+  partial read does not count. Otherwise Pion refuses the write once and says
+  why: the model has not seen in full what is in the file now, because it did
+  not read all of it or because it changed since. The same write in a later
+  message then goes through: the model has to know what it replaces, not to
+  read it. A file whose size or time changes after that is told of again.
+  What the model has seen and was told is taken from the
+  conversation, so it holds after a restart or a resume, and ends where a
+  compaction summed it up. Creating new files is always allowed. This guards
+  against a mistake, not against a model that insists: what it then replaces
+  is gone unless it is in git.
 - **Output budget.** Text from read, grep, bash and web tools is limited to
   what the context still has room for, with space kept for the answer. Long
   lines are cut too. When the current usage is unknown, the limit is half the
