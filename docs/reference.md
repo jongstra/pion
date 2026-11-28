@@ -247,6 +247,14 @@ A project's own `AGENTS.md` or `CLAUDE.md` is read in addition to the global
 one. Use the project file for what is specific to that project, the global one
 for your machine and organization.
 
+These files are read when Pion starts. When one has changed since a
+conversation began and you continue that conversation, the agent gets the new
+instructions in a message, and Pion says so. The beginning of the conversation
+keeps the old ones: a model server that keeps what it has read would otherwise
+read the whole conversation again. So an instruction you took out is still
+there for the model to see, with a later message that it no longer holds. To
+be rid of it, start a new conversation.
+
 When such a file is a link, Pion loads it only if the link stays in its own
 folder or repository, or leads to a place the agent may read without asking. A
 link to a closed file never loads. Pion tells you when it leaves one out. To use

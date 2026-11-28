@@ -182,13 +182,19 @@ test('a saved profile is rebuilt in one place, and never written without knowing
 // pi folds a later change of the system prompt into its beginning, and a model
 // server that caches what it has read then reads the whole conversation again:
 // nine minutes for one added folder. What changes in a session goes into a
-// message (foldersMessage). What pi gives an extension to change the prompt
-// carries this word in its name, so no source file names it at all. Not seen
-// here: a handler that rewrites a request on its way out (context,
-// before_provider_request; Pion has neither), and the tools, which are part
-// of the prompt and change with the mode (web.ts).
-test('no source file touches the system prompt', () => {
-  assert.deepEqual(using(/systemPrompt/i), []);
+// message (foldersMessage, instructionsUpdate). What pi gives an extension to
+// change the prompt carries this word in its name. One file names it: it hands
+// pi's options for a run and pi's rendering of them to instructionsUpdate,
+// which puts back the instructions the conversation has. Not seen here: what
+// that function does with the options (test/project-instructions.test.mjs
+// runs it against pi's own prompt code), a handler that rewrites a request on
+// its way out (context, before_provider_request; Pion has neither), and the
+// tools, which are part of the prompt and change with the mode (web.ts).
+test('one source file names the system prompt, and only hands it on', () => {
+  assert.deepEqual(using(/systemPrompt/i), ['extensions/instructions.ts']);
+  const src = readFileSync(join(PKG_ROOT, 'extensions/instructions.ts'), 'utf8');
+  assert.deepEqual(src.match(/\S*systemPrompt\S*/gi), ['event.systemPromptOptions,', 'event.systemPrompt,']);
+  assert.match(src, /instructionsUpdate\([^;]*,\s+event\.systemPromptOptions, \(\) => event\.systemPrompt, [^;]*\);/);
 });
 
 // Open for writing in every profile, and skipped where folders are added.

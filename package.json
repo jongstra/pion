@@ -20,6 +20,7 @@
       "./extensions/guard.ts",
       "./extensions/read-guard.ts",
       "./extensions/write-guard.ts",
+      "./extensions/instructions.ts",
       "./extensions/sandbox.ts"
     ],
     "skills": [

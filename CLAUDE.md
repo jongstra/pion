@@ -67,10 +67,12 @@ Authorization
   link really leads (`lib/context-files.mjs`, the runtime preload).
 - Everything pi draws passes the terminal filter (`lib/terminal-output.mjs`). A
   path or host in a question goes through `shown()` (`lib/display.mjs`).
-- No extension touches the system prompt: what changes in a session (the added
-  folders) is told in a message, and what the agent heard is read from the
-  conversation (`foldersMessage`). A changed prompt costs a local model server
-  the whole conversation again.
+- No extension changes the system prompt: what changes in a session (the added
+  folders, the project's instructions) is told in a message, and what the agent
+  heard is read from the conversation (`foldersMessage`, `instructionsUpdate`).
+  Only `extensions/instructions.ts` names pi's prompt options, to put back the
+  instructions the conversation has. A changed prompt costs a local model
+  server the whole conversation again.
 - A notice that says something stays open is raised with `onNotice(message, true)`:
   those are shown first, and never left out for one about a closed folder.
 - `lib/sandbox-exec.mjs` is the only agent subprocess entry point.

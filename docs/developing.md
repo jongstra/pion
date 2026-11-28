@@ -371,11 +371,37 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   chat templates refuse a later system message anyway), so a model server that
   caches what it has read reads the whole conversation again. Measured on a
   local server: 92,600 tokens and nine minutes for one added folder. No
-  extension of Pion touches the system prompt. Two things still change it,
+  extension of Pion changes the system prompt. Two things still change it,
   once each: a mode switch restarts pi with another set of tools, and a
   conversation saved by a version that had the section loses it at its next
   start. The `AGENTS.md` of an added folder is not loaded: pi would give it
   the project's authority.
+- **Instructions that changed during a conversation** (`lib/project-instructions.mjs`):
+  pi reads `AGENTS.md` and `CLAUDE.md` when it starts and, when they differ
+  from the section the conversation's prompt has, writes the new text into the
+  prompt. That is the same cost as above, for every restart after an edit of
+  such a file. So when a run starts, `instructionsUpdate` puts the section back
+  as the conversation has it, in pi's options for that run, and pi finds
+  nothing to write. The agent gets the new instructions in a message, once, and
+  again after a compaction that summed the message up (`instructionsReminder`,
+  with the same two gaps as for the folders; not on another branch, where the
+  prompt is another one). Whether the instructions changed is asked of pi: its
+  rendering of the prompt with and without the old section. What the agent was
+  told is read from the conversation. Not for a model registered with
+  `supportsMidConvoSystemMessages` (`takesLaterPrompt`): pi leaves its update
+  where it happened, at the end and with the authority of the prompt, and
+  nothing is read again. Three limits. The prompt keeps the old instructions
+  for as long as the conversation lasts, with the new ones after them in a
+  message of the user's kind: an instruction the user took out is still in
+  front of the model, and a weak one may go on following it. The notice says
+  so, and that a new conversation drops them. Only this section is held: tools
+  that changed still change the prompt. And when pi no longer writes a section
+  the way `hold` takes it, nothing is held and pi writes the prompt as before:
+  the test runs against pi's own prompt code and fails then. The message holds
+  the files pi loaded, which `contextPolicy` has judged; nothing is read from
+  disk for it. A file cannot end the tags it is quoted in (`quoted`): text
+  after them would read as the user's own words. `extensions/instructions.ts`
+  is the one file that names pi's prompt options, and it only hands them on.
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
