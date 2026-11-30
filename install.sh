@@ -193,7 +193,8 @@ else
   echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
 fi
 
-# Scaffold editable config templates (never overwrite existing files).
+# Scaffold editable config templates (never overwrite existing files; an
+# existing settings.json is given Pion's request settings, once).
 # Config lives in four files under ~/.pion/agent (review them in
 # templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
 # endpoint), settings.json (default model + curation), AGENTS.md (global
@@ -208,6 +209,13 @@ for f in models.json auth.json settings.json; do
     cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
     echo "    $PION_AGENT_DIR/$f"
     if [ "$f" = "models.json" ]; then SEEDED_MODELS=1; fi
+  elif [ "$f" = "settings.json" ]; then
+    # One from before the template had the request settings leaves pi at five
+    # minutes for a silent model server and three retries: a long conversation
+    # on a local server then fails with a body timeout. It is given Pion's
+    # present values for those, once; everything else in it is kept.
+    node "$PION_DIST_DIR/bin/refresh-settings.mjs" "$PION_AGENT_DIR/$f" "$PION_DIST_DIR/templates/agent/$f" ||
+      echo "    WARNING: could not bring $PION_AGENT_DIR/$f to Pion's request settings; compare it with $PION_DIST_DIR/templates/agent/$f by hand." >&2
   else
     echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
   fi

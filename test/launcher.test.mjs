@@ -72,8 +72,38 @@ test("single-star model globs in settings are widened, with a note", () => {
   writeFileSync(join(f.agentHome, "settings.json"), JSON.stringify({ enabledModels: ["lmstudio/*"], theme: "dark" }));
   const { status, stdout, stderr } = runLauncher(f);
   assert.equal(status, 0);
-  assert.deepEqual(json(join(f.agentHome, "settings.json")), { enabledModels: ["lmstudio/**"], theme: "dark" });
+  const { httpIdleTimeoutMs, retry, _pionRequestDefaults, ...rest } = json(join(f.agentHome, "settings.json"));
+  assert.deepEqual(rest, { enabledModels: ["lmstudio/**"], theme: "dark" });
   assert.match(stdout + stderr, /widened enabledModels globs/);
+});
+
+// pi alone gives a silent model server five minutes and sends a failed prompt
+// again three times: a local server reading a long conversation then fails
+// with "Retry failed after 3 attempts: ... Body Timeout Error".
+test("a settings file is given Pion's request settings at start, once, and the user's later values stay", () => {
+  const f = fixture();
+  mkdirSync(f.agentHome, { recursive: true });
+  const settings = join(f.agentHome, "settings.json");
+  writeFileSync(settings, JSON.stringify({ defaultProvider: "org", enabledModels: ["org/**"], httpIdleTimeoutMs: 120000 }));
+  const first = runLauncher(f);
+  assert.equal(first.status, 0);
+  const pions = { httpIdleTimeoutMs: 10800000, retry: { enabled: true, maxRetries: 2, baseDelayMs: 20000, provider: { timeoutMs: 10800000, maxRetries: 0 } }, _pionRequestDefaults: 2 };
+  assert.deepEqual(json(settings), { defaultProvider: "org", enabledModels: ["org/**"], ...pions });
+  assert.match(first.stderr, /NOTE: Pion's settings for a slow model server in .*settings\.json:\n +replaced: httpIdleTimeoutMs \(was 120000\)\n +this happens once: set other values afterwards and they stay\n +added: retry\n/);
+  // The user sets the limit back: that is theirs now.
+  writeFileSync(settings, JSON.stringify({ ...json(settings), httpIdleTimeoutMs: 120000 }));
+  const second = runLauncher(f);
+  assert.doesNotMatch(second.stdout + second.stderr, /settings for a slow model server/);
+  assert.equal(json(settings).httpIdleTimeoutMs, 120000);
+  // The file Pion seeds has them from the start.
+  const fresh = fixture();
+  const seeded = runLauncher(fresh);
+  assert.doesNotMatch(seeded.stdout + seeded.stderr, /settings for a slow model server/);
+  assert.deepEqual((({ httpIdleTimeoutMs, retry, _pionRequestDefaults }) => ({ httpIdleTimeoutMs, retry, _pionRequestDefaults }))(json(join(fresh.agentHome, "settings.json"))), pions);
+  // One that does not parse is left for pi to report.
+  writeFileSync(settings, "{ broken");
+  assert.equal(runLauncher(f).status, 0);
+  assert.equal(readFileSync(settings, "utf8"), "{ broken");
 });
 
 test("pi is started locked down: no discovered extensions, no MCP, refused tools excluded, Pion's preload first", () => {

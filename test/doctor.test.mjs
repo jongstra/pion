@@ -29,6 +29,13 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     const text = formatDiagnostics(report);
     assert.match(text, /^Pion .*Pi .*Node /);
     assert.match(text, /Model scope: local\/\*\*/);
+    // This settings file has neither setting: pi's own limits, and what to do.
+    assert.match(text, /Model server: a silent response may last pi's own limit \(5 min\); a failed request is sent again as pi does by itself \(3 times\)\n  Next: a local model reading a long conversation is silent for longer than that, and the prompt is then sent again from the start\. Raise httpIdleTimeoutMs[^\n]*10800000[^\n]*\nModel scope/);
+    const withPions = formatDiagnostics({ ...report, requests: { silence: 10800000, retry: { enabled: true, maxRetries: 2 } } });
+    assert.match(withPions, /Model server: a silent response may last 3 hours; a failed request is sent again up to 2 times\nModel scope/);
+    assert.match(formatDiagnostics({ ...report, requests: { silence: 3600000, retry: { maxRetries: 0 } } }), /may last 60 min; a failed request is sent again never\nModel scope/);
+    assert.match(formatDiagnostics({ ...report, requests: { silence: 'disabled', retry: { enabled: false } } }), /may last without limit; a failed request is sent again never\nModel scope/);
+    assert.match(formatDiagnostics({ ...report, requests: { silence: 30000, retry: { maxRetries: 2 } } }), /may last 0\.5 min; a failed request is sent again up to 2 times\n  Next: a local model[^\n]*\nModel scope/);
     // The longest reply per endpoint, and where it comes from.
     assert.deepEqual(report.endpoints.map(e => e.longestReply), [
       { tokens: 65536, source: 'default' }, { tokens: 32768, source: 'models.json' }]);

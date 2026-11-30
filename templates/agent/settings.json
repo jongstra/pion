@@ -5,13 +5,15 @@
   "enabledModels": [
     "lmstudio/**"
   ],
-  "httpIdleTimeoutMs": 3600000,
+  "httpIdleTimeoutMs": 10800000,
   "retry": {
     "enabled": true,
-    "maxRetries": 0,
+    "maxRetries": 2,
+    "baseDelayMs": 20000,
     "provider": {
-      "timeoutMs": 3600000,
+      "timeoutMs": 10800000,
       "maxRetries": 0
     }
-  }
+  },
+  "_pionRequestDefaults": 2
 }

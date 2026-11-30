@@ -351,12 +351,14 @@ One entry per provider in `models.json`:
   "defaultProvider": "lmstudio",
   "defaultModel": "sharp-spark-x2.6-4b",
   "enabledModels": ["lmstudio/**"],
-  "httpIdleTimeoutMs": 3600000,
+  "httpIdleTimeoutMs": 10800000,
   "retry": {
     "enabled": true,
-    "maxRetries": 0,
-    "provider": { "timeoutMs": 3600000, "maxRetries": 0 }
-  }
+    "maxRetries": 2,
+    "baseDelayMs": 20000,
+    "provider": { "timeoutMs": 10800000, "maxRetries": 0 }
+  },
+  "_pionRequestDefaults": 2
 }
 ```
 
@@ -380,10 +382,28 @@ One entry per provider in `models.json`:
   provider in your environment changes nothing. The check uses the global file
   as it was at start: restart after changing endpoints or patterns. Project
   settings and the model picker cannot widen it.
-- **`httpIdleTimeoutMs` and `retry`** allow one hour for a silent stream and
-  for a whole request, so a slow local model is not cut off. Retries are off:
-  an expensive prompt is never sent twice by itself. Retry by hand after
-  checking the server.
+- **`httpIdleTimeoutMs`** allows three hours for a response that stays
+  silent. A model server sends nothing while it reads a long conversation, and
+  reading slows down as the conversation grows: 200,000 tokens that were not
+  in its memory took half an hour on a fast Mac, and take about twice that on
+  one with half the speed. A server that crashed or a link that went down is
+  noticed much sooner, because the connection itself is checked. The limit is
+  for a server that is alive and silent.
+- **`retry`** sends a failed request again, twice at most, after 20 and then
+  40 seconds: when the server is not up yet, is busy, or the connection drops.
+  You see `Retrying (1/2) in 20s` and can stop it with Escape. A retry after a
+  drop in the middle of a reply is cheap, because the server still has the
+  conversation in memory. `retry.provider.maxRetries` is a second kind, which
+  shows nothing on screen; it stays at 0. `retry.provider.timeoutMs` is the
+  wait for the start of a response and equals the limit above.
+- **Without these settings** pi waits five minutes, sends the whole prompt
+  again, and after the third time reports `Retry failed after 3 attempts:
+  terminated: Body Timeout Error (UND_ERR_BODY_TIMEOUT)`. So Pion gives them
+  to a settings file that has not had them: when it starts and when you run
+  `install.sh`. It replaces what the file says for these settings, tells you
+  what that was, and marks the file with `_pionRequestDefaults`. That happens
+  once: set other values afterwards and they stay. Nothing else in the file
+  is changed or added. `pion doctor` shows the limit and the retries.
 
 ## Modes
 

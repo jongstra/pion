@@ -36,6 +36,31 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
   SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`, so
   `install.sh` can update the copies nobody edited. A test fails until you do.
+- **`templates/agent/settings.json` is copied only when there is no settings
+  file.** A setting added to it later does not reach an existing install.
+  Two of them matter too much for that, `httpIdleTimeoutMs` and `retry`: pi by
+  itself gives a silent model server five minutes and sends a failed prompt
+  again three times, so a local server that reads a long conversation ends in
+  "Retry failed after 3 attempts: ... Body Timeout Error".
+  `refreshRequestSettings` (`lib/settings.mjs`) gives a file the template's
+  values for those two. A file that has not had the present values
+  (`_pionRequestDefaults` below the template's) gets them whatever it says,
+  once, and what it said is reported: an earlier default of Pion's, a limit
+  picked in pi's settings menu and a deliberate value cannot be told apart.
+  After that only what is missing is added, so a user's later values stay.
+  The launcher runs it at every start and `install.sh` at a reinstall
+  (`bin/refresh-settings.mjs`). A file that does not parse is left to pi. No
+  other setting is touched: `enabledModels` least of all, which is the user's
+  approval of models. To change the values, edit the template and raise its
+  mark; a test holds the two together. Why these values: three hours covers a
+  cold read of 260,000 tokens at half the speed of an M2 Ultra (measured
+  there: 250 tokens per second at the start of a conversation, 75 at 190,000
+  tokens in, 29 minutes for 197,000). pi has one retry count for every
+  failure, also a timeout, so the limit has to be above any real read or a
+  slow read is sent again from the start. The retries are for what waiting
+  does not fix; pauses of 20 and 40 seconds give a restarting server time.
+  pi's other retry (`retry.provider`, before a response starts) shows nothing
+  on screen and multiplies with this one: it stays off.
 - **The overview drawing exists twice:** `docs/how-pion-works.svg` (shown in the
   README) and inside `docs/how-pion-works.html`, where it is interactive. Change
   both, and the version at the bottom of the page. Both load nothing from elsewhere.

@@ -84,6 +84,29 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
   assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false, 'non-interactive installs and updates do not download docs');
 });
 
+test('an existing settings file is given Pion\'s request settings at a reinstall, once, and keeps everything else', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  const settings = join(f.agent, 'settings.json');
+  // What Pion's template said until now.
+  writeFileSync(settings, JSON.stringify({ defaultProvider: 'org', enabledModels: ['org/**'], httpIdleTimeoutMs: 3600000,
+    retry: { enabled: true, maxRetries: 0, provider: { timeoutMs: 3600000, maxRetries: 0 } } }));
+  const first = run(f, 'install.sh', [], extra);
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { defaultProvider: 'org', enabledModels: ['org/**'], httpIdleTimeoutMs: 10800000,
+    retry: { enabled: true, maxRetries: 2, provider: { timeoutMs: 10800000, maxRetries: 0 }, baseDelayMs: 20000 }, _pionRequestDefaults: 2 });
+  assert.match(first.stdout, /settings\.json exists\. Pion's settings for a slow model server:\n +replaced: httpIdleTimeoutMs \(was 3600000\), retry\.maxRetries \(was 0\), retry\.provider\.timeoutMs \(was 3600000\)\n +this happens once: set other values afterwards and they stay\n +added: retry\.baseDelayMs\n/);
+  // The user's own choice afterwards survives the next reinstall.
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, 'utf8')), httpIdleTimeoutMs: 600000 }));
+  const before = readFileSync(settings, 'utf8');
+  const second = run(f, 'install.sh', [], extra);
+  assert.match(second.stdout, /settings\.json exists, leaving untouched/);
+  assert.equal(readFileSync(settings, 'utf8'), before);
+  // A first install copies the template, which has them.
+  const fresh = fixture(t);
+  const seeded = run(fresh, 'install.sh', [], stubInstaller(fresh));
+  assert.doesNotMatch(seeded.stdout, /settings\.json exists/);
+  assert.equal(readFileSync(join(fresh.agent, 'settings.json'), 'utf8'), readFileSync(join(root, 'templates/agent/settings.json'), 'utf8'));
+});
+
 test('interactive installation offers only missing default docs and skips a complete bundle', t => {
   const f = fixture(t), extra = stubInstaller(f, true);
   const installed = 'python/docs@main\ngo/docs@master\nrust/book@main\npip/pandas@main\nkubernetes/docs@main\nhelm/docs@main';
