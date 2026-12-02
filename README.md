@@ -30,8 +30,9 @@ use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
 
 There are exceptions, such as cache folders and key files in a project. They
 are on the [overview page](docs/how-pion-works.html), with the modes and what
-Pion does not protect against. Open it from your checkout in a browser; GitLab
-shows only its source.
+Pion does not protect against. How Pion compares with other coding agents is
+on the [comparison page](docs/pion-vs-alternatives.html). Open both from your
+checkout in a browser; GitLab shows only their source.
 
 ## 1. Install the prerequisites
 
