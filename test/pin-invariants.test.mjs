@@ -21,6 +21,27 @@ test("Pion's command runner always cleans sandbox mount points", () => {
   assert.match(src, /finally\s*\{[^}]*sandboxManager\.cleanupAfterCommand\(\)/s);
 });
 
+// Sending a sampling parameter a model did not ask for is what put the
+// last-placed harness on the Harness Leaderboard last: at its temperature 0.2
+// the board's models reasoned in circles until the time limit, where every
+// other harness ran at the server's own default. Pion registers a bare model
+// entry and names no sampling field anywhere, so a local server's defaults
+// stand. This sees Pion's own source only: it cannot tell whether pi started
+// shipping a default of its own, which test/request-shape.test.mjs checks on
+// the real request body (and which self-skips where no loopback server runs).
+test('no Pion source names a sampling parameter', () => {
+  const sampling = /\b(temperature|top_p|topP|top_k|topK|min_p|presence_penalty|frequency_penalty|repetition_penalty|samplingParams)\b/;
+  assert.deepEqual(using(sampling), [], 'a sampling default belongs to the model server, not to Pion');
+  // templates/ ships the files a fresh install starts from, and is not part of
+  // the source list above.
+  const templates = readdirSync(join(PKG_ROOT, 'templates'), { recursive: true })
+    .map(name => join('templates', String(name)))
+    .filter(file => statSync(join(PKG_ROOT, file)).isFile());
+  assert.deepEqual(
+    templates.filter(file => sampling.test(readFileSync(join(PKG_ROOT, file), 'utf8'))), [],
+    'a scaffolded config must not set a sampling parameter either');
+});
+
 test('the installed sandbox engine matches the exact production pin', () => {
   const engine = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/@anthropic-ai/sandbox-runtime/package.json'), 'utf8'));
   assert.match(pkg.dependencies['@anthropic-ai/sandbox-runtime'], /^\d+\.\d+\.\d+$/);
