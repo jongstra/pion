@@ -129,6 +129,31 @@ test("pi's update check can be switched back on with an empty value", () => {
   assert.equal(json(envFile).PI_SKIP_VERSION_CHECK, "");
 });
 
+// pi 1.7.0 added Program Resume: when a terminal sets OSC7577_TOKEN, pi
+// advertises a command the terminal may re-run to bring the session back, and
+// that command starts with the literal "pi", not "pion". Re-run, it would
+// start pi outside this launcher, so NODE_OPTIONS would not carry the
+// lib/runtime.mjs preload: no model authorization, no terminal output filter,
+// no refusal of an @file link out of the project, no block on /share and
+// /bug, no pinned session folder and no restart marker. The extensions and
+// the OS sandbox would still load, so the loss is the preload layer, not all
+// of it -- but a repository-adjacent path around Pion's own rules is exactly
+// what Pion exists to prevent, so the token does not reach pi. pi already
+// removes it from the environment of processes it starts, so dropping it here
+// only turns the feature off; nothing else reads it.
+test("the terminal's program-resume token never reaches pi", () => {
+  const f = fixture();
+  const envFile = join(f.repo, "env.json");
+  const { status } = runLauncher(f, { PI_STUB_ENV: envFile, OSC7577_TOKEN: "a-terminal-token" });
+  assert.equal(status, 0);
+  const env = json(envFile);
+  assert.equal(env.OSC7577_TOKEN, undefined,
+    "pi must not be told a resume token: the command it would advertise runs pi, not pion");
+  // The launcher's own environment is untouched, so this is a hand-off
+  // decision rather than a change to the user's terminal session.
+  assert.ok(env.PI_CODING_AGENT_DIR, "the rest of the environment still reaches pi");
+});
+
 // pi reads `sessionDir` from a project's settings before its own trust check,
 // so a clone could send transcripts anywhere the user can write.
 test("a repository cannot move session transcripts; the user's own choice of folder still counts", () => {
