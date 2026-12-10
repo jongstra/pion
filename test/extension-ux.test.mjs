@@ -301,6 +301,41 @@ test("provider: discovers models from an endpoint and registers them", { skip: a
   }
 });
 
+// An endpoint that reports no context length falls back to Pion's own number,
+// and that number has to leave pi room to work. At 8,192 it did not: against a
+// stub server pi asked for max_completion_tokens of 3,231, then 89, then 1,
+// and compacted every turn, with no error anywhere. pi clamps each request
+// into the room the conversation leaves (CONTEXT_SAFETY_TOKENS plus the
+// compaction reserve), so a window this small leaves nothing for the reply.
+// This checks the fallback Pion registers and the floor it must clear; it does
+// not read pi's reserve constants, so a future pi that needs more room would
+// not fail here.
+test('provider: an endpoint that reports no context length still gets a usable window', { skip: await noLocalServer() }, async () => {
+  const { createServer } = await import('node:http');
+  const { writeFileSync } = await import('node:fs');
+  const { DEFAULT_CONTEXT_WINDOW } = await import('../lib/endpoints.mjs');
+  // No context_length, no max_model_len: exactly what a plain llama.cpp or a
+  // vLLM build that omits the field reports.
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/models') res.end(JSON.stringify({ data: [{ id: 'nameless/model' }] }));
+    else { res.statusCode = 404; res.end('{}'); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  try {
+    writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers: { bare: { baseUrl: base } } }));
+    const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
+    assert.deepEqual(fresh.errors, []);
+    const model = (fresh.runtime?.pendingProviderRegistrations ?? [])
+      .find(r => r.name === 'bare')?.config.models.find(m => m.id === 'nameless/model');
+    assert.ok(model, 'a model with no reported context length must still register');
+    assert.equal(model.contextWindow, DEFAULT_CONTEXT_WINDOW, 'the fallback window is the one from lib/endpoints.mjs');
+    assert.ok(DEFAULT_CONTEXT_WINDOW >= 32768,
+      `the fallback window must leave pi room for a reply; 8192 produced a 1-token limit, got ${DEFAULT_CONTEXT_WINDOW}`);
+  } finally { server.close(); }
+});
+
 test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async () => {
   const { createServer } = await import('node:http');
   const { providerStatus } = await import('../lib/provider-state.mjs');
