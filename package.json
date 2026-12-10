@@ -21,6 +21,7 @@
       "./extensions/read-guard.ts",
       "./extensions/write-guard.ts",
       "./extensions/instructions.ts",
+      "./extensions/tool-call-repair.ts",
       "./extensions/sandbox.ts"
     ],
     "skills": [

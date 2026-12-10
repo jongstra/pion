@@ -56,6 +56,12 @@ Extensions
 - Nothing slow in `getArgumentCompletions`: it runs per keystroke.
 - Slash commands run unsandboxed in the host. Never expose a host code path
   to input the agent controls.
+- `tool-call-repair.ts` answers an unparseable tool call with one message per
+  user turn, never by rewriting the reply; detection needs a template tag and
+  a live tool name IN CALL POSITION (a bare substring match narrows nothing:
+  tool names are short English words), read from the reply's ends by substring
+  only; the bound is counted from the conversation, and an unreadable
+  projection counts as already repaired.
 
 Authorization
 - One file authorizer: `authorizeFile` (`lib/authorize.mjs`), called only by

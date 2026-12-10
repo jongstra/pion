@@ -500,6 +500,43 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   GitHub index: neuledge/context `registry/`); maven ids are indexed but do
   not resolve. The catalog (`templates/context-catalog.txt`) works around
   both: verify recipes by installing, not by searching.
+- **pi ends a run on the first assistant reply with no structured tool call**,
+  with no retry, no repair and no setting (`pi-agent-core` `agent-loop.js`:
+  `hasMoreToolCalls` is raised only inside `if (toolCalls.length > 0)`).
+  Malformed *arguments* inside a real tool call are already handled, coming
+  back as an error tool result; the fatal case is a call the model server
+  could not parse at all and passed through as plain TEXT. Frontier models
+  rarely do this. The small local models Pion targets do it often, and SGLang
+  and vLLM both parse strictly, so the run stops mid-task and the user has to
+  type "continue". The Harness Leaderboard found the same thing and named pi
+  among the harnesses that "end the attempt there".
+  `extensions/tool-call-repair.ts` asks the model once, per user turn, to send
+  the call again. Three things about it are deliberate, and a change to any of
+  them needs the reasoning re-done:
+  1. It sends a MESSAGE and never rewrites what the model said.
+     `MessageEndEventResult.message` can replace a finalized assistant message
+     while keeping its role, so turning the text into a real tool call is
+     technically possible, and it is refused: the host would be parsing
+     agent-controlled text into a tool invocation the model never validly
+     made, and the transcript would stop saying what the model produced.
+  2. Detection needs a chat template's call markup AND an active tool's name
+     in a position a template would put it: quoted, or after `=`, `>` or `.`.
+     The name clause was first written as a bare substring test, which did no
+     narrowing at all, because tool names are short English words: `ls` matched
+     inside "false", "calls" and "details", `read` inside "already", `find`
+     inside "finding". `test/tool-call-repair.test.mjs` keeps that corpus as
+     negative cases. Only the first and last `SCAN_CHARS` are read, each
+     reaching one tag-length further so a tag on the seam is not cut in half,
+     with plain substring tests and never a pattern that could backtrack,
+     because the text is agent-controlled and may be as long as the model's
+     whole output limit. A reply whose call sits in the unread middle is a
+     known miss. Bare JSON with no markup is left alone on purpose: it is
+     indistinguishable from a model quoting a call.
+  3. The bound is counted from the conversation (`alreadyRepaired` over a
+     session projection, back to the last real `user` message), not from a
+     variable kept beside it. "One per assistant message" would not bound
+     anything, because each message the nudge prompts is a new assistant
+     message and pi drains the follow-up queue again after it.
 - Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in five ways
   the adversarial suite encodes: assert substance, not phrasing, when
   extending it:

@@ -149,8 +149,9 @@ test("the terminal's program-resume token never reaches pi", () => {
   const env = json(envFile);
   assert.equal(env.OSC7577_TOKEN, undefined,
     "pi must not be told a resume token: the command it would advertise runs pi, not pion");
-  // The launcher's own environment is untouched, so this is a hand-off
-  // decision rather than a change to the user's terminal session.
+  // Only the token is withheld: everything else still reaches pi. The
+  // launcher's own environment is not observable from here, since the stub
+  // inherits exactly the environment under test.
   assert.ok(env.PI_CODING_AGENT_DIR, "the rest of the environment still reaches pi");
 });
 

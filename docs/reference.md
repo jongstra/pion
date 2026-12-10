@@ -298,7 +298,9 @@ plain `pi` for that.
 server when it reports one: LM Studio's own API (`/api/v0/models`, asked
 automatically) and servers that add `context_length`, `context_window` or
 `max_model_len` to their model list (vLLM, mlx-serve, OpenRouter, Together,
-Mistral, Groq). A model that reports nothing gets 8k.
+Mistral, Groq). A model that reports nothing gets 32k, Pion's own guess rather
+than the server's: it has to leave pi room to work, not just to load, and at 8k
+pi asked for a one-token reply and compacted every turn with no error shown.
 
 The output limit is per reply, not per task: a task of ten steps is ten
 replies, each with the full limit. No server reports one, so Pion uses 64k
@@ -306,7 +308,8 @@ tokens, enough to write a long file or README in one go with thinking before
 it. Before each reply pi shortens it to the room the conversation leaves, so a
 small model needs no lower value. A reply that reaches the limit stops there.
 
-`pion doctor` shows each provider's longest reply and where it comes from;
+`pion doctor` shows each provider's context window and longest reply and where
+each comes from, so a window that fell back to the guess above is visible;
 `/doctor` in a session adds the active model's context and longest reply, and
 `pion --list-models` lists both per model (`context`, `max-out`).
 
@@ -951,9 +954,9 @@ organization go in Pion's own `skills/` folder (see
 
 ### Guardrails against agent mistakes
 
-Two tool-level guards, adapted from
-[little-coder](https://github.com/itayinbarr/little-coder) (MIT), keep local
-models from the most common self-inflicted failures:
+Three guards keep local models from the most common self-inflicted failures.
+The first two are tool-level, adapted from
+[little-coder](https://github.com/itayinbarr/little-coder) (MIT):
 
 - **Overwrite guard.** A write that replaces an existing file as a whole goes
   through when the model has seen what is in it now: by a complete, untruncated
@@ -972,6 +975,16 @@ models from the most common self-inflicted failures:
   what the context still has room for, with space kept for the answer. Long
   lines are cut too. When the current usage is unknown, the limit is half the
   context window.
+- **Unparseable tool call.** pi ends a run on the first reply that carries no
+  tool call, and a small model's call that its server could not parse arrives
+  as ordinary text, so the run would stop mid-task and you would have to type
+  "continue". Pion notices a reply that looks like such an attempt and asks the
+  model once, per message you send, to issue the call again; it says so when it
+  does. It is a guess, so it can be wrong both ways: it needs a chat template's
+  call markup together with a live tool's name in the position a template puts
+  it, it reads only the start and end of a very long reply, and it never
+  rewrites what the model said. When it declines, typing "continue" still
+  works, exactly as before.
 
 ## Offline documentation lookup
 
@@ -1421,7 +1434,7 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.6.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.9.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.83  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 1.4.3   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 

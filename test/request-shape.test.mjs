@@ -41,9 +41,12 @@ const PION_MODEL = {
   contextWindow: 32768, maxTokens: 65536,
 };
 
-/** Every sampling field an OpenAI-compatible body can carry. */
-const SAMPLING_FIELDS = ['temperature', 'top_p', 'top_k', 'min_p', 'seed',
-  'presence_penalty', 'frequency_penalty', 'repetition_penalty', 'typical_p'];
+/** The whole body Pion's providers are expected to produce. Checked as an
+ * allow-list rather than a list of sampling fields to forbid: a named list can
+ * only catch the fields someone thought of, while this fails on ANY key that
+ * appears, sampling or not. */
+const EXPECTED_KEYS = new Set(['model', 'messages', 'stream', 'stream_options',
+  'store', 'max_completion_tokens', 'tools', 'tool_choice']);
 
 /**
  * Run one request through pi's model runtime against a capture server and
@@ -119,8 +122,9 @@ test("a Pion provider replays the model's earlier reasoning", { skip: await noLo
 
 test('a Pion provider sends no sampling parameter', { skip: await noLocalServer() }, async () => {
   const sent = await capturedRequest();
-  const present = SAMPLING_FIELDS.filter(f => sent[f] !== undefined);
-  assert.deepEqual(present, [], `the local server's own defaults must stand; got ${present.join(', ')}`);
+  const unexpected = Object.keys(sent).filter(key => !EXPECTED_KEYS.has(key));
+  assert.deepEqual(unexpected, [],
+    `the local server's own defaults must stand, and nothing else may appear; got ${unexpected.join(', ')}`);
   // Proof the check can fail: pi admits sampling fields through the model
   // entry, so a Pion that ever set one would be caught here.
   const withTemperature = await capturedRequest({ samplingParams: { temperature: 0.2 } });

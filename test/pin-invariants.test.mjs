@@ -30,7 +30,10 @@ test("Pion's command runner always cleans sandbox mount points", () => {
 // shipping a default of its own, which test/request-shape.test.mjs checks on
 // the real request body (and which self-skips where no loopback server runs).
 test('no Pion source names a sampling parameter', () => {
-  const sampling = /\b(temperature|top_p|topP|top_k|topK|min_p|presence_penalty|frequency_penalty|repetition_penalty|samplingParams)\b/;
+  // samplingParams has no trailing \b so samplingParamsByThinkingLevel is
+  // caught too; seed and the rest were missing while the test name claimed
+  // them all.
+  const sampling = /\b(temperature|top_p|topP|top_k|topK|min_p|typical_p|top_a|seed|logit_bias|min_tokens|presence_penalty|frequency_penalty|repetition_penalty)\b|\bsamplingParams/;
   assert.deepEqual(using(sampling), [], 'a sampling default belongs to the model server, not to Pion');
   // templates/ ships the files a fresh install starts from, and is not part of
   // the source list above.
@@ -40,6 +43,56 @@ test('no Pion source names a sampling parameter', () => {
   assert.deepEqual(
     templates.filter(file => sampling.test(readFileSync(join(PKG_ROOT, file), 'utf8'))), [],
     'a scaffolded config must not set a sampling parameter either');
+});
+
+// Pion pins minimatch directly because lib/model-policy.mjs has to match model
+// patterns the way pi's own model resolver does. That only holds while both
+// name the same version: pi 1.6.0 pinned 11.0.3 and 1.9.0 pins 11.0.9, so a pi
+// bump that moves it again would split the tree into two copies and the
+// matching would quietly diverge. Model authorization rests on it.
+test('Pion and pi pin the same minimatch, and the tree holds one copy', () => {
+  const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
+  const pi = read('node_modules/@earendil-works/pi-coding-agent/package.json');
+  assert.match(pkg.dependencies.minimatch, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
+  assert.equal(pkg.dependencies.minimatch, pi.dependencies.minimatch,
+    'follow pi when it moves its own minimatch pin, or the lockstep is gone');
+  assert.equal(read('node_modules/minimatch/package.json').version, pkg.dependencies.minimatch,
+    'one hoisted copy: a nested second copy means the two halves disagree');
+});
+
+// The repository's own version table is read by users deciding what Pion runs,
+// and it went stale on the previous bump. This sees the three rows whose
+// versions come straight from package.json.
+test("the reference's pin table names the versions package.json installs", () => {
+  const table = readFileSync(join(PKG_ROOT, 'docs/reference.md'), 'utf8');
+  for (const [name, dep] of [['pi-coding-agent', '@earendil-works/pi-coding-agent'],
+    ['sandbox-runtime', '@anthropic-ai/sandbox-runtime'], ['neuledge/context', '@neuledge/context']]) {
+    const row = table.split('\n').find(line => line.startsWith('|') && line.includes(name));
+    assert.ok(row, `no table row for ${name}`);
+    assert.ok(row.includes(`| ${pkg.dependencies[dep]} `) || row.includes(`| ${pkg.dependencies[dep]}  `),
+      `the ${name} row should name ${pkg.dependencies[dep]}: ${row.slice(0, 160)}`);
+  }
+});
+
+// A reply is answered with a message, never rewritten. message_end can replace
+// a finalized assistant turn, so a handler that returned one could put a tool
+// call in the model's mouth. This sees which files hook the event and that the
+// one that does returns no message; it cannot see a future handler that builds
+// the object indirectly.
+test('only the tool-call repair hooks message_end, and it never replaces the message', () => {
+  assert.deepEqual(using(/["']message_end["']/), ['extensions/tool-call-repair.ts']);
+  const src = readFileSync(join(PKG_ROOT, 'extensions/tool-call-repair.ts'), 'utf8');
+  assert.doesNotMatch(src, /return\s*\{[^}]*\bmessage\s*:/,
+    'returning a message from message_end would let the host forge a tool call');
+});
+
+// The fallback window is the one number that decides whether a session with an
+// unreporting endpoint works at all, and its only other assertion sits behind
+// a loopback-server skip.
+test('the fallback context window leaves pi room to reply', async () => {
+  const { DEFAULT_CONTEXT_WINDOW } = await import('../lib/endpoints.mjs');
+  assert.ok(DEFAULT_CONTEXT_WINDOW >= 32768,
+    `8192 produced a one-token reply limit and compaction every turn; got ${DEFAULT_CONTEXT_WINDOW}`);
 });
 
 test('the installed sandbox engine matches the exact production pin', () => {

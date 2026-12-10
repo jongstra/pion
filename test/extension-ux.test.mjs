@@ -185,6 +185,107 @@ async function fireToolCall(toolName, input, ui = undefined) {
   return undefined;
 }
 
+// The decision logic has its own unit tests (test/tool-call-repair.test.mjs);
+// this drives the real message_end handler, which is where the wiring lives:
+// which replies it ignores, that it asks pi exactly once, and that the bound
+// is read from the conversation rather than from a variable beside it. The
+// factory is re-run against a fake pi, as test/hardening-files.test.mjs does
+// for the guard: the loaded instance closes over the loader's own pi, whose
+// action methods refuse to run outside a session.
+const { default: repairFactory } = await import(pathToFileURL(join(PKG_ROOT, "extensions/tool-call-repair.ts")).href);
+
+/** One loaded copy of the extension, with everything it did to pi recorded.
+ * Kept separate from firing so the once-a-session notice is observable: a
+ * fresh factory per fire would reset it and the assertion could never fail. */
+function repairHarness({ tools = ["bash", "read"] } = {}) {
+  const sent = [], notices = [];
+  let onMessageEnd;
+  repairFactory({
+    on: (name, handler) => { if (name === "message_end") onMessageEnd = handler; },
+    getActiveTools: () => tools,
+    sendMessage: (m, o) => sent.push({ ...m, ...o }),
+  });
+  assert.equal(typeof onMessageEnd, "function", "the extension must hook message_end");
+  return {
+    sent, notices,
+    /** Fire one reply. `projection: null` stands for a session that cannot
+     * supply one, so the bound is unreadable.
+     * @returns the handler's own return value, which pi would apply to the message */
+    fire: (message, projection = []) => onMessageEnd({ type: "message_end", message }, {
+      cwd,
+      ui: { notify: (text) => notices.push(text) },
+      sessionManager: projection === null ? {} : { buildSessionProjection: () => ({ messages: projection }) },
+    }),
+  };
+}
+
+/** Fire a single reply through a fresh harness. */
+async function fireMessageEnd(message, { projection = [], tools = ["bash", "read"] } = {}) {
+  const harness = repairHarness({ tools });
+  const result = await harness.fire(message, projection);
+  return { sent: harness.sent, notices: harness.notices, result };
+}
+
+const assistantText = (text) => ({
+  role: "assistant", stopReason: "stop", content: [{ type: "text", text }],
+});
+
+test("tool-call-repair: asks once when a reply holds a call the server could not parse", async () => {
+  const dud = assistantText('<tool_call>\n{"name": "bash", "arguments": {"command": "ls"\n');
+  const { sent, notices, result } = await fireMessageEnd(dud);
+  // The guard that matters: returning a message here would let pi replace the
+  // finalized assistant turn, which is how a forged tool call would get in.
+  assert.equal(result, undefined, "the reply is never rewritten, only answered");
+  assert.equal(sent.length, 1, "one follow-up, not a rewrite of what the model said");
+  assert.equal(sent[0].deliverAs, "followUp");
+  assert.equal(sent[0].customType, "pion-tool-call-repair");
+  assert.equal(sent[0].display, false);
+  assert.match(sent[0].content, /Re-issue it as a real tool call/);
+  assert.equal(notices.length, 1, "the user is told why an extra request happened");
+
+  // Already repaired in this run: the model had its one attempt.
+  const again = await fireMessageEnd(dud, {
+    projection: [{ role: "user" }, { role: "assistant" }, { role: "custom", customType: "pion-tool-call-repair" }],
+  });
+  assert.equal(again.sent.length, 0, "the bound comes from the conversation, so it really bounds");
+
+  // A bound it cannot read is no bound: without a projection, do not nudge.
+  const unreadable = repairHarness();
+  assert.equal(await unreadable.fire(dud, null), undefined);
+  assert.equal(unreadable.sent.length, 0, "an unreadable projection must not open the gate");
+});
+
+test("tool-call-repair: the notice is shown once a session, the nudge once a turn", async () => {
+  const dud = assistantText('<tool_call>\n{"name": "bash", "arguments": {"command": "ls"\n');
+  const harness = repairHarness();
+  await harness.fire(dud, [{ role: "user" }]);
+  // A second user turn earns a second nudge, but not a second explanation.
+  await harness.fire(dud, [{ role: "user" }, { role: "assistant" }, { role: "user" }]);
+  assert.equal(harness.sent.length, 2, "each user turn gets its own attempt");
+  assert.equal(harness.notices.length, 1, "the explanation is not repeated every turn");
+});
+
+test("tool-call-repair: leaves every other reply alone", async () => {
+  const cases = {
+    // Text that WOULD qualify on its own, beside a call that really parsed:
+    // without the toolCall check this one is nudged.
+    "a real tool call next to markup": { role: "assistant", stopReason: "stop", content: [
+      { type: "text", text: 'Also listing it: <tool_call>{"name": "read", "arguments": {"path": "."' },
+      { type: "toolCall", id: "c1", name: "bash", arguments: {} }] },
+    "ordinary prose": assistantText("All tests pass; I ran bash earlier."),
+    "markup naming no live tool": assistantText('<tool_call>{"name": "browse_the_web"}'),
+    "an aborted turn": { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: '<tool_call>{"name":"bash"}' }] },
+    "an errored turn": { role: "assistant", stopReason: "error", content: [{ type: "text", text: '<tool_call>{"name":"bash"}' }] },
+    // Shaped exactly like a reply that would qualify, so only the role rejects it.
+    "a message that is not the assistant's": { role: "custom", stopReason: "stop", content: [
+      { type: "text", text: '<tool_call>{"name":"bash"' }] },
+  };
+  for (const [label, message] of Object.entries(cases)) {
+    const { sent } = await fireMessageEnd(message);
+    assert.equal(sent.length, 0, `${label} must not be nudged`);
+  }
+});
+
 test("guard: gates every path-taking tool, not just read/edit/write", async () => {
   for (const tool of ["read", "edit", "write", "grep", "find", "ls"]) {
     const res = await fireToolCall(tool, { path: "~/.ssh/id_rsa" });
@@ -304,12 +405,15 @@ test("provider: discovers models from an endpoint and registers them", { skip: a
 // An endpoint that reports no context length falls back to Pion's own number,
 // and that number has to leave pi room to work. At 8,192 it did not: against a
 // stub server pi asked for max_completion_tokens of 3,231, then 89, then 1,
-// and compacted every turn, with no error anywhere. pi clamps each request
-// into the room the conversation leaves (CONTEXT_SAFETY_TOKENS plus the
-// compaction reserve), so a window this small leaves nothing for the reply.
-// This checks the fallback Pion registers and the floor it must clear; it does
-// not read pi's reserve constants, so a future pi that needs more room would
-// not fail here.
+// and compacted every turn, with no error anywhere. Two separate mechanisms
+// squeeze it: pi clamps each request into the room the conversation leaves
+// (CONTEXT_SAFETY_TOKENS, 4,096, or 15% of the input), and it compacts once
+// the context passes the window minus its compaction reserve. They apply at
+// different moments rather than stacking.
+// This checks the fallback Pion registers against what discovery reports; the
+// floor itself is pinned in test/pin-invariants.test.mjs, which runs even
+// where no loopback server may be started. Neither reads pi's reserve
+// constants, so a future pi that needs more room would not fail either.
 test('provider: an endpoint that reports no context length still gets a usable window', { skip: await noLocalServer() }, async () => {
   const { createServer } = await import('node:http');
   const { writeFileSync } = await import('node:fs');
