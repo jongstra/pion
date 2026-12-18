@@ -16,7 +16,9 @@ writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: {
   local: { baseUrl: 'https://user:PASSWORD@models.example/v1?token=TOKEN#fragment' },
   capped: { baseUrl: 'https://capped.example/v1', maxTokens: 32768, contextWindow: 150000 },
 } }));
-writeFileSync(join(agent, 'settings.json'), JSON.stringify({ enabledModels: ['local/**'] }));
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+  defaultProvider: 'local', defaultModel: 'org/model:oq6', enabledModels: ['local/**'],
+}));
 
 test('doctor is read-only, redacts endpoint credentials, and distinguishes configuration from live checks', async () => {
   const original = globalThis.fetch;
@@ -28,6 +30,9 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.match(report.endpoints[0].discovery.status, /not checked in this process/);
     assert.deepEqual(report.sessionGrants, { domains: [], readPaths: [], writePaths: [], secretPaths: [] });
     const text = formatDiagnostics(report);
+    assert.equal(report.defaultModel, 'local/org/model:oq6');
+    assert.match(text, /^Default model: local\/org\/model:oq6$/m);
+    assert.doesNotMatch(text, /Active model:|Fallback reason:/);
     assert.match(text, /^Pion .*Pi .*Node /);
     assert.match(text, /Model scope: local\/\*\*/);
     // This settings file has neither setting: pi's own limits, and what to do.

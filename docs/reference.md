@@ -172,10 +172,12 @@ command and leaves Pion usable.
 
 ## Diagnostics
 
-- **`pion doctor`** prints versions, configuration paths, dependencies and
-  permissions. It contacts no endpoint.
-- **`/doctor`**, inside a session, adds the active model, the loaded tools,
-  the session's exceptions and what model discovery found at start. For each
+- **`pion doctor`** prints the configured default model, versions, configuration
+  paths, dependencies and permissions. It contacts no endpoint.
+- **`/doctor`** shows the active model beside the saved default. When they
+  differ, it explains an automatic fallback or identifies a session choice
+  such as `--model` or a manual switch. It also shows loaded tools, session
+  exceptions and what model discovery found at startup. For each
   endpoint it tells an unreachable server from rejected credentials, an
   invalid response and an empty model list, with a next step. Discovery runs
   at start only: restart Pion after repairing an endpoint or its key.

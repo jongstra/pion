@@ -405,21 +405,29 @@ test("provider: a fresh session names the actual fallback and the picker's save 
   writeFileSync(settings, JSON.stringify({ defaultProvider: "old", defaultModel: "org/q:6" }));
   const notices = [];
   const ui = { notify: (text, level) => notices.push({ text, level }) };
-  const start = (model, reason = "startup", messages = []) => sessionStart(ext("provider.ts"), ui, {
-    hasUI: true, model, sessionManager: { buildSessionProjection: () => ({ messages }) },
+  const start = (model, reason = "startup", previous) => sessionStart(ext("provider.ts"), ui, {
+    hasUI: true, model, sessionManager: { buildSessionProjection: () =>
+      ({ messages: previous ? [{ role: "user" }] : [], model: previous }) },
   }, reason);
   const fallback = { provider: "other", id: "org/q:6" };
-  await start(fallback, "resume");
-  await start(fallback, "startup", [{ role: "user" }]);
+  const { diagnostics } = await import("../lib/doctor.mjs");
+  await start(fallback, "resume", { provider: "old", modelId: "org/q:6" });
+  assert.match((await diagnostics(cwd, { model: fallback })).fallbackReason, /could not restore old\/org\/q:6.*models.json/);
+  await start(fallback, "startup", { provider: "other", modelId: "org/q:6" });
   assert.deepEqual(notices, []);
+  assert.match((await diagnostics(cwd, { model: fallback })).selectionReason, /restored the model/);
   await start(fallback);
   assert.equal(notices.length, 1);
   assert.equal(notices[0].level, "warning");
   assert.match(notices[0].text, /old\/org\/q:6.*other\/org\/q:6.*\/model.*Ctrl\+S/s);
+  assert.match((await diagnostics(cwd, { model: fallback })).fallbackReason, /models.json/);
   writeFileSync(keys, JSON.stringify({ "app.models.save": "ctrl+y" }));
   const { Agent } = await import("@earendil-works/pi-agent-core");
   await start(new Agent({ streamFn: () => {} }).state.model, "new");
   assert.match(notices.at(-1).text, /No model is available.*\/doctor.*Ctrl\+Y/s);
+  const empty = await diagnostics(cwd, { model: undefined });
+  assert.equal(empty.fallbackReason, undefined);
+  assert.match(empty.selectionReason, /models.json/);
 });
 
 // Provider registration has now broken silently twice on a pi bump: the
@@ -511,7 +519,7 @@ test('provider: an endpoint that reports no context length still gets a usable w
 
 test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async () => {
   const { createServer } = await import('node:http');
-  const { providerStatus } = await import('../lib/provider-state.mjs');
+  const { providerState } = await import('../lib/provider-state.mjs');
   const server = createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     const provider = req.url.split('/')[1];
@@ -534,16 +542,47 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
       baseUrl: id === 'unreachable' ? 'http://127.0.0.1:1/v1' : `http://127.0.0.1:${server.address().port}/${id}/v1`,
     }]));
     writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers }));
-    const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, 'extensions/provider.ts')], cwd, agentDir);
+    const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, 'extensions/provider.ts'), join(PKG_ROOT, 'extensions/doctor.ts')], cwd, agentDir);
     assert.deepEqual(loaded.errors, []);
     for (const [id, status] of Object.entries(expected)) {
-      const actual = providerStatus.get(id);
+      const actual = providerState.endpoints.get(id);
       assert.equal(actual.status, status, id);
       assert.equal(actual.models, id === 'available' ? 1 : 0, id);
       if (id !== 'available') assert.match(actual.action, /restart Pion/);
     }
-    assert.doesNotMatch(JSON.stringify([...providerStatus]), /RESPONSE_SECRET/);
+    const provider = loaded.extensions.find(e => e.path.endsWith('provider.ts'));
+    const doctor = loaded.extensions.find(e => e.path.endsWith('doctor.ts')).commands.get('doctor');
+    loaded.runtime.getActiveTools = () => [];
+    let output;
+    const ctx = { cwd, hasUI: true, ui: { notify: text => output = text }, model: { provider: 'available', id: 'model' },
+      sessionManager: { buildSessionProjection: () => ({ messages: [] }) }, modelRegistry: { find: () => undefined } };
+    const save = (defaultProvider, defaultModel) =>
+      writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider, defaultModel }));
+    const report = async () => {
+      await doctor.handler('--json', ctx);
+      assert.doesNotMatch(output, /RESPONSE_SECRET/);
+      return JSON.parse(output);
+    };
+    save('unauthorized', 'org/old');
+    await sessionStart(provider, ctx.ui, ctx);
+    assert.match((await report()).fallbackReason, /authentication rejected \(HTTP 401\)/);
+    save('available', 'org/old');
+    assert.match((await report()).selectionReason, /saved default changed/);
+    await sessionStart(provider, ctx.ui, ctx);
+    await doctor.handler('', ctx);
+    assert.match(output, /Default model: available\/org\/old\nActive model: available\/model\nFallback reason: .*exact default model ID/);
+    for (const id of ['another', 'model']) {
+      ctx.model = { provider: 'available', id };
+      for (const select of provider.handlers.get('model_select')) await select({ source: 'set', model: ctx.model }, ctx);
+      assert.match((await report()).selectionReason, /changed during this session/);
+    }
+    save('available', 'model');
+    assert.equal((await report()).fallbackReason, undefined);
+    ctx.model = { provider: 'other', id: 'm' };
+    await sessionStart(provider, ctx.ui, ctx);
+    assert.match((await report()).fallbackReason, /enabledModels/);
   } finally {
+    rmSync(join(agentDir, 'settings.json'), { force: true });
     server.closeAllConnections();
     await new Promise(r => server.close(r));
   }

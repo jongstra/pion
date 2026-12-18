@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import { shown } from "../lib/display.mjs";
-import { providerStatus } from "../lib/provider-state.mjs";
+import { providerState } from "../lib/provider-state.mjs";
 import { readJson } from "../lib/settings.mjs";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { resolveConfigValue } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/resolve-config-value.js";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, parseArgs, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
-import { mergeContextWindows, nativeModelsUrl, parseModelList, selectedModel } from "../lib/provider-models.mjs";
+import { configuredModel, mergeContextWindows, modelName, nativeModelsUrl, parseModelList, selectedModel } from "../lib/provider-models.mjs";
 
 type Endpoint = ReturnType<typeof loadEndpoints>[number];
 type DiscoveredModel = ReturnType<typeof parseModelList>[number];
@@ -86,26 +86,50 @@ async function discoverModels(baseUrl: string, key: string | undefined) {
   return { ...v1, models: mergeContextWindows(v1.models, native?.models ?? []) };
 }
 
+function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel>>,
+  source: Awaited<ReturnType<typeof discoverModels>> | undefined, ctx: ExtensionContext) {
+  if (!source) return "The default provider was missing from models.json at startup.";
+  if (source.status !== "available") return `Startup discovery reported “${source.status}” for the default provider.`;
+  if (!source.models.some(m => m.id === preferred.id)) return "The provider did not list the exact default model ID at startup. Check the ID in /model.";
+  if (!ctx.modelRegistry.find(preferred.provider, preferred.id)) return "The provider listed the default, but it was missing from Pion’s allowed models. Check enabledModels in settings.json.";
+  return "The provider listed the default, but pi could not select it. Check the model scope and credentials.";
+}
+
 export default async function (pi: ExtensionAPI) {
-  // Let pi choose the model. Only a fresh session using the saved default
-  // can fall back silently. Pi reports failures to restore a session itself.
+  // Record why pi made the choice while we still have the discovery results.
+  // A later /model choice must not inherit the startup fallback's explanation.
+  pi.on("model_select", () => { providerState.selection = undefined; });
   pi.on("session_start", ({ reason }, ctx) => {
-    if (reason !== "startup" && reason !== "new") return;
-    const { defaultProvider, defaultModel } = readJson(join(getAgentDir(), "settings.json"), {}) ?? {};
-    if (typeof defaultProvider !== "string" || !defaultProvider || typeof defaultModel !== "string" || !defaultModel) return;
-    const active = selectedModel(ctx.model);
-    if (active?.provider === defaultProvider && active.id === defaultModel) return;
+    if (reason === "reload") return; // Reload keeps the current model.
+    const preferred = configuredModel(readJson(join(getAgentDir(), "settings.json"), null));
+    const model = selectedModel(ctx.model);
+    const saved = modelName(preferred), active = modelName(model);
+    providerState.selection = { saved, active };
+    if (!preferred || active === saved) return;
+    const choice = providerState.selection;
     const args = parseArgs(process.argv.slice(2));
-    if (args.model || (args.models && ctx.scopedModels.length) || ctx.sessionManager.buildSessionProjection().messages.length) return;
+    const history = ctx.sessionManager.buildSessionProjection();
+    const restore = history.messages.length ? history.model : null;
+    if (args.model) choice.reason = "The --model option selected this model.";
+    else if (restore && restore.provider === model?.provider && restore.modelId === model.id)
+      choice.reason = "Pion restored the model saved in this session.";
+    else if (!history.messages.length && args.models && ctx.scopedModels.length)
+      choice.reason = "The --models option limited the choice for this session.";
+    if (choice.reason) return;
+    choice.fallback = !!active;
+    choice.reason = defaultProblem(preferred, discovered.find(d => d.endpoint.id === preferred.provider), ctx);
+    if (restore) choice.reason = `Pion could not restore ${shown(`${restore.provider}/${restore.modelId}`)}. ${choice.reason}`;
+    // Pi already warns about failed restores.
+    if (history.messages.length || reason === "resume" || reason === "fork") return;
 
     const fallback = active
-      ? `Using ${shown(active.provider)}/${shown(active.id)} for this session.`
+      ? `Using ${active} for this session.`
       : "No model is available. Run /doctor to check the endpoints.";
     const key = KeybindingsManager.create().getKeys("app.models.save")[0]?.replace(/\b\w/g, c => c.toUpperCase());
     const hint = key
       ? `Open /model, highlight a model and press ${shown(key)} to save it as the default.`
       : "Set defaultProvider and defaultModel in your Pion settings.json.";
-    const warning = `Default model ${shown(defaultProvider)}/${shown(defaultModel)} is unavailable. ${fallback}\n${hint}`;
+    const warning = `Default model ${saved} is unavailable. ${fallback}\n${hint}`;
     if (ctx.hasUI) ctx.ui.notify(warning, "warning");
     else console.error(`Warning: ${warning}`);
   });
@@ -117,13 +141,15 @@ export default async function (pi: ExtensionAPI) {
 
   // Discover all endpoints in parallel: one unreachable endpoint costs the
   // whole startup at most one timeout, not one per endpoint.
+  providerState.endpoints.clear();
   const discovered = await Promise.all(
     endpoints.map(async (endpoint) => {
       const key = storedApiKey(endpoint.id) ?? process.env[providerKeyEnv(endpoint.id)];
       const { models, status, action } = await discoverModels(endpoint.baseUrl, key);
-      providerStatus.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
+      providerState.endpoints.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
       return {
         endpoint,
+        status,
         keyEnv: providerKeyEnv(endpoint.id),
         models,
       };
