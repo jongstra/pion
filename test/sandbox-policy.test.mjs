@@ -273,7 +273,7 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
     }
 
     // The write and edit tools.
-    const decide = (/** @type {string} */ tool, /** @type {string} */ path) => authorizeFile(tool, path, project, effectivePolicy(project), { domains: [], readPaths: [], writePaths: [join(home, 'Projects')] }, 'prompt');
+    const decide = (/** @type {string} */ tool, /** @type {string} */ path) => authorizeFile(tool, path, project, effectivePolicy(project), { domains: [], readPaths: [], writePaths: [join(home, 'Projects')] });
     for (const name of ['.git/hooks/pre-commit', '.GIT/Hooks/x', '.git/config', '.git', '.git/commondir', '.git/modules/sub/config', '.git/worktrees/wt/commondir']) {
       for (const tool of ['write', 'edit']) {
         const result = decide(tool, join(lib, name));
@@ -422,9 +422,9 @@ test('.git/modules is closed whole: a later submodule cannot be prepared', () =>
     }
     const none = { domains: [], readPaths: [], writePaths: [] };
     for (const name of ['.git/modules/new/HEAD', '.git/modules/sub/index', '.git/modules']) {
-      assert.equal(authorizeFile('write', join(root, name), root, effectivePolicy(root), none, 'prompt').verdict, 'deny', name);
+      assert.equal(authorizeFile('write', join(root, name), root, effectivePolicy(root), none).verdict, 'deny', name);
     }
-    assert.equal(authorizeFile('write', join(root, 'src/modules/a.ts'), root, effectivePolicy(root), none, 'prompt').verdict, 'allow');
+    assert.equal(authorizeFile('write', join(root, 'src/modules/a.ts'), root, effectivePolicy(root), none).verdict, 'allow');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -816,7 +816,7 @@ test('a write rule inside another one that was replaced by a link opens nothing'
     };
     assert.deepEqual(open().writes.filter(path => path.startsWith(home)).sort(), [cache, project], 'one rule for what another covers');
     assert.ok(writeRoots(config, allowances, project).roots.includes(join(cache, 'uv')));
-    const write = (/** @type {string} */ path) => authorizeFile('write', path, project, config, allowances, 'prompt').verdict;
+    const write = (/** @type {string} */ path) => authorizeFile('write', path, project, config, allowances).verdict;
     assert.equal(write(join(cache, 'uv', 'a')), 'allow');
 
     const replace = (/** @type {string} */ name, /** @type {string} */ target) => { rmSync(join(cache, name), { recursive: true }); symlinkSync(target, join(cache, name)); };

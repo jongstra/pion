@@ -1,12 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { GUARDED_TOOLS, resolveGuardMode } from "../lib/guard.mjs";
+import { GUARDED_TOOLS } from "../lib/guard.mjs";
 import { existsSync, realpathSync } from "node:fs";
 import { normalizeToolPath } from "../lib/paths.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
 import { addException } from "../lib/exceptions.mjs";
-import { loadOrgConfig } from "../lib/profiles.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
-import { readPolicy } from "../lib/settings.mjs";
 import { requireSandbox, sandboxState } from "../lib/sandbox-state.mjs";
 import { shown } from "../lib/display.mjs";
 import { resolveReadPath } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js";
@@ -37,11 +35,10 @@ export default function (pi: ExtensionAPI) {
       // (quotes, accents, screenshot times): decide about the file it will open.
       const opened = named !== undefined && event.toolName === "read" ? resolveReadPath(named, ctx.cwd) : undefined;
       const given = named !== undefined && opened !== undefined && existsSync(opened) && opened !== normalizeToolPath(named, ctx.cwd) ? realpathSync(opened) : named;
-      const guardMode = resolveGuardMode(readPolicy(ctx.cwd), loadOrgConfig());
       // Each answered question is followed by a fresh decision; two questions
       // (secret, then grant) are the most one call can need.
       for (let asked = 0; asked < 4; asked++) {
-        const result = authorizeFile(event.toolName, given ?? ".", ctx.cwd, effectivePolicy(ctx.cwd), allowances, guardMode);
+        const result = authorizeFile(event.toolName, given ?? ".", ctx.cwd, effectivePolicy(ctx.cwd), allowances);
         if (result.verdict === "deny") {
           audit(ctx.cwd, "deny", { tool: event.toolName, target: named ?? ".", reason: result.reason });
           return block(result.reason);

@@ -129,6 +129,22 @@ test('/mode confirms widening network access and skips confirmation when narrowi
   }
 });
 
+test('/mode reports the policy in force when a policy file changes mid-session', async () => {
+  const { applyMode } = await import('../lib/mode.mjs');
+  const policy = join(agentDir, 'policy.json');
+  const notices = [];
+  const ctx = { cwd, ui: { notify: text => notices.push(text) } };
+  const mode = ext('mode.ts').commands.get('mode');
+  applyMode(cwd, 'open');
+  try {
+    writeFileSync(policy, '{"allowOpenMode":false}');
+    await mode.handler('', ctx);
+    await mode.handler('open', ctx);
+    assert.match(notices[0], /restricted/);
+    assert.match(notices[1], /forbidden/);
+  } finally { rmSync(policy, { force: true }); applyMode(cwd, 'closed'); }
+});
+
 test("menu-order: '/' leads with the curated commands, typed queries untouched", async () => {
   let wrap;
   await sessionStart(ext("menu-order.ts"), {
@@ -342,6 +358,19 @@ test("guard: a session allowance covers one tool only, never a second one", asyn
   } finally {
     Object.assign(sandboxState, before);
     Object.assign(sandboxState.allowances, { readPaths: [], writePaths: [], secretPaths: [] });
+  }
+});
+
+test("guard rechecks a stricter secret policy after a confirmation", async () => {
+  const policy = join(agentDir, "policy.json");
+  const ui = { confirm: async () => { writeFileSync(policy, '{"secretGuard":"block"}'); return true; } };
+  const { sandboxState } = await import("../lib/sandbox-state.mjs");
+  try {
+    const result = await fireToolCall("read", { path: "cert.pem" }, ui);
+    assert.match(result?.reason, /blocked by policy/);
+  } finally {
+    rmSync(policy, { force: true });
+    sandboxState.allowances.secretPaths = [];
   }
 });
 

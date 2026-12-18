@@ -2,22 +2,22 @@
 // or ask for a grant. Checks run in a fixed order; the first obstacle wins.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pion-agent-"));
+process.env.PI_CODING_AGENT_DIR = tempFolder("pion-agent-");
 const { authorizeFile } = await import("../lib/authorize.mjs");
 const { effectivePolicy } = await import("../lib/policy.mjs");
 
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pion-authz-")));
+const cwd = realpathSync(tempFolder("pion-authz-"));
 mkdirSync(join(cwd, ".git"));
 /** @returns {{domains: string[], readPaths: string[], writePaths: string[], secretPaths: string[]}} */
 const session = () => ({ domains: [], readPaths: [], writePaths: [], secretPaths: [] });
 /** @param {string} tool @param {string} path @param {ReturnType<typeof session>} [allowances] @param {"prompt"|"block"} [guardMode] */
 const decide = (tool, path, allowances = session(), guardMode = "prompt") =>
   /** @type {{verdict: string, path?: string, reason?: string, key?: string, kind?: string}} */ (
-    authorizeFile(tool, path, cwd, effectivePolicy(cwd), allowances, guardMode));
+    authorizeFile(tool, path, cwd, { ...effectivePolicy(cwd), guardMode }, allowances));
 
 test("ordinary project files are allowed and come back as the checked path", () => {
   const result = decide("read", "src/../src/app.ts");
@@ -97,7 +97,7 @@ test("a read deny also refuses edit and write", () => {
   policy.filesystem.denyRead.push("private");
   for (const tool of ["read", "ls", "edit", "write"]) {
     const result = /** @type {{verdict: string, reason?: string}} */ (
-      authorizeFile(tool, "private/notes.txt", cwd, policy, session(), "prompt"));
+      authorizeFile(tool, "private/notes.txt", cwd, policy, session()));
     assert.equal(result.verdict, "deny", tool);
     assert.match(result.reason ?? "", /explicitly denied by policy/);
   }

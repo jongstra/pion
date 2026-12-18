@@ -95,7 +95,7 @@ test('no repository can be made in a folder around a protected one (macOS)', { s
   assert.ok(!buildRuntimeConfig(effectivePolicy(ws), { ...none(), writePaths: [allowed] }, ws, { platform: 'linux' }).filesystem.denyWrite.includes(join(allowed, '.git')));
   sandboxState.repositories = projectRepositories(ws);
   try {
-    const decide = path => authorizeFile('write', join(ws, path), ws, effectivePolicy(ws), none(), 'prompt').verdict;
+    const decide = path => authorizeFile('write', join(ws, path), ws, effectivePolicy(ws), none()).verdict;
     assert.deepEqual(['group/.git/config', 'group/team/.git/hooks/x', 'other/.git/config'].map(decide), ['deny', 'deny', 'allow']);
   } finally { sandboxState.repositories = undefined; }
   rmSync(allowed, { recursive: true });
@@ -110,7 +110,7 @@ test('a repository made after the session started stays open, until the next ses
   const notices = [];
   const ctx = { cwd: ws, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s } } };
   const start = async () => { for (const handler of extension.handlers.get('session_start')) await handler({}, ctx); };
-  const tool = path => authorizeFile('write', path, ws, effectivePolicy(ws), none(), 'prompt').verdict;
+  const tool = path => authorizeFile('write', path, ws, effectivePolicy(ws), none()).verdict;
   await start();
   const clone = repository(join(ws, 'clone'));
   await extension.commands.get('sandbox-enable').handler('', ctx); // builds the rules again

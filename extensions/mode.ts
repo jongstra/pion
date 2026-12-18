@@ -30,7 +30,7 @@ function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
 function setStatus(ctx: ExtensionContext, mode: Mode): void {
   const text =
     mode === "open"
-      ? ctx.ui.theme.fg("warning", "🌐 Pion: OPEN, full web (*)")
+      ? ctx.ui.theme.fg("warning", "🌐 Pion: OPEN, public internet")
       : mode === "restricted"
         ? ctx.ui.theme.fg("accent", "🌐 Pion: restricted, curated web + search")
         : ctx.ui.theme.fg("accent", "🔒 Pion: closed, only your own model");
@@ -63,11 +63,11 @@ export default function (pi: ExtensionAPI) {
       [
         { value: "closed", label: "closed", description: "only your own model and hosts you listed, no web search" },
         { value: "restricted", label: "restricted", description: "curated dev/data domains + web search" },
-        { value: "open", label: "open", description: "unbounded web (*) + web search, highest exfil risk" },
+        { value: "open", label: "open", description: "public internet, web search and fetch, highest exfiltration risk" },
       ].filter((m) => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
       const target = args?.trim();
-      const current = getMode(ctx.cwd);
+      const current = effectiveMode(ctx.cwd);
 
       if (!target) {
         ctx.ui.notify(`Pion mode for this repo: ${current}. Use /sandbox to see domains and exceptions.`, "info");
@@ -77,12 +77,12 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(`Unknown mode "${target}". Use /mode closed, restricted, or open.`, "error");
         return;
       }
-      if (target === current) {
-        ctx.ui.notify(`Already in ${current} mode`, "info");
-        return;
-      }
       if (target === "open" && !openModeAllowed(ctx.cwd)) {
         ctx.ui.notify("Open mode is forbidden here by a policy file (/sandbox names it).", "error");
+        return;
+      }
+      if (target === current && target === getMode(ctx.cwd)) {
+        ctx.ui.notify(`Already in ${current} mode`, "info");
         return;
       }
       // Confirm when opening the network up (closed suspends domain exceptions).
@@ -98,9 +98,9 @@ export default function (pi: ExtensionAPI) {
       } else if (target === "open") {
         const ok = await ctx.ui.confirm(
           "Switch this repo to OPEN mode?",
-          "Allowlists ALL domains (*): the agent can reach any host, so this is the\n" +
-            "highest exfiltration exposure: an injected page could push repo/dataset\n" +
-            "contents anywhere. Bash gating and the secret guards stay active.\n" +
+          "The agent can reach the public internet. An injected page could trick it\n" +
+            "into sending project data to another site. Private hosts still need\n" +
+            "explicit permission. Denials and secret guards stay active.\n" +
             "Quick pi restart; your session resumes. Persists for this repo until\n" +
             "you run /mode closed or /mode restricted.",
         );

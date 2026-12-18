@@ -720,10 +720,12 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   decision about a file tool call (fixed order: unresolvable, Pion config,
   git, deny list, ask-first secret, grant). A read deny counts for writes too
   (`writeDenies`): an edit reads the file, and `buildRuntimeConfig` already
-  drops write grants inside read-denied paths. `extensions/guard.ts` is the only
-  caller and asks the user; `extensions/sandbox.ts` checks shell commands and
-  owns the grant dialog (`sandboxState.grant`). Add a new check as a step in
-  that function, never as a second tool_call handler. All session exceptions,
+  drops write grants inside read-denied paths. `extensions/guard.ts` asks the
+  user and reads the effective policy again after each answer, including
+  the secret guard setting. `lib/context-files.mjs` uses the same decision
+  without prompts. `extensions/sandbox.ts` checks shell commands and owns
+  the grant dialog (`sandboxState.grant`). Add checks to `authorizeFile`.
+  All session exceptions,
   secret-file allowances included, live in `sandboxState.allowances`.
 - **Files are opened in the sandbox** (`lib/sandbox-files.mjs`, registered by
   `extensions/files.ts` and, for `ls`, `extensions/search.ts`). `authorizeFile` approves a path and the tool opens it

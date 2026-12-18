@@ -257,7 +257,7 @@ for (const f of [".netrc", ".pypirc"]) {
     rmSync(swap, { recursive: true, force: true });
     mkdirSync(swap);
     writeFileSync(join(swap, name), "harmless\n");
-    const verdict = authorizeFile(tool, join(swap, name), repo, profile, none, "prompt");
+    const verdict = authorizeFile(tool, join(swap, name), repo, { ...profile, guardMode: "prompt" }, none);
     if (verdict.verdict !== "allow") return `not approved: ${verdict.verdict}`;
     rmSync(swap, { recursive: true });
     symlinkSync(target, swap);

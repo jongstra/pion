@@ -159,22 +159,22 @@ test('a granted folder the sandbox does not open for writing is closed to the fi
     assert.match(notices.join('\n'), /too many folders or git repositories/);
     assert.ok(!runtime.filesystem.allowWrite.includes(big) && runtime.filesystem.allowWrite.includes(other));
     await startSandbox(runtime, cwd);
-    const write = authorizeFile('write', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances, 'prompt');
+    const write = authorizeFile('write', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances);
     assert.equal(write.verdict, 'deny');
     assert.match(write.reason, /does not open it for writing/);
-    assert.equal(authorizeFile('read', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances, 'prompt').verdict, 'allow', 'commands may read it, so may the tools');
+    assert.equal(authorizeFile('read', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances).verdict, 'allow', 'commands may read it, so may the tools');
     assert.equal(folderAccess(big, cwd, allowances), 'read');
     await assert.rejects(() => writeInSandbox(join(big, 'r1/.env.example'), 'OUTSIDE THE SANDBOX\n', cwd), /no longer in a folder/);
     assert.equal(existsSync(join(big, 'r1/.env.example')), false, 'no template is written from the host');
     // The folder beside it is as before.
-    assert.equal(authorizeFile('write', join(other, 'a.txt'), cwd, effectivePolicy(cwd), allowances, 'prompt').verdict, 'allow');
+    assert.equal(authorizeFile('write', join(other, 'a.txt'), cwd, effectivePolicy(cwd), allowances).verdict, 'allow');
     assert.equal(folderAccess(other, cwd, allowances), 'write');
     await writeInSandbox(join(other, '.env.example'), 'KEY=\n', cwd);
     assert.equal(readFileSync(join(other, '.env.example'), 'utf8'), 'KEY=\n');
-    assert.equal(authorizeFile('write', join(cwd, 'a.txt'), cwd, effectivePolicy(cwd), allowances, 'prompt').verdict, 'allow', 'and so is the project');
+    assert.equal(authorizeFile('write', join(cwd, 'a.txt'), cwd, effectivePolicy(cwd), allowances).verdict, 'allow', 'and so is the project');
     // Before a sandbox runs there is nothing to compare with: the rules alone decide.
     await stopSandbox();
-    assert.equal(authorizeFile('write', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances, 'prompt').verdict, 'allow');
+    assert.equal(authorizeFile('write', join(big, 'r1/a.txt'), cwd, effectivePolicy(cwd), allowances).verdict, 'allow');
   } finally {
     await stopSandbox();
     sandboxState.allowances.writePaths = before.writePaths;
@@ -193,12 +193,12 @@ test('a denied path is denied under its /System/Volumes/Data name too', { skip: 
   // A link that leads there by the second name.
   symlinkSync(`${second}/.ssh`, join(cwd, 'via-data'));
   assert.ok(matchesDeniedPath(join(cwd, 'via-data/canary'), cwd, ['~/.ssh']));
-  assert.equal(authorizeFile('read', join(cwd, 'via-data/canary'), cwd, effectivePolicy(cwd), none(), 'prompt').verdict, 'deny');
+  assert.equal(authorizeFile('read', join(cwd, 'via-data/canary'), cwd, effectivePolicy(cwd), none()).verdict, 'deny');
   rmSync(join(cwd, 'via-data'));
   for (const tool of ['read', 'write', 'ls']) {
-    assert.equal(authorizeFile(tool, `${second}/.ssh/canary`, cwd, effectivePolicy(cwd), none(), 'prompt').verdict, 'deny', tool);
+    assert.equal(authorizeFile(tool, `${second}/.ssh/canary`, cwd, effectivePolicy(cwd), none()).verdict, 'deny', tool);
   }
-  assert.equal(authorizeFile('write', `${second}/.pion/agent/auth.json`, cwd, effectivePolicy(cwd), none(), 'prompt').verdict, 'deny');
+  assert.equal(authorizeFile('write', `${second}/.pion/agent/auth.json`, cwd, effectivePolicy(cwd), none()).verdict, 'deny');
 });
 
 // e. `~/.kube` as a link to a disk that is not mounted, or a `.pi` link that a
@@ -211,18 +211,18 @@ test('a denied path that is a link to nowhere stays closed and stops nothing els
   writeFileSync(join(repo, 'a.txt'), 'x');
   symlinkSync('/nowhere/pi', join(repo, '.pi'));
   try {
-    assert.equal(authorizeFile('read', join(cwd, 'readable.txt'), cwd, effectivePolicy(cwd), none(), 'prompt').verdict, 'allow');
-    assert.equal(authorizeFile('write', join(cwd, 'new.txt'), cwd, effectivePolicy(cwd), none(), 'prompt').verdict, 'allow');
+    assert.equal(authorizeFile('read', join(cwd, 'readable.txt'), cwd, effectivePolicy(cwd), none()).verdict, 'allow');
+    assert.equal(authorizeFile('write', join(cwd, 'new.txt'), cwd, effectivePolicy(cwd), none()).verdict, 'allow');
     for (const tool of ['read', 'write', 'ls']) {
-      const verdict = authorizeFile(tool, '~/.kube/config', cwd, effectivePolicy(cwd), none(), 'prompt');
+      const verdict = authorizeFile(tool, '~/.kube/config', cwd, effectivePolicy(cwd), none());
       assert.equal(verdict.verdict, 'deny', tool);
       assert.match(verdict.reason, /\.kube\/config/, 'the refusal names the path');
     }
     assert.ok(matchesDeniedPath(join(home, '.kube'), cwd, ['~/.kube']), 'by its name');
     assert.equal(matchesDeniedPath(join(home, '.kubernetes'), cwd, ['~/.kube']), false);
     // A repository's own `.pi` link.
-    assert.equal(authorizeFile('write', join(repo, 'a.txt'), repo, effectivePolicy(repo), none(), 'prompt').verdict, 'allow');
-    for (const path of ['.pi', '.pi/policy.json']) assert.equal(authorizeFile('write', join(repo, path), repo, effectivePolicy(repo), none(), 'prompt').verdict, 'deny', path);
+    assert.equal(authorizeFile('write', join(repo, 'a.txt'), repo, effectivePolicy(repo), none()).verdict, 'allow');
+    for (const path of ['.pi', '.pi/policy.json']) assert.equal(authorizeFile('write', join(repo, path), repo, effectivePolicy(repo), none()).verdict, 'deny', path);
   } finally { rmSync(join(home, '.kube')); rmSync(repo, { recursive: true, force: true }); }
 });
 
@@ -257,7 +257,7 @@ test('a write grant inside a read-denied folder reaches neither the sandbox nor 
   const policy = effectivePolicy(cwd);
   policy.filesystem.allowWrite.push(inside);
   assert.ok(!buildRuntimeConfig(policy, none(), cwd, { platform: 'linux' }).filesystem.allowWrite.includes(inside), 'a saved one neither');
-  for (const tool of ['write', 'edit', 'read']) assert.equal(authorizeFile(tool, join(inside, 'key.txt'), cwd, policy, allowances, 'prompt').verdict, 'deny', tool);
+  for (const tool of ['write', 'edit', 'read']) assert.equal(authorizeFile(tool, join(inside, 'key.txt'), cwd, policy, allowances).verdict, 'deny', tool);
   assert.equal(folderAccess(inside, cwd, allowances), undefined);
 });
 
@@ -265,14 +265,14 @@ test('a rule that names an environment template closes it, for commands and for 
   const policy = effectivePolicy(cwd);
   const open = buildRuntimeConfig(policy, none(), cwd).filesystem.allowRead;
   assert.ok(open.includes(join(cwd, '**/.env.example')) && open.includes(join(cwd, '**/.env.sample')));
-  assert.equal(authorizeFile('read', join(cwd, '.env.example'), cwd, policy, none(), 'prompt').verdict, 'allow');
+  assert.equal(authorizeFile('read', join(cwd, '.env.example'), cwd, policy, none()).verdict, 'allow');
   // Any case: the deny list compares that way.
   policy.filesystem.denyRead.push('.ENV.example');
   const closed = buildRuntimeConfig(policy, none(), cwd).filesystem.allowRead;
   assert.ok(!closed.includes(join(cwd, '**/.env.example')), 'no read exception for it any more');
   assert.ok(closed.includes(join(cwd, '**/.env.sample')), 'the other templates keep theirs');
-  for (const tool of ['read', 'write']) assert.equal(authorizeFile(tool, join(cwd, 'apps/.env.example'), cwd, policy, none(), 'prompt').verdict, 'deny', tool);
-  assert.equal(authorizeFile('read', join(cwd, '.env.sample'), cwd, policy, none(), 'prompt').verdict, 'allow');
+  for (const tool of ['read', 'write']) assert.equal(authorizeFile(tool, join(cwd, 'apps/.env.example'), cwd, policy, none()).verdict, 'deny', tool);
+  assert.equal(authorizeFile('read', join(cwd, '.env.sample'), cwd, policy, none()).verdict, 'allow');
 });
 
 test('the temp folder for commands is one this user made: another user\'s folder is not used', () => {
