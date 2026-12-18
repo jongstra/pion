@@ -2,19 +2,15 @@
 // escape sequences. None of them may reach the terminal and redraw a question.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Image, Markdown, Text, TuiMainScreen, TuiAltScreen, setCapabilities, resetCapabilitiesCache, hyperlink, visibleWidth } from '@earendil-works/pi-tui';
-import { TuiBase as Base } from '../node_modules/@earendil-works/pi-tui/dist/tui.js';
 import { createWriteToolDefinition, createBashToolDefinition, createReadToolDefinition, createEditToolDefinition, getMarkdownTheme, initTheme } from '@earendil-works/pi-coding-agent';
 import { theme } from '../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js';
 import { ExtensionSelectorComponent } from '../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/extension-selector.js';
 import { cleanPrintOutput, cleanTerminalText, enforceTerminalPolicy } from '../lib/terminal-output.mjs';
 
-const TuiBase = /** @type {any} */ (Base);
 const E = '\x1b', BEL = '\x07';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-enforceTerminalPolicy(TuiBase, Image);
+enforceTerminalPolicy(TuiMainScreen, TuiAltScreen, Image);
 initTheme('dark');
 
 const ATTACKS = {
@@ -29,8 +25,9 @@ const ATTACKS = {
 };
 /** Anything left besides colors, links and pi's own marks. @param {string} text */
 const leftover = text => text.replace(/\x1b\[[0-9;:]*m/g, '').replace(/\x1b\]8;[^\x00-\x1f\x7f-\x9f]*(\x07|\x1b\\)/g, '').match(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g) ?? [];
-/** What a screen would write for these lines. @param {string[]} lines */
-const drawn = lines => TuiBase.prototype.applyLineResets.call(/** @type {any} */ ({}), [...lines]).join('');
+// Call the same row preparation methods that pi uses, with its own receivers.
+const main = /** @type {any} */ (new TuiMainScreen(/** @type {any} */ ({})));
+const alt = /** @type {any} */ (new TuiAltScreen(/** @type {any} */ ({})));
 
 test('no sequence that could redraw the screen or reach beyond it passes', () => {
   for (const [name, attack] of Object.entries(ATTACKS)) {
@@ -62,6 +59,7 @@ test('pi\'s own components: model text, tool headers and questions are clean onc
   const attack = Object.values(ATTACKS).filter(value => !value.includes('\n')).join('|');
   const context = /** @type {any} */ ({ cwd: '/x', args: {}, state: {}, invalidate() {}, expanded: true, isPartial: false, argsComplete: false, isError: false, toolCallId: 'x', executionStarted: true, outputPad: 1 });
   const header = (/** @type {any} */ tool, /** @type {any} */ args) => tool.renderCall(args, theme, { ...context, state: {}, args }).render(100);
+  /** @type {Record<string, readonly string[]>} */
   const before = {
     text: new Text(attack, 1, 0).render(100),
     markdown: new Markdown(attack + '\n\n`' + attack + '`\n\n```\n' + attack + '\n```', 1, 0, getMarkdownTheme()).render(100),
@@ -73,7 +71,9 @@ test('pi\'s own components: model text, tool headers and questions are clean onc
   };
   for (const [name, lines] of Object.entries(before)) {
     assert.ok(leftover(lines.join('')).length, `${name} lets escape sequences through, or this test shows nothing`);
-    assert.deepEqual(leftover(drawn(lines)), [], name);
+    const rows = new Set();
+    assert.deepEqual(leftover(lines.map((line, i) => main.prepareLine(line, i, rows)).join('')), [], name);
+    assert.deepEqual(leftover(alt.applyLineResets([...lines]).join('')), [], name);
   }
 });
 
@@ -93,16 +93,34 @@ test('an image pi shows still comes through, and only that image', () => {
   }
 });
 
-test('both screens draw through the one method, and a pi without it does not start', () => {
-  for (const Screen of /** @type {any[]} */ ([TuiMainScreen, TuiAltScreen])) {
-    assert.equal(Screen.prototype.applyLineResets, TuiBase.prototype.applyLineResets);
-    assert.ok(Object.hasOwn(TuiBase.prototype, 'applyLineResets'));
+test('pi filters both screens, including cached rows and the document printed on exit', () => {
+  for (const Screen of [TuiMainScreen, TuiAltScreen]) {
+    let output = '';
+    const terminal = { columns: 60, rows: 1, hideCursor() {}, write(/** @type {string} */ data) { output += data; } };
+    const screen = /** @type {any} */ (new Screen(/** @type {any} */ (terminal)));
+    screen.stopped = false;
+    screen.altScreenActive = true;
+    const lines = [`first${ATTACKS.title}row`, `last${ATTACKS.clipboard}row`];
+    screen.children.push({ render: () => lines });
+    screen.doRender();
+    assert.match(output, /lastrow/);
+    assert.ok(!output.includes(ATTACKS.title) && !output.includes(ATTACKS.clipboard));
+    if (Screen === TuiMainScreen) {
+      assert.match(output, /firstrow/);
+      assert.deepEqual(screen.prepareFrame(60, 1).lines, ['firstrow', 'lastrow']);
+    } else {
+      output = '';
+      screen.afterTerminalStop({});
+      assert.match(output, /firstrow/);
+      assert.match(output, /lastrow/);
+    }
   }
-  const dist = join(import.meta.dirname, '../node_modules/@earendil-works/pi-tui/dist');
-  assert.equal(readFileSync(join(dist, 'tui-main-screen.js'), 'utf8').match(/this\.applyLineResets\(/g)?.length, 1);
-  assert.equal(readFileSync(join(dist, 'tui-alt-screen.js'), 'utf8').match(/this\.applyLineResets\(/g)?.length, 2);
-  assert.throws(() => enforceTerminalPolicy(class {}, Image), /incompatible Pi runtime/);
-  assert.throws(() => enforceTerminalPolicy(TuiBase, class {}), /incompatible Pi runtime/);
+});
+
+test('pi must support both screen filters and image tracking to start', () => {
+  assert.throws(() => enforceTerminalPolicy(class {}, TuiAltScreen, Image), /incompatible Pi runtime/);
+  assert.throws(() => enforceTerminalPolicy(TuiMainScreen, class {}, Image), /incompatible Pi runtime/);
+  assert.throws(() => enforceTerminalPolicy(TuiMainScreen, TuiAltScreen, class {}), /incompatible Pi runtime/);
 });
 
 test('print mode: a terminal gets clean text, a file or pipe gets the bytes', () => {

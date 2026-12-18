@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 import { projectStatePath } from '../lib/paths.mjs';
@@ -42,6 +42,35 @@ test('a link inside the project loads, such as CLAUDE.md to AGENTS.md', () => {
   withAgents(link('docs/agents.md'), () => assert.match(text(load()), /linked instructions/));
 });
 
+test('a project link cannot displace the parent instructions pi would load separately', { skip }, () => {
+  const project = join(parent, 'team', 'app');
+  mkdirSync(join(project, '.git'), { recursive: true });
+  writeFileSync(join(parent, 'team', 'AGENTS.md'), 'team rules\n');
+  const read = () => contextPolicy(loadProjectContextFiles({ cwd: project, agentDir: agent }), project, agent);
+  const original = read().files;
+  assert.ok(original.some(file => file.path === join(parent, 'AGENTS.md')));
+  symlinkSync('../../AGENTS.md', join(project, 'AGENTS.md'));
+  assert.deepEqual(read().files, original, 'keep the original path and order, once');
+
+  // The link must not revive a file superseded by AGENTS.override.md.
+  const override = join(parent, 'AGENTS.override.md');
+  writeFileSync(override, 'override rules\n');
+  try { assert.equal(text(read()), 'global instructions\noverride rules\nteam rules\n'); }
+  finally { unlinkSync(override); }
+  // pi skips a higher-priority name that isn't a file.
+  mkdirSync(override);
+  try { assert.deepEqual(read().files, original); }
+  finally { rmSync(override, { recursive: true }); }
+  symlinkSync('absent', override);
+  try { assert.deepEqual(read().files, original); }
+  finally { unlinkSync(override); }
+
+  // A linked worktree may shadow the main checkout's instructions.
+  rmSync(join(project, '.git'), { recursive: true });
+  writeFileSync(join(project, '.git'), 'gitdir: ../../.git/worktrees/app\n');
+  assert.doesNotMatch(text(read()), /instructions for all my work/);
+});
+
 test('a link out of the project does not load, and is reported', { skip }, () => {
   withAgents(link(join(outside, 'secret')), () => {
     const result = load();
@@ -72,7 +101,12 @@ test('started in a subfolder, links inside the repository load and links out of 
   writeFileSync(join(root, 'AGENTS.md'), 'repository instructions\n');
   const loadSub = () => contextPolicy(loadProjectContextFiles({ cwd: sub, agentDir: agent }), sub, agent);
   symlinkSync('../AGENTS.md', join(sub, 'CLAUDE.md'));
-  assert.equal(text(loadSub()).match(/repository instructions/g)?.length, 2);
+  // pi deduplicates by real path, keeping the nearest spelling. The link
+  // itself must be accepted even though its target is above the working folder.
+  const loaded = loadSub();
+  assert.deepEqual(loaded.files.filter(file => file.content === 'repository instructions\n').map(file => file.path),
+    [join(sub, 'CLAUDE.md')]);
+  assert.deepEqual(loaded.refused, []);
   symlinkSync(join(outside, 'secret'), join(sub, 'AGENTS.md'));
   symlinkSync(join(outside, 'secret'), join(root, 'AGENTS.override.md'));
   assert.doesNotMatch(text(loadSub()), /SECRET_CANARY/);

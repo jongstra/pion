@@ -124,15 +124,16 @@ test('mandatory runtime preload filters what pi draws and prints', () => {
   writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["local/**"]}');
   const before = join(dir, 'terminal.mjs'), after = join(dir, 'drawn.mjs');
   writeFileSync(before, 'process.stdout.isTTY = true;');
-  writeFileSync(after, `import { TuiBase } from ${JSON.stringify(join(root, 'node_modules/@earendil-works/pi-tui/dist/tui.js'))};
+  writeFileSync(after, `import { TuiMainScreen, TuiAltScreen } from ${JSON.stringify(join(root, 'node_modules/@earendil-works/pi-tui/dist/index.js'))};
     const attack = 'x\\x1b]52;c;YQ==\\x07y';
-    process.stderr.write(JSON.stringify(TuiBase.prototype.applyLineResets.call(Object.create(TuiBase.prototype), [attack])));
+    process.stderr.write(new TuiMainScreen({}).prepareLine(attack, 0, new Set()));
+    process.stderr.write(new TuiAltScreen({}).applyLineResets([attack])[0]);
     process.stdout.write('<' + attack + '>');`);
   const run = spawnSync(process.execPath, ['--import', before, '--import', join(root, 'lib/runtime.mjs'), '--import', after, PI_CLI, '--version'],
     { env: { ...process.env, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.ok(run.stdout.includes('<xy>'), JSON.stringify(run.stdout));
-  assert.match(run.stderr, /xy/);
+  assert.match(run.stderr, /xyxy/);
   assert.doesNotMatch(run.stderr, /\]52;/);
 });
 

@@ -321,9 +321,13 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Known issues in the pinned packages** show in the pipeline's `audit` job
   (`npm audit --omit=dev`). It is a report and never blocks: read it when it
   turns orange. A fix that stays inside the pins is `npm audit fix
-  --package-lock-only`, then a clean `npm ci` and the release check. One
-  finding has no fix yet: zod 3 inside the sandbox runtime, which validates
-  only the rules Pion builds itself.
+  --package-lock-only`, then a clean `npm ci` and the release check. The
+  sandbox runtime requires zod 3, which has no patched version for
+  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+  Pion and pi must use the same minimatch for model authorization. Follow
+  pi's pin when it moves. The override for pi's semver 7.8.5 fixes
+  [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+  Remove it once pi pins a patched release.
 - On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
@@ -756,6 +760,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   - A link may stay in its own folder or repository (`CLAUDE.md` to
     `AGENTS.md`, also from a subfolder). A home folder kept in git is not a
     repository for this.
+  - pi 1.10 keeps the nearest spelling of a file. If a link displaces an
+    ancestor's own instructions, recover the original path and position only
+    for the first eligible name in that folder. Skip recovery for a linked
+    worktree, where pi may have deliberately hidden the main checkout's copy.
   - The global file is exempt: the agent cannot write in Pion's config folder.
   - `@file` arguments have the same problem and are checked in the preload
     (`linkRefusal`). Not in the launcher: that one must start, and report
@@ -764,10 +772,11 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **What reaches the terminal** (`lib/terminal-output.mjs`, installed by the
   preload). pi draws assistant text, tool headers and dialog titles with their
   escape sequences intact (tool results it strips). A model could redraw a
-  question, set the clipboard (OSC 52) or the title. Every line both of pi's
-  screens draw passes `TuiBase.prototype.applyLineResets`, so that is the one
-  place filtered. An allow list: colors, OSC 8 links and
-  images. pi has used its own cursor marks by then.
+  question, set the clipboard (OSC 52) or the title. Since pi 1.10 the main
+  screen caches individual rows. Filter them in `TuiMainScreen.prepareLine`
+  before caching. The alternate screen uses `applyLineResets` both while
+  drawing and on exit. Both paths allow colors, OSC 8 links and approved
+  images. Filtering only `prepareTextLine` would skip image rows.
   - A sequence goes as a whole, as `extractAnsiCode` spans it: pi measured the
     line that way, and a line wider than the screen stops pi.
   - Images pass only when pi's `Image` component rendered them: a Kitty image by

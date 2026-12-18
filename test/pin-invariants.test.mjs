@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 const PKG_ROOT = join(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
 
@@ -47,17 +48,16 @@ test('no Pion source names a sampling parameter', () => {
 
 // Pion pins minimatch directly because lib/model-policy.mjs has to match model
 // patterns the way pi's own model resolver does. That only holds while both
-// name the same version: pi 1.6.0 pinned 11.0.3 and 1.9.0 pins 11.0.9, so a pi
-// bump that moves it again would split the tree into two copies and the
-// matching would quietly diverge. Model authorization rests on it.
+// name the same version and resolve the same package on disk.
 test('Pion and pi pin the same minimatch, and the tree holds one copy', () => {
   const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
   const pi = read('node_modules/@earendil-works/pi-coding-agent/package.json');
   assert.match(pkg.dependencies.minimatch, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
   assert.equal(pkg.dependencies.minimatch, pi.dependencies.minimatch,
     'follow pi when it moves its own minimatch pin, or the lockstep is gone');
-  assert.equal(read('node_modules/minimatch/package.json').version, pkg.dependencies.minimatch,
-    'one hoisted copy: a nested second copy means the two halves disagree');
+  assert.equal(read('node_modules/minimatch/package.json').version, pkg.dependencies.minimatch);
+  const fromPi = createRequire(join(PKG_ROOT, 'node_modules/@earendil-works/pi-coding-agent/package.json'));
+  assert.equal(fromPi.resolve('minimatch'), createRequire(import.meta.url).resolve('minimatch'));
 });
 
 // The repository's own version table is read by users deciding what Pion runs,
