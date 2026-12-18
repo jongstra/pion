@@ -139,7 +139,7 @@ test('declining, Enter, EOF or an unrecognized answer skips optional docs and co
   assert.match(resumed.stdout, /7 installed, 0 already present, 0 failed/);
 });
 
-test('CI and explicit doc choices never prompt even in a terminal', t => {
+test('installer honors explicit docs and legacy flags without prompting, even in a terminal', t => {
   const f = fixture(t), extra = stubInstaller(f, true);
   for (const [args, settings, expected] of [
     [[], { CI: 'true' }, 0],
@@ -148,7 +148,8 @@ test('CI and explicit doc choices never prompt even in a terminal', t => {
     [[], { PION_REFRESH_DOC_PACKAGES: '1' }, 7],
     [['--docs', 'none'], {}, 0],
     [['--docs', 'default'], {}, 7],
-    [['--docs', 'python'], {}, 1],
+    [[], { PION_REFRESH_DOC_PACKAGES: '1', PION_SKIP_DOC_PACKAGES: '1' }, 0],
+    [['--docs', 'node'], { PION_SKIP_DOC_PACKAGES: '1' }, 1],
   ]) {
     rmSync(extra.PION_TEST_DOC_LOG, { force: true });
     const result = run(f, 'install.sh', /** @type {string[]} */ (args), { ...extra, .../** @type {Record<string,string>} */ (settings) });
@@ -196,22 +197,6 @@ test('invalid docs or options fail before changing an existing runtime, and help
   const help = run(f, 'install.sh', ['--help'], extra);
   assert.match(help.stdout, /Usage: sh install.sh/);
   assert.equal(existsSync(join(f.agent, 'auth.json')), false);
-});
-
-test('the default doc bundle is explicit and legacy skip/refresh settings remain usable', t => {
-  const f = fixture(t), extra = stubInstaller(f);
-  for (const [args, settings, expected] of [
-    [['--docs', 'default'], {}, 7],
-    [[], { PION_SKIP_DOC_PACKAGES: '0' }, 7],
-    [[], { PION_REFRESH_DOC_PACKAGES: '1' }, 7],
-    [[], { PION_REFRESH_DOC_PACKAGES: '1', PION_SKIP_DOC_PACKAGES: '1' }, 0],
-    [['--docs', 'node'], { PION_SKIP_DOC_PACKAGES: '1' }, 1],
-  ]) {
-    rmSync(extra.PION_TEST_DOC_LOG, { force: true });
-    run(f, 'install.sh', /** @type {string[]} */ (args), { ...extra, .../** @type {Record<string,string>} */ (settings) });
-    const lines = existsSync(extra.PION_TEST_DOC_LOG) ? readFileSync(extra.PION_TEST_DOC_LOG, 'utf8').trim().split('\n') : [];
-    assert.equal(lines.length, expected);
-  }
 });
 
 test('custom purge removes only its configured runtime, credentials and launchers', t => {

@@ -1,53 +1,22 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { commandFixture } from './command-fixture.mjs';
 
-const root = join(import.meta.dirname, '..');
-const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-folders-')));
-const cwd = join(home, 'Projects/app'), other = join(home, 'Projects/other'), docs = join(home, 'Projects/my docs');
-const agent = join(home, '.pion/agent');
-for (const dir of [cwd, other, docs, agent, join(home, '.ssh'), join(cwd, 'sub')]) mkdirSync(dir, { recursive: true });
-writeFileSync(join(home, 'notes.txt'), 'x');
-const prior = { cwd: process.cwd(), home: process.env.HOME, agent: process.env.PI_CODING_AGENT_DIR };
-process.chdir(cwd);
-process.env.HOME = home;
-process.env.PI_CODING_AGENT_DIR = agent;
-process.env.PI_OFFLINE = '1';
-const load = p => import(pathToFileURL(join(root, p)).href);
-const { sandboxManager: manager, sandboxState } = await load('lib/sandbox-state.mjs');
-const originals = { ...['initialize', 'reset', 'updateConfig', 'wrapWithSandboxArgv', 'cleanupAfterCommand'].reduce((all, name) => ({ ...all, [name]: manager[name] }), {}) };
-let runtime;
-manager.initialize = async config => { runtime = config; };
-manager.reset = async () => {};
-manager.updateConfig = config => { runtime = config; };
-manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
-manager.cleanupAfterCommand = () => {};
-const { applyMode } = await load('lib/mode.mjs');
-const { projectStatePath } = await load('lib/paths.mjs');
-const { baseProfile } = await load('lib/profiles.mjs');
-const { saveGrant } = await load('lib/exceptions.mjs');
-const { projectFolders, folderNote } = await load('lib/project-folders.mjs');
-const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js');
-const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
-writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
-applyMode(cwd, 'restricted');
-const loaded = await discoverAndLoadExtensions([root], cwd, agent);
-assert.deepEqual(loaded.errors, []);
-const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
-const notices = [], asked = [];
+const { home, cwd, other, docs, agent, sandboxState, runtime, extension, loaded, projectStatePath,
+  ctx, notices, asked, run, saved, skip } = await commandFixture();
+const { saveGrant } = await import('../lib/exceptions.mjs');
+const { projectFolders, folderNote } = await import('../lib/project-folders.mjs');
+const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js');
+
 let answer = true, meanwhile = () => {};
+ctx.ui.confirm = async (title, message) => { asked.push(`${title}\n${message}`); meanwhile(); return answer; };
+ctx.sessionManager = { buildContextEntries: () => conversation };
 // What the model still gets of the conversation: pi keeps a message of the extension there.
 const conversation = [], sentWith = [];
 loaded.runtime.sendMessage = (message, options) => { sentWith.push(options); conversation.push({ type: 'custom_message', ...message }); };
-const ctx = { cwd, hasUI: true, sessionManager: { buildContextEntries: () => conversation }, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s },
-  confirm: async (title, message) => { asked.push(`${title}\n${message}`); meanwhile(); return answer; } } };
-for (const handler of extension.handlers.get('session_start')) await handler({}, ctx);
-const run = async (name, args = '') => { notices.length = 0; asked.length = 0; await extension.commands.get(name).handler(args, ctx); return notices.join('\n'); };
-const saved = () => JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8')).filesystem;
 const list = () => projectFolders(cwd, sandboxState.allowances);
 // The agent starts on a prompt of the user: the system prompt it gets, and what Pion tells it in a message.
 const start = async () => {
@@ -60,13 +29,6 @@ const start = async () => {
   return { told, prompt: buildSystemPrompt(systemPromptOptions) };
 };
 const told = async () => (await start()).told;
-after(() => {
-  Object.assign(manager, originals);
-  process.chdir(prior.cwd);
-  for (const [key, value] of [['HOME', prior.home], ['PI_CODING_AGENT_DIR', prior.agent]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  rmSync(home, { recursive: true, force: true });
-});
-const skip = noClosedHome();
 
 test('/project-add asks once, saves for this project only and /project-remove takes it back', { skip }, async () => {
   const before = await start();
@@ -84,7 +46,7 @@ test('/project-add asks once, saves for this project only and /project-remove ta
   assert.ok(asked[0].includes(other), 'the question names the real folder');
   assert.ok(saved().allowWrite.includes(other));
   assert.ok(!JSON.parse(readFileSync(join(agent, 'sandbox.json'), 'utf8')).filesystem.allowWrite.includes(other), 'not for other projects');
-  assert.ok(runtime.filesystem.allowWrite.includes(other), 'in force at once');
+  assert.ok(runtime().filesystem.allowWrite.includes(other), 'in force at once');
   assert.deepEqual(list(), [{ path: other, access: 'write' }]);
   assert.match(await run('project-add'), /other.*read and change/);
   assert.equal(asked.length, 0, 'without a folder it only lists');
@@ -108,7 +70,7 @@ test('/project-add asks once, saves for this project only and /project-remove ta
   assert.equal(asked.length, 0);
   assert.deepEqual(extension.commands.get('project-remove').getArgumentCompletions('').map(item => item.value), [other]);
   assert.match(await run('project-remove', '~/Projects/other'), /Removed/);
-  assert.ok(!saved().allowWrite.includes(other) && !runtime.filesystem.allowWrite.includes(other));
+  assert.ok(!saved().allowWrite.includes(other) && !runtime().filesystem.allowWrite.includes(other));
   const removed = await start();
   assert.match(removed.told, /took back the folders/);
   assert.doesNotMatch(removed.told, /Projects\/other/);
@@ -275,7 +237,7 @@ test('messages of a refresh come once, and a few at a time', { skip: skip || (pr
     assert.ok(notices.some(notice => /more messages like these/.test(notice)));
     await run('sandbox-enable');
     assert.equal(about().length, 0, 'not again');
-    const { observe, sameLook } = await load('lib/sandbox-policy.mjs'), { effectivePolicy } = await load('lib/policy.mjs');
+    const { observe, sameLook } = await import('../lib/sandbox-policy.mjs'), { effectivePolicy } = await import('../lib/policy.mjs');
     const looks = Array.from({ length: 6 }, () => observe(effectivePolicy(cwd), sandboxState.allowances, cwd, 'darwin'));
     assert.ok(looks.every(look => sameLook(look, looks[0])), 'the same folders are the same look');
   } finally { for (const dir of odd) { chmodSync(dir, 0o755); rmSync(dir, { recursive: true }); } }

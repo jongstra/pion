@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
 import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
@@ -9,13 +9,13 @@ import { projectStatePath } from "../lib/paths.mjs";
 import { writeJson } from "../lib/settings.mjs";
 
 // Per-project state lives in Pion's config folder: keep the tests out of the real one.
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pion-agent-"));
+process.env.PI_CODING_AGENT_DIR = tempFolder("pion-agent-");
 
 const org = {
   restrictedDomains: ["llm.internal"],
   openModeExtraDomains: ["duckduckgo.com", "html.duckduckgo.com"],
 };
-const repo = () => mkdtempSync(join(tmpdir(), "pion-repo-"));
+const repo = () => tempFolder("pion-repo-");
 /** @type {(cwd: string, f: string) => any} */
 const readPi = (cwd, f) => JSON.parse(readFileSync(projectStatePath(cwd, f), "utf8"));
 

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, markerPath, runLauncher, setMode } from "./launcher-fixture.mjs";
 
@@ -18,18 +18,6 @@ test("launcher resumes its own restart marker via --session-id", () => {
   assert.equal(runs.length, 2, "pi must be relaunched exactly once");
   assert.match(runs[1], /--session-id sid-123/);
   assert.ok(!existsSync(markerPath(f)), "marker must be consumed");
-  // Seeded credential store must be owner-only regardless of umask, and so
-  // must the config home itself (session transcripts live there).
-  const mode = statSync(join(f.agentHome, "auth.json")).mode & 0o777;
-  assert.equal(mode, 0o600, "auth.json must be chmod 600 after seeding");
-  const dirMode = statSync(join(f.pkg, "agent-home")).mode & 0o777;
-  assert.equal(dirMode, 0o700, "agent dir must be chmod 700");
-  // Global agent instructions: pi loads <agentDir>/AGENTS.md into every
-  // session's context, so the launcher must seed it with the org scaffold.
-  assert.ok(
-    existsSync(join(f.pkg, "agent-home", "AGENTS.md")),
-    "AGENTS.md must be seeded into the agent dir",
-  );
 });
 
 test("launcher leaves a live concurrent launcher's marker alone", () => {
@@ -64,21 +52,6 @@ test("launcher falls back to --continue on a corrupt session id (never a mangled
   assert.equal(runs.length, 2);
   assert.match(runs[1], /--continue/);
   assert.ok(!runs[1].includes("--session"), "a mangled id must never be resumed");
-});
-
-test("launcher loads web search in restricted + open, never in closed", () => {
-  for (const [mode, expectSearch] of [
-    ["closed", false],
-    ["restricted", true],
-    ["open", true],
-  ]) {
-    const f = fixture();
-    setMode(f, String(mode));
-    const { status, runs } = runLauncher(f);
-    assert.equal(status, 0, `${mode}: launcher exits cleanly`);
-    const loaded = runs[0].includes("web.ts");
-    assert.equal(loaded, expectSearch, `${mode}: search-loaded should be ${expectSearch}`);
-  }
 });
 
 test("launcher forbids open (policy) and falls back to restricted", () => {

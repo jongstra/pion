@@ -1,60 +1,25 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { commandFixture } from './command-fixture.mjs';
 
-const root = join(import.meta.dirname, '..');
-const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-allow-')));
-const cwd = join(home, 'Projects/app'), other = join(home, 'Projects/other'), docs = join(home, 'Projects/my docs');
-const agent = join(home, '.pion/agent');
-for (const dir of [cwd, other, docs, agent, join(home, '.ssh'), join(cwd, 'sub')]) mkdirSync(dir, { recursive: true });
-writeFileSync(join(home, 'notes.txt'), 'x');
-const prior = { cwd: process.cwd(), home: process.env.HOME, agent: process.env.PI_CODING_AGENT_DIR };
-process.chdir(cwd);
-process.env.HOME = home;
-process.env.PI_CODING_AGENT_DIR = agent;
-process.env.PI_OFFLINE = '1';
-const load = p => import(pathToFileURL(join(root, p)).href);
-const { sandboxManager: manager, sandboxState } = await load('lib/sandbox-state.mjs');
-const originals = { ...['initialize', 'reset', 'updateConfig', 'wrapWithSandboxArgv', 'cleanupAfterCommand'].reduce((all, name) => ({ ...all, [name]: manager[name] }), {}) };
-let runtime;
-manager.initialize = async config => { runtime = config; };
-manager.reset = async () => {};
-manager.updateConfig = config => { runtime = config; };
-manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
-manager.cleanupAfterCommand = () => {};
-const { applyMode } = await load('lib/mode.mjs');
-const { projectStatePath } = await load('lib/paths.mjs');
-const { baseProfile } = await load('lib/profiles.mjs');
-const { setLocalPorts } = await load('lib/exceptions.mjs');
-const { classifyTarget } = await load('lib/allow-target.mjs');
-const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
-writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
-applyMode(cwd, 'restricted');
-const loaded = await discoverAndLoadExtensions([root], cwd, agent);
-assert.deepEqual(loaded.errors, []);
-const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
-const notices = [], asked = [];
+const { home, cwd, other, docs, agent, sandboxState, runtime, extension, applyMode, projectStatePath,
+  ctx, asked, run, saved, skip } = await commandFixture();
+const { setLocalPorts } = await import('../lib/exceptions.mjs');
+const { classifyTarget } = await import('../lib/allow-target.mjs');
+
 const answers = [];
-const ctx = { cwd, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s },
-  confirm: async (title, message) => { asked.push(`${title}\n${message}`); return true; },
-  select: async (title, options) => { asked.push(`${title}\n${options.join('|')}`); const wanted = answers.shift(); return options.find(option => option === wanted || (wanted instanceof RegExp && wanted.test(option))) ?? wanted; } } };
-for (const handler of extension.handlers.get('session_start')) await handler({}, ctx);
-const run = async (name, args = '') => { notices.length = 0; asked.length = 0; await extension.commands.get(name).handler(args, ctx); return notices.join('\n'); };
-const saved = group => JSON.parse(readFileSync(projectStatePath(cwd, 'sandbox.json'), 'utf8'))[group];
+ctx.ui.confirm = async (title, message) => { asked.push(`${title}\n${message}`); return true; };
+ctx.ui.select = async (title, options) => {
+  asked.push(`${title}\n${options.join('|')}`);
+  const wanted = answers.shift();
+  return options.find(option => option === wanted || (wanted instanceof RegExp && wanted.test(option))) ?? wanted;
+};
 const runWith = (picks, name, args) => { answers.length = 0; answers.push(...picks); return run(name, args); };
-after(() => {
-  Object.assign(manager, originals);
-  process.chdir(prior.cwd);
-  for (const [key, value] of [['HOME', prior.home], ['PI_CODING_AGENT_DIR', prior.agent]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  rmSync(home, { recursive: true, force: true });
-});
-const skip = noClosedHome();
 
-test('a target is a website or a path; what could be both is asked', { skip }, () => {
+test('a target is a website or a path; what could be both is asked', () => {
   const kind = (text, existing = []) => classifyTarget(text, path => existing.includes(path));
   for (const [text, expected] of [
     ['example.com', { domain: 'example.com' }], ['EXAMPLE.com', { domain: 'example.com' }], ['*.example.com', { domain: '*.example.com' }], ['*', { domain: '*' }],
@@ -146,9 +111,9 @@ test('/revoke takes one exception back, by name or from a list', { skip }, async
   assert.equal(sandboxState.allowances.readPaths.length, 1);
   assert.match(await runWith([/read.*this session/], 'revoke', '../my docs'), /Removed read/);
   assert.deepEqual(sandboxState.allowances.readPaths, []);
-  assert.ok(runtime.filesystem.allowWrite.includes(docs), 'the other one stays');
+  assert.ok(runtime().filesystem.allowWrite.includes(docs), 'the other one stays');
   await runWith([/write.*all projects/], 'revoke', '');
-  assert.ok(!runtime.filesystem.allowWrite.includes(docs));
+  assert.ok(!runtime().filesystem.allowWrite.includes(docs));
   assert.ok(!JSON.parse(readFileSync(join(agent, 'sandbox.json'), 'utf8')).filesystem.allowWrite.includes(docs));
   // The kind may be named.
   await runWith(['Read only', 'Allow for this session'], 'allow', docs);

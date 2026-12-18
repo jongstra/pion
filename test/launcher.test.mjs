@@ -6,13 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS } from "../lib/guard.mjs";
 import { defaultSessionFolder } from "../lib/session-folder.mjs";
-import { LAUNCHER, fixture, launcherEnv, piRuns, runLauncher } from "./launcher-fixture.mjs";
+import { LAUNCHER, fixture, launcherEnv, piRuns, runLauncher, setMode } from "./launcher-fixture.mjs";
 
 /** @param {string} file */
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -35,6 +35,8 @@ test("first launch seeds the config home; later launches never overwrite it", ()
 test("credentials and transcripts are owner-only on every launch, even when they were not", () => {
   const f = fixture();
   runLauncher(f);
+  assert.equal(mode(f.agentHome), 0o700);
+  assert.equal(mode(join(f.agentHome, "auth.json")), 0o600);
   chmodSync(f.agentHome, 0o755);
   chmodSync(join(f.agentHome, "auth.json"), 0o644);
   assert.equal(runLauncher(f).status, 0);
@@ -106,13 +108,21 @@ test("a settings file is given Pion's request settings at start, once, and the u
   assert.equal(readFileSync(settings, "utf8"), "{ broken");
 });
 
-test("pi is started locked down: no discovered extensions, no MCP, refused tools excluded, Pion's preload first", () => {
+test("every mode starts pi locked down, with web tools only in restricted and open", () => {
+  for (const mode of ["closed", "restricted", "open"]) {
+    const f = fixture();
+    setMode(f, mode);
+    const { status, runs } = runLauncher(f, {}, ["--model", "my model"]);
+    const web = mode === "closed" ? "" : ` -e ${join(f.pkg, "extensions/web.ts")}`;
+    assert.equal(status, 0, mode);
+    assert.deepEqual(runs, [`--no-extensions -e ${f.pkg}${web} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --no-approve --model my model`], mode);
+  }
+});
+
+test("pi starts with Pion's config, vendored tools and mandatory preload", () => {
   const f = fixture();
   const envFile = join(f.repo, "stub-env.json");
-  const { status, runs } = runLauncher(f, { PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }, ["--model", "my model"]);
-  assert.equal(status, 0);
-  assert.equal(runs.length, 1);
-  assert.equal(runs[0], `--no-extensions -e ${f.pkg} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --no-approve --model my model`);
+  assert.equal(runLauncher(f, { PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }).status, 0);
   const env = json(envFile);
   assert.equal(env.PI_CODING_AGENT_DIR, f.agentHome, "pi uses Pion's config home, not ~/.pi");
   assert.ok(env.PATH.startsWith(join(f.pkg, "node_modules", ".bin") + ":"), "vendored tools win over PATH");
@@ -225,7 +235,7 @@ test("Ctrl+C belongs to pi: the launcher survives it and reports pi's exit code"
   assert.equal(piRuns(f).length, 1, "pi must be running before the interrupt");
   // The terminal sends Ctrl+C to the whole foreground process group.
   process.kill(-(/** @type {number} */ (child.pid)), "SIGINT");
-  const result = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 15000))]);
+  const result = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 15000).unref())]);
   if (result === "timeout") { try { process.kill(-(/** @type {number} */ (child.pid)), "SIGKILL"); } catch { /* gone */ } }
   assert.deepEqual(result, { code: 7, signal: null }, "the launcher must not die of the signal");
   assert.ok(piRuns(f).includes("stub got SIGINT"));
@@ -234,7 +244,7 @@ test("Ctrl+C belongs to pi: the launcher survives it and reports pi's exit code"
 test("missing sandbox tools stop the launcher with the list and how to install them", () => {
   const f = fixture();
   // A PATH that has node and uname and nothing else: no ripgrep.
-  const bin = mkdtempSync(join(tmpdir(), "pion-launch-bin-"));
+  const bin = tempFolder("pion-launch-bin-");
   symlinkSync(process.execPath, join(bin, "node"));
   symlinkSync(spawnSync("sh", ["-c", "command -v uname"], { encoding: "utf8" }).stdout.trim(), join(bin, "uname"));
   const res = spawnSync("/bin/sh", [LAUNCHER], { cwd: f.repo, env: launcherEnv(f, { PATH: bin }), encoding: "utf8", timeout: 30000 });
@@ -247,7 +257,7 @@ test("missing sandbox tools stop the launcher with the list and how to install t
 
 test("a missing package or missing vendored dependencies are named, with the repair", () => {
   const f = fixture();
-  const empty = mkdtempSync(join(tmpdir(), "pion-launch-empty-"));
+  const empty = tempFolder("pion-launch-empty-");
   const noPackage = runLauncher(f, { PION_DIR: empty });
   assert.equal(noPackage.status, 1);
   assert.match(noPackage.stderr, /Pion package not found at .*install\.sh/s);

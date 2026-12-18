@@ -5,6 +5,15 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after } from 'node:test';
+
+/** A temporary folder removed after the test or suite that created it.
+ * @param {string} prefix */
+export function tempFolder(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 /** Whether a folder lies inside one of the sandbox's temp write folders. @param {string} dir */
 export function inTempWriteFolder(dir) {

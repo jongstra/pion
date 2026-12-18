@@ -1,8 +1,8 @@
 // Shared fixture for the launcher tests: a Pion package folder the launcher
 // accepts, with pi replaced by a stub. Not a test file itself.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectStatePath } from "../lib/paths.mjs";
@@ -34,7 +34,7 @@ if (process.env.PI_STUB_WAIT) {
 
 /** A pion package dir the launcher accepts, plus an empty project to run it in. */
 export function fixture() {
-  const pkg = mkdtempSync(join(tmpdir(), "pion-launch-pkg-"));
+  const pkg = tempFolder("pion-launch-pkg-");
   cpSync(join(CHECKOUT, "lib"), join(pkg, "lib"), { recursive: true });
   cpSync(join(CHECKOUT, "templates", "agent"), join(pkg, "templates", "agent"), { recursive: true });
   cpSync(join(CHECKOUT, "org-config.json"), join(pkg, "org-config.json"));
@@ -47,7 +47,7 @@ export function fixture() {
   const piDist = join(pkg, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
   mkdirSync(piDist, { recursive: true });
   writeFileSync(join(piDist, "cli.js"), STUB);
-  const repo = mkdtempSync(join(tmpdir(), "pion-launch-repo-"));
+  const repo = tempFolder("pion-launch-repo-");
   const log = join(repo, "pi-args.log");
   return { pkg, repo, log, agentHome: join(pkg, "agent-home") };
 }
