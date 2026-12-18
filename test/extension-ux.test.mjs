@@ -185,6 +185,23 @@ test("/context completions: subcommand menu and package stages stay non-blocking
   const install = await cmd.getArgumentCompletions("install ");
   assert.ok(install.length > 0, "catalog names complete after install");
   assert.match(install[0].value, /^install \S+$/);
+  const home = process.env.HOME, dir = join(agentDir, ".context/packages");
+  mkdirSync(dir, { recursive: true });
+  process.env.HOME = agentDir;
+  try {
+    for (const name of ["python__docs@old", "node__docs@main", ".downloading-react@1"]) {
+      writeFileSync(join(dir, name + ".db"), "");
+    }
+    const choices = await cmd.getArgumentCompletions("install ");
+    const labels = choices.map(item => item.label);
+    assert.ok(labels.includes("python") && labels.includes("react") && !labels.includes("node"));
+    assert.deepEqual((await cmd.getArgumentCompletions("remove ")).map(item => item.label).sort(),
+      ["node/docs@main", "python/docs@old"]);
+    await cmd.handler("install", { ui: {
+      select: (_, items) => { assert.deepEqual(items.map(item => item.split(" · ")[0]), labels); },
+      notify() {},
+    } });
+  } finally { process.env.HOME = home; }
 });
 
 // The secret guard is the highest-consequence code in Pion and only its pure

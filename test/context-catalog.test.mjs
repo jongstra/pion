@@ -1,15 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
-import { loadCatalog, resolveCatalog, selectDocPackages } from "../lib/context-catalog.mjs";
+import { loadCatalog, missingDocPackages, resolveCatalog, selectDocPackages } from "../lib/context-catalog.mjs";
 
 const PKG_ROOT = join(import.meta.dirname, "..");
 
 /** @param {string} content */
 function scratchCatalog(content) {
-  const root = mkdtempSync(join(tmpdir(), "pion-catalog-"));
+  const root = tempFolder("pion-catalog-");
   mkdirSync(join(root, "templates"));
   writeFileSync(join(root, "templates", "context-catalog.txt"), content);
   return root;
@@ -40,34 +40,34 @@ test("resolveCatalog matches canonical names and aliases case-insensitively", ()
 });
 
 test("loadCatalog returns [] for a missing file and skips malformed lines", () => {
-  assert.deepEqual(loadCatalog(mkdtempSync(join(tmpdir(), "pion-nocat-"))), []);
+  assert.deepEqual(loadCatalog(tempFolder("pion-nocat-")), []);
   const root = scratchCatalog("just some text without pipes\nname | only-two-fields\n");
   assert.deepEqual(loadCatalog(root), []);
 });
 
-test("the optional default doc set is a verbatim subset of the catalog", () => {
-  // context-packages.txt promises to stay a subset of context-catalog.txt —
-  // enforce it: every seed recipe must appear as some catalog entry's args,
-  // so /context install <name> can always refresh a seeded package.
-  const seedLines = readFileSync(join(PKG_ROOT, "templates", "context-packages.txt"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
-  const recipes = new Set(loadCatalog(PKG_ROOT).map((e) => e.args.join(" ")));
-  for (const line of seedLines) {
-    assert.ok(recipes.has(line), `seed entry not in catalog: ${line}`);
-  }
-  // Node.js ships in the default set — its API docs are among the most
-  // queried by coding agents.
-  assert.ok(
-    seedLines.some((l) => l.includes("--name node/docs")),
-    "node/docs missing from the default seed set",
-  );
+test("the installer and /context agree on pinned, unpinned and scoped packages", () => {
+  const entries = loadCatalog(scratchCatalog([
+    "python | Python | add https://example.org --name python/docs --tag main",
+    "react | React | install npm/react",
+    "scoped | Scoped | install npm/@team/lib@2",
+    "fixed | Fixed | install npm/fixed 3",
+    "git | Release | add https://example.org --name git/docs --tag v3.13.1",
+    "mono | Monorepo | add https://example.org --name mono/docs --tag @team/lib@2",
+    "label | Custom | add https://example.org --name label/docs --tag main --pkg-version 4",
+    "mirror | Mirror | install npm/mirror --server internal",
+  ].join("\n")));
+  const installed = ["python/docs@old", "react@18", "@team/lib@1", "fixed@30",
+    "git/docs@3.13.1", "mono/docs@2", "label/docs@4", "mirror@5"];
+  assert.deepEqual(missingDocPackages(entries, installed).map(e => e.names[0]), ["python", "scoped", "fixed"]);
+  assert.deepEqual(missingDocPackages(entries, [...installed, "python/docs@main", "@team/lib@2", "fixed@3"]), []);
 });
 
 test('installer doc selection resolves aliases, deduplicates and rejects unknown names', () => {
   assert.deepEqual(selectDocPackages(PKG_ROOT, 'none'), []);
-  assert.equal(selectDocPackages(PKG_ROOT, 'default').length, 7);
+  // Resolving the default bundle itself checks that every recipe is in the catalog.
+  const defaults = selectDocPackages(PKG_ROOT, 'default');
+  assert.equal(defaults.length, 7);
+  assert.ok(defaults.some(entry => entry.installName === 'node/docs'));
   assert.deepEqual(selectDocPackages(PKG_ROOT, 'py,python,JS').map(entry => entry.names[0]), ['python', 'node']);
   for (const names of ['pythno', '', 'node,', 'python; touch BAD']) {
     assert.throws(() => selectDocPackages(PKG_ROOT, names), /Unknown doc collection/);

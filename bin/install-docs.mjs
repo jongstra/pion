@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { selectDocPackages } from '../lib/context-catalog.mjs';
+import { missingDocPackages, selectDocPackages } from '../lib/context-catalog.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = join(root, 'node_modules/.bin/context');
@@ -17,13 +17,8 @@ async function installDocs() {
 
   const listed = spawnSync(context, ['list'], { encoding: 'utf8' });
   if (listed.error || listed.status !== 0) throw new Error('Could not list installed docs. Run pion-context list to diagnose, then retry.');
-  const installed = new Set(listed.stdout.split('\n').map(line => line.trim().split(/\s+/)[0]));
-  const missing = entries.filter(entry => {
-    const tag = entry.args.indexOf('--tag');
-    const version = tag !== -1 ? entry.args[tag + 1] : entry.args[0] === 'install' ? entry.args[2] : undefined;
-    return version ? !installed.has(`${entry.installName}@${version}`)
-      : ![...installed].some(name => name.startsWith(`${entry.installName}@`));
-  });
+  const installed = listed.stdout.split('\n').map(line => line.trim().split(/\s+/)[0]);
+  const missing = missingDocPackages(entries, installed);
   if (prompt) {
     if (!missing.length) return;
     console.log('Optional offline API docs help the agent look up library APIs. Downloads may take a few minutes.');

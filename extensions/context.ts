@@ -3,9 +3,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { loadCatalog, resolveCatalog } from "../lib/context-catalog.mjs";
+import { join } from "node:path";
+import { loadCatalog, missingDocPackages, resolveCatalog } from "../lib/context-catalog.mjs";
 
 // /context — passthrough to the VENDORED context CLI (never a PATH lookup).
 // It runs in the host pi process, outside the bash sandbox. That is deliberate
@@ -15,7 +14,7 @@ import { loadCatalog, resolveCatalog } from "../lib/context-catalog.mjs";
 // docs offline (~/.context is sandbox-readable, not writable); installs go
 // through this command or `pion-context` outside pion.
 
-const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const PKG_ROOT = join(import.meta.dirname, "..");
 const CONTEXT_BIN = join(PKG_ROOT, "node_modules", ".bin", "context");
 
 const REGISTRY_URL = "https://github.com/neuledge/context/tree/main/registry";
@@ -82,41 +81,27 @@ const SUBCOMMANDS = Object.keys(SUBCOMMAND_HELP);
 function installedPackages(): string[] {
   try {
     return readdirSync(join(homedir(), ".context", "packages"))
-      .filter((f) => f.endsWith(".db"))
-      .map((f) => f.slice(0, -3).replace("__", "/"));
+      .filter((f) => f.endsWith(".db") && !f.startsWith(".downloading-"))
+      .map((f) => f.slice(0, -3).replaceAll("__", "/"));
   } catch {
     return [];
   }
 }
 
-/**
- * Full "subcommand argument" completion items per subcommand: installed
- * packages for remove/query, not-yet-installed catalog entries for install.
- * add/search stay empty — free-form URLs / registry names we cannot
- * enumerate locally, and completions never do network lookups on keystrokes.
- */
-function comboItems(s: string): { value: string; label: string; description?: string }[] {
-  if (s === "remove" || s === "query") {
-    return installedPackages().map((p) => ({
-      value: `${s} ${p}`,
-      label: `${s} ${p}`,
-      description: s === "query" ? "→ then type your search topic" : undefined,
-    }));
+// Keep keystrokes local. The picker and completions offer the same recipes.
+const availableDocs = () => missingDocPackages(CATALOG, installedPackages());
+
+function packageChoices(sub: string): { label: string; description?: string }[] {
+  if (sub === "install") {
+    return availableDocs().map(({ names, blurb }) => ({ label: names[0], description: blurb }));
   }
-  if (s === "install") {
-    const installed = new Set(installedPackages().map((p) => p.replace(/@.*$/, "")));
-    return CATALOG.filter((e) => !installed.has(e.installName)).map((e) => ({
-      value: `install ${e.names[0]}`,
-      label: `install ${e.names[0]}`,
-      description: e.blurb,
+  if (sub === "remove" || sub === "query") {
+    return installedPackages().map(label => ({
+      label, description: sub === "query" ? "→ then type your search topic" : undefined,
     }));
   }
   return [];
 }
-
-// Tab-chaining between completion stages (command → subcommand → package)
-// lives in extensions/completion-chain.ts — it owns the editor component for
-// all of Pion.
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("context", {
@@ -124,12 +109,7 @@ export default function (pi: ExtensionAPI) {
       "Manage offline API docs the agent can read: /context install|add|remove|list|search|query …",
     getArgumentCompletions: (prefix: string) => {
       const [head = "", ...rest] = prefix.split(/\s+/);
-      // Clean two-stage flow: the popup lists subcommands (with blurbs);
-      // package names appear at the argument stage. pi's editor cannot
-      // reopen a popup after a Tab applies, so the stranded state after
-      // tab-completing a subcommand is handled by the HANDLER: Enter on a
-      // bare install/remove/query opens a native picker list instead.
-      if (rest.length === 0 && !prefix.endsWith(" ")) {
+      if (rest.length === 0) {
         return SUBCOMMANDS.filter((s) => s.startsWith(head)).map((s) => ({
           value: s === "list" ? s : s + " ",
           label: s,
@@ -140,9 +120,9 @@ export default function (pi: ExtensionAPI) {
       // install. Values carry the full "subcommand name" (the editor replaces
       // the whole argument prefix); labels show just the name.
       const argPrefix = rest.join(" ");
-      return comboItems(head)
-        .filter((i) => i.value.slice(head.length + 1).startsWith(argPrefix))
-        .map((i) => ({ ...i, label: i.value.slice(head.length + 1) }));
+      return packageChoices(head)
+        .filter(({ label }) => label.startsWith(argPrefix))
+        .map(item => ({ ...item, value: `${head} ${item.label}` }));
     },
     handler: async (args, ctx) => {
       let argv: string[];
@@ -174,8 +154,7 @@ export default function (pi: ExtensionAPI) {
       // where select resolves undefined) falls back to usage text. The
       // picked values feed argv so the normal run path below applies.
       if (sub === "install" && subArgs.length === 0) {
-        const installed = new Set(installedPackages().map((p) => p.replace(/@.*$/, "")));
-        const pool = CATALOG.filter((e) => !installed.has(e.installName));
+        const pool = availableDocs();
         if (pool.length === 0) {
           ctx.ui.notify(
             "Everything in the catalog is installed. Registry packages: " +
@@ -221,15 +200,8 @@ export default function (pi: ExtensionAPI) {
       // picker above, so rebuild the arg list rather than reusing argv.)
       // `search` is Pion's name for the CLI's `browse` verb.
       const cliSub = sub === "search" ? "browse" : sub;
-      let runArgs = [cliSub, ...subArgs];
-      let catalogResolved = false;
-      if (sub === "install") {
-        const entry = resolveCatalog(CATALOG, subArgs[0] ?? "");
-        if (entry) {
-          runArgs = entry.args;
-          catalogResolved = true;
-        }
-      }
+      const recipe = sub === "install" ? resolveCatalog(CATALOG, subArgs[0] ?? "") : undefined;
+      const runArgs = recipe?.args ?? [cliSub, ...subArgs];
       // Source builds can take minutes; announce start, then report the tail.
       ctx.ui.notify(
         `context ${runArgs.join(" ")}: running (installs may take a few minutes)…`,
@@ -238,9 +210,11 @@ export default function (pi: ExtensionAPI) {
       await new Promise<void>((resolve) => {
         const child = spawn(CONTEXT_BIN, runArgs, { stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
-        child.stdout.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-65536)));
-        child.stderr.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-65536)));
+        for (const stream of [child.stdout, child.stderr]) {
+          stream.setEncoding("utf8").on("data", chunk => { out = (out + chunk).slice(-65536); });
+        }
         child.on("close", (code) => {
+          if (child.pid === undefined) return; // The spawn error was already reported.
           let tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
           // A miss on its own is useless — answer the question the user
           // actually asked: is it in the catalog? already installed? and
@@ -248,7 +222,7 @@ export default function (pi: ExtensionAPI) {
           // name, so languages/tools usually miss there.)
           const missed =
             (cliSub === "browse" && /No packages found/i.test(out)) ||
-            (sub === "install" && code !== 0 && !catalogResolved);
+            (sub === "install" && code !== 0 && !recipe);
           if (missed) {
             const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
             const catalogHit = resolveCatalog(CATALOG, subArgs[0] ?? "");

@@ -13,8 +13,9 @@
 #       first with: context browse <ecosystem>/<lib>
 #   add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch|tag>
 #       built from a repo's docs folder: clones the repo, slow the first time.
-#       --tag is required (non-interactive install); the package installs as
-#       <name>@<tag>, which is the id `context query` needs.
+#       Use --tag for unattended installs. Context labels main as main,
+#       v1.2 as 1.2 and lib@1.2 as 1.2. Set --pkg-version to override the
+#       label. Run `context list` for the installed name@version.
 # No spaces inside values: lines are word-split.
 
 # Languages
