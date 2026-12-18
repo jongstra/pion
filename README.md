@@ -132,14 +132,10 @@ Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
    *Running*). If you have LM Studio's `lms` command, `pion` starts the server
    for you.
 
-Pion's default model is `sharp-spark-x2.6-4b`. Check the exact name LM Studio
-uses with `curl -s http://localhost:1234/v1/models`; if it differs, change
-`"defaultModel"` in `~/.pion/agent/settings.json` to match. You can always pick
-any downloaded model inside Pion with `/model`.
-
-> **Updating from an older Pion?** Your existing `~/.pion/agent/settings.json`
-> is never overwritten, so it still names the old default. Change
-> `"defaultModel"` there to `"sharp-spark-x2.6-4b"`.
+New installs default to `sharp-spark-x2.6-4b`. Updates keep your saved choice.
+If it's unavailable, Pion warns you and names the model it picked for this
+session. Open `/model`, highlight a model and press **Ctrl+S** to make it
+your default, or **Enter** to use it just for this session.
 
 ### Using your own LLM endpoint
 
@@ -171,7 +167,7 @@ Useful commands inside Pion:
 | Command | What it does |
 |---|---|
 | `/doctor` | check that everything is set up (model, sandbox, endpoints) |
-| `/model` | pick a model |
+| `/model` | pick a model with Enter or save it as the default with Ctrl+S |
 | `/mode` | show or change the network mode (below) |
 | `/context install python` | add offline docs the agent can look up |
 | `/project-add ../other` | work in a [second folder](#work-in-several-folders) too |

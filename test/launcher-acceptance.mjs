@@ -61,18 +61,20 @@ async function launch(settings, extraArgs = ['--no-session']) {
     cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let output = '';
-  child.stdout.on('data', d => output += d);
-  child.stderr.on('data', d => output += d);
+  let stdout = '', stderr = '';
+  child.stdout.on('data', d => stdout += d);
+  child.stderr.on('data', d => stderr += d);
   const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
   const code = await new Promise((res, rej) => { child.on('error', rej); child.on('close', res); });
   clearTimeout(timer);
-  return { code, output, sent: requests - before };
+  return { code, stdout, stderr, output: stdout + stderr, sent: requests - before };
 }
 try {
-  const ok = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] });
+  const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
+  const ok = await launch(settings);
   assert.equal(ok.code, 0, ok.output);
-  assert.match(ok.output, /PION_SMOKE_OK/);
+  assert.match(ok.stdout, /PION_SMOKE_OK/);
+  assert.doesNotMatch(ok.output, /Default model .* is unavailable/);
   assert.equal(ok.sent, 1);
   for (const marker of ['REPO_SYSTEM_PROMPT', 'REPO_PI_SKILL', 'REPO_AGENTS_SKILL']) {
     assert.ok(!lastRequest.includes(marker), `the repository configured pi: ${marker} reached the model`);
@@ -82,19 +84,18 @@ try {
   // A model outside the global enabledModels must never receive a prompt, even
   // when selected explicitly. This failed silently while the launcher ran pi's
   // bundled CLI, whose private ModelRuntime the preload never patched.
-  const denied = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['approved-only/**'] },
+  const denied = await launch({ ...settings, enabledModels: ['approved-only/**'] },
     ['--no-session', '--model', 'audit/fixture']);
   assert.equal(denied.sent, 0, `unapproved model received a request:\n${denied.output}`);
   assert.doesNotMatch(denied.output, /PION_SMOKE_OK/);
   // There is no switch that makes pi load the repository's own files.
-  const refused = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, ['--no-session', '--approve']);
+  const refused = await launch(settings, ['--no-session', '--approve']);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /--approve is not available/);
   assert.equal(refused.sent, 0);
   for (const tag of ['project', 'global']) assert.ok(!existsSync(`${mcpMarker}-${tag}`), `${tag} MCP server was started`);
   // A link in the repository must not carry a file the agent may not read to
   // the model: not as AGENTS.md or CLAUDE.md, and not as an @file argument.
-  const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   // Not in /tmp: a link there is allowed, as commands may read and write it.
   far = mkdtempSync(join(tempOutsideWriteFolders(), 'pion-launch-far-'));
   const secret = join(fixture, '.ssh', 'id_fixture'), elsewhere = join(far, 'elsewhere.txt');
@@ -118,9 +119,23 @@ try {
   symlinkSync('AGENTS.md', join(repo, 'alias.md'));
   const own = await launch(settings, ['--no-session', '@alias.md']);
   assert.equal(own.sent, 1, own.output);
-  // A saved session: the repository's settings file must not decide where it goes.
-  const saved = await launch({ defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] }, []);
+  // Only an automatic fallback warrants a warning. Keep it out of piped replies.
+  const stale = { ...settings, defaultModel: 'retired' };
+  for (const [flag, value, warns] of [
+    ['--model', 'audit/fixture', false],
+    ['--models', 'audit/*', false],
+    ['--models', 'audit/retired', true], // no match, so pi falls back automatically
+  ]) {
+    const run = await launch(stale, ['--no-session', flag, value]);
+    assert.equal(run.code, 0, run.output);
+    assert.equal(run.output.includes('Default model audit/retired is unavailable'), warns, run.output);
+  }
+  const saved = await launch(stale, []);
   assert.equal(saved.code, 0, saved.output);
+  assert.match(saved.stderr, /Default model audit\/retired is unavailable\. Using audit\/fixture/);
+  assert.doesNotMatch(saved.stdout, /Default model/);
+  assert.match(saved.stdout, /PION_SMOKE_OK/);
+  // The repository's settings file must not decide where the session goes.
   assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
   assert.ok(readdirSync(join(agent, 'sessions'), { recursive: true }).some(name => String(name).endsWith('.jsonl')),
     `the transcript is not in Pion's config home:\n${saved.output}`);

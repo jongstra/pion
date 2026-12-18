@@ -49,9 +49,9 @@ const tui = { requestRender: () => {} };
 const themeStub = new Proxy({ borderColor: "" }, { get: (t, k) => t[k] ?? ((s) => s) });
 
 /** Run an extension's session_start handlers against a stub ctx. */
-async function sessionStart(extension, ui) {
+async function sessionStart(extension, ui, context = {}, reason = "startup") {
   for (const h of extension.handlers.get("session_start") ?? []) {
-    await h({ type: "session_start", reason: "startup" }, { cwd, ui });
+    await h({ type: "session_start", reason }, { cwd, ui, ...context });
   }
 }
 
@@ -397,6 +397,29 @@ test("guard: a refused prompt blocks and is not remembered as an allowance", asy
   assert.equal((await fireToolCall("read", { path: "~/.pion-test/secrets.pem" }, ui))?.block, true);
   assert.equal((await fireToolCall("read", { path: "~/.pion-test/secrets.pem" }, ui))?.block, true);
   assert.equal(asked, 2, "a refusal must be asked again, not cached as denial-forever");
+});
+
+test("provider: a fresh session names the actual fallback and the picker's save shortcut", async t => {
+  const settings = join(agentDir, "settings.json"), keys = join(agentDir, "keybindings.json");
+  t.after(() => { rmSync(settings, { force: true }); rmSync(keys, { force: true }); });
+  writeFileSync(settings, JSON.stringify({ defaultProvider: "old", defaultModel: "org/q:6" }));
+  const notices = [];
+  const ui = { notify: (text, level) => notices.push({ text, level }) };
+  const start = (model, reason = "startup", messages = []) => sessionStart(ext("provider.ts"), ui, {
+    hasUI: true, model, sessionManager: { buildSessionProjection: () => ({ messages }) },
+  }, reason);
+  const fallback = { provider: "other", id: "org/q:6" };
+  await start(fallback, "resume");
+  await start(fallback, "startup", [{ role: "user" }]);
+  assert.deepEqual(notices, []);
+  await start(fallback);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].level, "warning");
+  assert.match(notices[0].text, /old\/org\/q:6.*other\/org\/q:6.*\/model.*Ctrl\+S/s);
+  writeFileSync(keys, JSON.stringify({ "app.models.save": "ctrl+y" }));
+  const { Agent } = await import("@earendil-works/pi-agent-core");
+  await start(new Agent({ streamFn: () => {} }).state.model, "new");
+  assert.match(notices.at(-1).text, /No model is available.*\/doctor.*Ctrl\+Y/s);
 });
 
 // Provider registration has now broken silently twice on a pi bump: the

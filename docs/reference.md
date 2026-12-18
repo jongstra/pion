@@ -349,6 +349,15 @@ One entry per provider in `models.json`:
 
 ### Default model and curation (`settings.json`)
 
+Open `/model` in Pion and highlight a model. **Enter** selects it for this
+session. **Ctrl+S** selects it and saves it for future sessions. The picker
+shows your shortcut if you changed it.
+
+If a new session can't use your default, Pion names the default and the
+model it selected instead. Your saved choice stays in place. In print mode
+the warning goes to standard error so it stays out of the reply. Use
+`/doctor` to check which endpoints responded.
+
 ```json
 {
   "defaultProvider": "lmstudio",
@@ -368,9 +377,8 @@ One entry per provider in `models.json`:
 - **`defaultProvider` and `defaultModel`** choose the model at start. pi needs
   both. `defaultModel` is the bare model id, without the `lmstudio/` prefix,
   as `pion --list-models` shows it. For LM Studio that is the model's **API
-  Model Identifier** (in its server panel, or `lms ps`). The model must be
-  loaded, or loadable on demand, with the server running; otherwise Pion picks
-  another allowed model or reports that none is available.
+  Model Identifier** (in its server panel, or `lms ps`). The server must
+  be running with the model loaded or available on demand.
 - **`enabledModels`** lists, as patterns, the models sessions may use. A
   pattern is matched without regard to case against `provider/id` and against
   the bare id. A pattern that begins with one of your providers (`org/**`)

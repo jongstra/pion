@@ -1,9 +1,13 @@
+import { join } from "node:path";
+import { shown } from "../lib/display.mjs";
 import { providerStatus } from "../lib/provider-state.mjs";
+import { readJson } from "../lib/settings.mjs";
+import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { resolveConfigValue } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/resolve-config-value.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, parseArgs, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
-import { mergeContextWindows, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
+import { mergeContextWindows, nativeModelsUrl, parseModelList, selectedModel } from "../lib/provider-models.mjs";
 
 type Endpoint = ReturnType<typeof loadEndpoints>[number];
 type DiscoveredModel = ReturnType<typeof parseModelList>[number];
@@ -83,6 +87,29 @@ async function discoverModels(baseUrl: string, key: string | undefined) {
 }
 
 export default async function (pi: ExtensionAPI) {
+  // Let pi choose the model. Only a fresh session using the saved default
+  // can fall back silently. Pi reports failures to restore a session itself.
+  pi.on("session_start", ({ reason }, ctx) => {
+    if (reason !== "startup" && reason !== "new") return;
+    const { defaultProvider, defaultModel } = readJson(join(getAgentDir(), "settings.json"), {}) ?? {};
+    if (typeof defaultProvider !== "string" || !defaultProvider || typeof defaultModel !== "string" || !defaultModel) return;
+    const active = selectedModel(ctx.model);
+    if (active?.provider === defaultProvider && active.id === defaultModel) return;
+    const args = parseArgs(process.argv.slice(2));
+    if (args.model || (args.models && ctx.scopedModels.length) || ctx.sessionManager.buildSessionProjection().messages.length) return;
+
+    const fallback = active
+      ? `Using ${shown(active.provider)}/${shown(active.id)} for this session.`
+      : "No model is available. Run /doctor to check the endpoints.";
+    const key = KeybindingsManager.create().getKeys("app.models.save")[0]?.replace(/\b\w/g, c => c.toUpperCase());
+    const hint = key
+      ? `Open /model, highlight a model and press ${shown(key)} to save it as the default.`
+      : "Set defaultProvider and defaultModel in your Pion settings.json.";
+    const warning = `Default model ${shown(defaultProvider)}/${shown(defaultModel)} is unavailable. ${fallback}\n${hint}`;
+    if (ctx.hasUI) ctx.ui.notify(warning, "warning");
+    else console.error(`Warning: ${warning}`);
+  });
+
   // Endpoints come from ~/.pion/agent/models.json — one provider per baseUrl.
   // Models are discovered per endpoint (pi has no native discovery). Keys come
   // from auth.json under the matching provider id, or a <ID>_API_KEY env var.
