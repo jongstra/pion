@@ -115,7 +115,7 @@ Profiles
   A grant is never saved into one that does not parse (`lib/exceptions.mjs`).
 - `reconcileSandbox` is monotonic: deny lists never shrink. Two exceptions:
   `retractedDomains` and superseded Pion runtime roots.
-- `~/.context` is agent-readable, never writable. `~/.pion/agent` is neither.
+- `~/.context/packages` is read-only. `~/.context/auth.json` and `~/.pion/agent` are private.
 - Default write roots are the project and the temp folders, nothing in the
   home folder. A cache folder is a grant, offered after a command fails on
   one (`lib/cache-offer.mjs`): one folder below the cache root, never a file.

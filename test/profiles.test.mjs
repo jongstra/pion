@@ -313,7 +313,7 @@ test("plain pi's folder and ~/Library are no longer no-prompt read roots, also i
 test("tokens for git hosting, data tools, databases and password stores are denied; package settings ask first", () => {
   const fs = baseProfile("closed", org).filesystem;
   for (const path of ["~/.cache/huggingface/token", "~/.cache/huggingface/stored_tokens", "~/.huggingface",
-    "~/.config/glab-cli", "~/.config/git/credentials", "~/.config/github-copilot",
+    "~/.config/glab-cli", "~/.config/git/credentials", "~/.config/github-copilot", "~/.context/auth.json",
     "~/.kaggle", "~/.config/kaggle", "~/.config/rclone", "~/.databrickscfg",
     "~/.pgpass", "~/.my.cnf", "~/.psql_history", "~/.mysql_history",
     "~/.password-store", "~/.local/share/keyrings", "~/.config/containers/auth.json",

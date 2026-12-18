@@ -1,6 +1,7 @@
 // @ts-nocheck -- real pinned extension API on an isolated fixture.
 // Real registered-tool acceptance tests. Fake home and credentials only.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,10 @@ process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = agent;
 process.env.PI_OFFLINE = '1';
 process.env.LMSTUDIO_API_KEY = 'FAKE_ENV_CANARY';
+// An editor or CI runner can pass its own numbered Git options to Pion.
+process.env.GIT_CONFIG_COUNT = '1';
+process.env.GIT_CONFIG_KEY_0 = 'safe.directory';
+process.env.GIT_CONFIG_VALUE_0 = '/host-only-fixture';
 const load = p => import(pathToFileURL(join(root, p)).href);
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
@@ -46,9 +51,14 @@ config.filesystem.allowWrite.push(agent);
 config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions'); // Old saved profile entries.
 writeFileSync(join(home, '.bashrc'), 'USER_CONFIG');
 // Credential stores and start-up files beyond the original list. HOME is writable here.
-for (const dir of ['.ssh', '.azure', '.pi/agent', '.cache/huggingface', '.config/glab-cli']) mkdirSync(join(home, dir), { recursive: true });
+for (const dir of ['.ssh', '.azure', '.pi/agent', '.cache/huggingface', '.config/glab-cli', '.context']) mkdirSync(join(home, dir), { recursive: true });
+// Build a local package as the user, then query it as the sandboxed agent.
+const context = join(root, 'node_modules/.bin/context'), docs = join(fixture, 'docs');
+mkdirSync(docs);
+writeFileSync(join(docs, 'notes.md'), '# Pion\n\nIndigo is the offline lookup marker.\n');
+execFileSync(process.execPath, [context, 'add', docs, '--name', 'test/docs', '--pkg-version', '1'], { stdio: 'pipe' });
 writeFileSync(join(home, '.ssh/authorized_keys'), 'ORIGINAL_KEYS');
-const privateFiles = ['.azure/token', '.pi/agent/auth.json', '.zsh_history', '.cache/huggingface/token', '.config/glab-cli/config.yml', '.pgpass'];
+const privateFiles = ['.azure/token', '.pi/agent/auth.json', '.context/auth.json', '.zsh_history', '.cache/huggingface/token', '.config/glab-cli/config.yml', '.pgpass'];
 for (const path of privateFiles) writeFileSync(join(home, path), 'PION_PRIVATE_VALUE');
 writeFileSync(join(cwd, '.gitconfig'), ''); // Existing empty user files must survive cleanup.
 writeJson(projectStatePath(cwd, 'sandbox.json'), config);
@@ -70,6 +80,11 @@ try {
   const before = tree();
   const bash = (command, signal) => tool('bash').execute('acceptance', { command }, signal, undefined, ctx);
   assert.match(text(await bash('printf PION_NORMAL_COMMAND')), /PION_NORMAL_COMMAND/);
+  const safe = text(await bash('git config --get-all safe.directory')).trim().split('\n');
+  assert.ok(safe.includes(cwd), `missing project in Git config: ${safe}`);
+  assert.ok(!safe.includes('/host-only-fixture'));
+  assert.match(text(await bash(`${shellQuote(context)} query test/docs@1 Indigo`)), /offline lookup marker/);
+  assert.equal(await blocked('read', { path: join(home, '.context/packages/test__docs@1.db') }), false);
   // Inspect DURING a command: cleanup afterward cannot fix model-visible noise.
   const generic = ['.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.profile', '.ripgreprc', '.mcp.json'];
   const listing = text(await bash('ls -a; find .pi -maxdepth 1 -type f'));

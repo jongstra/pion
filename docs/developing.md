@@ -240,9 +240,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   design: only the human can type them; the agent cannot invoke registered
   commands. The sandbox constrains the agent, not the user. Never expose a
   host-process code path to agent-controllable input.
-- **`~/.context` is agent-readable but never writable**: a writable doc
-  store would let generated content poison what future sessions read as
-  trusted documentation.
+- **Keep the offline doc store read-only.** Commands need `~/.context/packages`
+  for offline queries. Keep `~/.context/auth.json` in `CREDENTIAL_PATHS` so
+  site cookies and tokens stay private.
 - **Profile input is untrusted, including the user's own edits.** Every list
   in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
   Users hand-edit `~/.pion/agent/sandbox.json`, and reconcile is the FIRST
@@ -482,6 +482,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   home becomes an unreadable placeholder and git aborts on it, so
   `agentEnvironment` sets `GIT_CONFIG_GLOBAL` to the global config that exists
   (or `/dev/null`); the project/repo root also goes in `git.safeDirectories`.
+  The child does not inherit numbered Git settings. Deny `GIT_CONFIG_COUNT`
+  in the runtime config too, or the wrapper starts numbering after the host's
+  entries and Git fails with `missing config key GIT_CONFIG_KEY_0`.
 - **A denied file must not break the tool that owns it.** Same shape as the
   git case above: the Hugging Face library catches only "file not found" when
   it reads its token, so a denied `~/.cache/huggingface/token` raised

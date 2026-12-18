@@ -1081,8 +1081,9 @@ Three routes, the easiest first.
    kubernetes/website). Sites that publish `llms.txt` work too:
    `/context add https://example-docs.dev`.
 
-Doc packages land in `~/.context` and are available in every project and
-session. You can also commit them to a repository, so teammates get the docs
+Doc packages land in `~/.context/packages` and are available in every project and
+session. Pion blocks agent access to the site credentials in `~/.context/auth.json`.
+You can also commit doc packages to a repository, so teammates get the docs
 without indexing. For a docs mirror, `context` supports per-server config
 (`--server`); see its documentation.
 
@@ -1187,7 +1188,7 @@ and `.env.*` files, and these credential stores:
 |---|---|
 | Keys and cloud | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `~/.azure`, `~/.config/op`, `~/.vault-token`, `~/.terraform.d/credentials.tfrc.json` |
 | Git and registries | `~/.git-credentials`, `~/.config/git/credentials`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/github-copilot`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.gem/credentials`, `~/.config/containers/auth.json` |
-| Data tools | `~/.cache/huggingface/token`, `~/.cache/huggingface/stored_tokens`, `~/.huggingface`, `~/.kaggle`, `~/.config/kaggle`, `~/.config/rclone`, `~/.databrickscfg`, `~/.s3cfg`, `~/.boto`, `~/.pulumi/credentials.json`, sops' age keys (`~/.config/sops`) |
+| Data tools | `~/.context/auth.json`, `~/.cache/huggingface/token`, `~/.cache/huggingface/stored_tokens`, `~/.huggingface`, `~/.kaggle`, `~/.config/kaggle`, `~/.config/rclone`, `~/.databrickscfg`, `~/.s3cfg`, `~/.boto`, `~/.pulumi/credentials.json`, sops' age keys (`~/.config/sops`) |
 | Databases | `~/.pgpass`, `~/.my.cnf`, `~/.psql_history`, `~/.mysql_history` |
 | Password stores | `~/.password-store`, `~/.local/share/keyrings`, and 1Password's folders (`~/.1password`, `~/.op`, its app data on macOS) |
 | Shell history | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history`, `~/.python_history`, `~/.history` |
