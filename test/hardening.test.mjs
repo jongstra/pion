@@ -186,31 +186,36 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
 
 // The preload is what makes the security extensions mandatory. A manifest that
 // drops one, or loads the sandbox before the mode it reads, must stop pi.
-test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', () => {
+test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', async () => {
   const pkg = join(dir, 'tampered');
   cpSync(join(root, 'lib'), join(pkg, 'lib'), { recursive: true });
   cpSync(join(root, 'extensions'), join(pkg, 'extensions'), { recursive: true });
   symlinkSync(join(root, 'node_modules'), join(pkg, 'node_modules'));
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const listed = manifest.pi.extensions;
-  const run = extensions => {
-    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ ...manifest, pi: { ...manifest.pi, extensions } }));
-    return spawnSync(process.execPath, ['--import', join(pkg, 'lib/runtime.mjs'), '-e', '0'], { encoding: 'utf8' });
-  };
-  const dropped = run(listed.filter(entry => entry !== './extensions/guard.ts'));
+  const { checkExtensionManifest } = await import(pathToFileURL(join(pkg, 'lib/extension-check.mjs')).href);
+  const write = extensions => writeFileSync(join(pkg, 'package.json'), JSON.stringify({ pi: { extensions } }));
+
+  // Exercise the real preload once. Check the other malformed manifests in process.
+  write(listed.filter(path => path !== './extensions/files.ts'));
+  const dropped = spawnSync(process.execPath, ['--import', join(pkg, 'lib/runtime.mjs'), '-e', '0'], { encoding: 'utf8' });
   assert.notEqual(dropped.status, 0);
-  assert.match(dropped.stderr, /mandatory extension guard is missing/);
+  assert.match(dropped.stderr, /mandatory extension files is missing/);
 
-  const reordered = [...listed];
-  const mode = reordered.indexOf('./extensions/mode.ts'), sandbox = reordered.indexOf('./extensions/sandbox.ts');
-  [reordered[mode], reordered[sandbox]] = [reordered[sandbox], reordered[mode]];
-  const wrongOrder = run(reordered);
-  assert.notEqual(wrongOrder.status, 0);
-  assert.match(wrongOrder.stderr, /extension order is invalid/);
+  write(listed.filter(path => path !== './extensions/guard.ts'));
+  assert.throws(checkExtensionManifest, /mandatory extension guard is missing/);
+  write([...listed, './extensions/extra.ts']);
+  assert.throws(checkExtensionManifest, /extension order is invalid/);
+  const reversed = [...listed];
+  const read = listed.indexOf('./extensions/read-guard.ts'), edit = listed.indexOf('./extensions/write-guard.ts');
+  [reversed[read], reversed[edit]] = [reversed[edit], reversed[read]];
+  write(reversed);
+  assert.throws(checkExtensionManifest, /extension order is invalid/);
 
-  // Listed but not on disk is missing too.
+  write(listed);
+  checkExtensionManifest();
   rmSync(join(pkg, 'extensions/sandbox.ts'));
-  assert.match(run(listed).stderr, /mandatory extension sandbox is missing/);
+  assert.throws(checkExtensionManifest, /mandatory extension sandbox is missing/);
 });
 
 test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {

@@ -140,11 +140,11 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 
 ## Architecture invariants (do not break)
 
-- **Extension order in `package.json` `pi.extensions`**: `mode.ts` must come
-  before `extensions/sandbox.ts` (last). session_start handlers run
-  sequentially in that order; mode.ts materializes the project `sandbox.json` which
-  Pion then reads. Verified empirically: see test/extension-ux.test.mjs
-  for the harness pattern.
+- **Required extensions.** The installer and preload both call
+  `checkExtensionManifest` in `lib/extension-check.mjs`. Keep `files.ts`
+  mandatory so pi cannot fall back to opening files on the host. The
+  `session_start` handlers run in manifest order. `mode.ts` writes the
+  project profile before `sandbox.ts` reads it last.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
