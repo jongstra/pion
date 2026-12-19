@@ -205,6 +205,16 @@ only the project, your tools and the folders you allow. Pion asks when a
 command, or its error, names another folder.
 Details: [what commands may read](docs/reference.md#what-commands-may-read).
 
+### Delegate a task
+
+Ask Pion in plain language. For example, “Use two read-only subagents to
+trace the login flow and check its tests.” Or try “Use a work subagent to
+fix the typo in the CLI help and run its tests.”
+
+[Subagents](docs/reference.md#subagents) use your active model and the same
+sandbox. Up to three read-only tasks can run in parallel. A work task runs
+alone and can change files in your working tree.
+
 ### Work in several folders
 
 Start Pion in one project and add others, inside Pion:

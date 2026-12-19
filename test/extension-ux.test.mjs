@@ -346,6 +346,47 @@ test("guard: fails closed when there is no UI to ask", async () => {
   assert.match(res.reason, /access is refused/, "a UI-less mode must refuse, never silently allow");
 });
 
+test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
+  const { sandboxState } = await import("../lib/sandbox-state.mjs");
+  const ready = sandboxState.ready;
+  t.after(() => { sandboxState.ready = ready; });
+  sandboxState.ready = true;
+  const provider = { timeoutMs: 10800000, maxRetries: 0, maxRetryDelayMs: 10000 };
+  t.mock.method(result.runtime, "getActiveTools", () => ["read", "bash"]);
+  t.mock.method(result.runtime, "getSettings", () => ({ retry: { provider } }));
+  const usage = t.mock.method(result.runtime, "appendUsage", () => {});
+  const guard = ext("read-guard.ts").handlers.get("tool_result")[0];
+  const tool = ext("subagent.ts").tools.get("subagent").definition;
+  const calls = ["read", "bash"].map(name => ({ type: "toolCall", name, id: name, arguments: {} }));
+  const replies = [{ stopReason: "toolUse", content: calls, usage: { totalTokens: 500 } }, { stopReason: "error" }];
+  const file = "x".repeat(50000), requests = [];
+  const ctx = {
+    cwd, model: { contextWindow: 32768, maxTokens: 4096 }, tools: calls,
+    sessionManager: { buildSessionProjection: () => ({ messages: [] }) },
+    getContextUsage: () => ({ tokens: 32768, contextWindow: 32768 }), ui: { notify() {} },
+    modelRegistry: { streamSimple(_model, { messages }, options) {
+      requests.push({ messages: messages.slice(), options });
+      return { result: () => replies.shift() };
+    } },
+    async executeTool(toolName) {
+      const event = { toolName, isError: toolName === "bash", content: [{ type: "text", text: file }] };
+      return { result: await guard(event, ctx) ?? event, isError: event.isError };
+    },
+  };
+  const run = signal => tool.execute("outer", { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
+  const failed = await run();
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /partial changes/);
+  assert.equal(usage.mock.callCount(), 2);
+  for (const [key, value] of Object.entries(provider)) assert.equal(requests[0].options[key], value);
+  const reads = requests[1].messages.slice(-2).map(m => m.content[0].text);
+  assert.equal(reads[0].length, file.length);
+  assert.match(reads[1], /tool failed, output trimmed/);
+  assert.equal(requests[1].messages.at(-1).isError, true);
+  await assert.rejects(run(AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(requests.length, 2);
+});
+
 test("guard: a session allowance covers one tool only, never a second one", async () => {
   const asked = [];
   const ui = { confirm: async (t) => (asked.push(t), true) };

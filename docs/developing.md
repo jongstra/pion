@@ -145,6 +145,11 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   mandatory so pi cannot fall back to opening files on the host. The
   `session_start` handlers run in manifest order. `mode.ts` writes the
   project profile before `sandbox.ts` reads it last.
+- **Subagents stay in the session.** Use the active model through
+  `ctx.modelRegistry` and dispatch only active, allowed tools through
+  `ctx.executeTool`. This keeps model authorization, tool hooks and the
+  sandbox in force. The overwrite guard sees only the worker's completed
+  turns. A read and a write issued together cannot authorize each other.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.

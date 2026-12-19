@@ -7,7 +7,7 @@ skills, the security model, and developing Pion. New here? Start with the
 **Contents:** [Platform notes](#platform-notes) · [Install details](#install-details) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
-[Permissions](#permissions) ·
+[Permissions](#permissions) · [Subagents](#subagents) ·
 [Offline docs](#offline-documentation-lookup) · [Skills](#adding-skills) ·
 [Threat model](#what-the-sandbox-does-and-does-not-protect-against) ·
 [Uninstall](#uninstall) · [Developing](#developing-pion) · [Built on](#built-on)
@@ -995,6 +995,28 @@ The first two are tool-level, adapted from
   it, it reads only the start and end of a very long reply, and it never
   rewrites what the model said. When it declines, typing "continue" still
   works, exactly as before.
+
+## Subagents
+
+Pion can call the `subagent` tool when you ask it to delegate. Each worker
+gets a task, the working directory and the current project instructions.
+It starts with a fresh conversation, so include any relevant decisions or
+file names in the task. The parent receives the reports in task order.
+
+| Mode | Tasks per call | Tools |
+|---|---|---|
+| `read` (default) | 1–3 in parallel | `read`, `grep`, `find`, `ls` |
+| `work` | 1 | the read tools plus `edit`, `write`, `bash` |
+
+Workers use the active model, session permissions and sandbox. Tools you
+disabled stay disabled. Workers cannot delegate further. A worker must
+read a file itself for the [overwrite guard](#guardrails-against-agent-mistakes)
+to count the read. Edits take effect in the same working tree and remain
+there if you cancel or the task fails.
+
+Each worker can make up to 12 model requests and 32 tool calls. The extra
+requests count towards usage, and a local model server may queue parallel
+requests. Start with `pion --exclude-tools subagent` to disable delegation.
 
 ## Offline documentation lookup
 

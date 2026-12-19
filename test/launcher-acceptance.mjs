@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -31,21 +31,29 @@ for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skil
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
+let respond = () => 'PION_SMOKE_OK';
+const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', chunk => { body += chunk; });
-  if (req.url === '/v1/chat/completions') req.on('end', () => { lastRequest = body; });
   if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
   } else if (req.url === '/v1/chat/completions') {
-    requests++;
-    res.setHeader('Content-Type', 'text/event-stream');
-    for (const data of [
-      { choices: [{ index: 0, delta: { role: 'assistant', content: 'PION_SMOKE_OK' }, finish_reason: null }] },
-      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
-    ]) res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', ...data })}\n\n`);
-    res.end('data: [DONE]\n\n');
+    req.on('end', () => {
+      requests++;
+      lastRequest = body;
+      const answer = respond(JSON.parse(body));
+      const delta = Array.isArray(answer)
+        ? { tool_calls: answer.map((tool, index) => ({ index, id: `call_${requests}_${index}`, ...tool })) }
+        : { content: answer };
+      res.setHeader('Content-Type', 'text/event-stream');
+      for (const data of [
+        { choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
+      ]) res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', ...data })}\n\n`);
+      res.end('data: [DONE]\n\n');
+    });
   } else { res.writeHead(404); res.end('{}'); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -139,6 +147,60 @@ try {
   assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
   assert.ok(readdirSync(join(agent, 'sessions'), { recursive: true }).some(name => String(name).endsWith('.jsonl')),
     `the transcript is not in Pion's config home:\n${saved.output}`);
+
+  // Launch real subagents. The parent already knows the file, the worker doesn't.
+  const path = 'example.txt', read = call('read', { path }), other = 'other.txt';
+  writeFileSync(join(repo, path), 'ORIGINAL');
+  writeFileSync(join(repo, other), 'Other');
+  const script = [
+    [read],
+    // Some model servers omit the call ID. The worker must still have its own history.
+    [{ ...call('subagent', { mode: 'work', tasks: ['Change example'] }), id: undefined }],
+    [call('read', { path: other }), call('write', { path, content: 'Updated' })],
+    // The first write is now allowed by the refusal, the second by the worker's read.
+    [call('write', { path, content: 'Updated' }), call('write', { path: other, content: 'Also updated' })],
+    [call('edit', { path, edits: [{ oldText: 'Updated', newText: 'Changed' }] })],
+    [call('bash', { command: 'cat example.txt' }), call('read', { path: secret })],
+    'WORK_COMPLETE',
+    'DONE',
+  ];
+  const turns = [];
+  respond = request => { turns.push(request); return script.shift() ?? 'UNEXPECTED'; };
+  const delegated = await launch(settings);
+  assert.equal(delegated.code, 0, delegated.output);
+  assert.equal(turns.length, 8, delegated.output + JSON.stringify(turns.at(-1)?.messages.slice(-2)));
+  const names = request => request.tools.map(t => t.function.name).sort();
+  assert.deepEqual(names(turns[2]), ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'write']);
+  const worker = JSON.stringify(turns[2].messages);
+  assert.match(worker, /REPO_AGENTS_MD/);
+  assert.doesNotMatch(worker, /ORIGINAL|Reply with the smoke marker/);
+  assert.match(turns[3].messages.at(-1).content, /already exists/);
+  assert.equal(readFileSync(join(repo, path), 'utf8'), 'Changed');
+  assert.equal(readFileSync(join(repo, other), 'utf8'), 'Also updated');
+  assert.match(turns[6].messages.at(-2).content, /Changed/);
+  assert.doesNotMatch(JSON.stringify(turns), /LINKED_CANARY/);
+  assert.match(turns[7].messages.at(-1).content, /WORK_COMPLETE/);
+
+  // Only the active read tools are offered. A worker cannot call a hidden
+  // tool, even if the server sends a structured call for one anyway.
+  const workers = [];
+  respond = request => {
+    if (names(request).includes('subagent')) return request.messages.at(-1).role === 'tool'
+      ? 'DONE' : [call('subagent', { tasks: ['Inspect', 'Try writing', 'Try delegating'] })];
+    workers.push(request);
+    switch (request.messages.at(-1).content) {
+      case 'Inspect': return [read];
+      case 'Try writing': return [call('bash', { command: 'touch forbidden' })];
+      case 'Try delegating': return [call('subagent', { tasks: ['Again'] })];
+      default: return 'FOUND_' + request.messages.at(-1).content;
+    }
+  };
+  const batch = await launch(settings, ['--no-session', '--exclude-tools', 'grep']);
+  assert.equal(batch.code, 0, batch.output);
+  assert.equal(workers.length, 4, batch.output);
+  for (const worker of workers) assert.deepEqual(names(worker), ['find', 'ls', 'read']);
+  assert.ok(!existsSync(join(repo, 'forbidden')));
+  assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: Failed.*Task 3: Failed/s);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
 } finally {
   server.closeAllConnections();

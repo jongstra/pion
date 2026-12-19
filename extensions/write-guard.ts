@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { readRealFile, statRealFile } from '../lib/paths.mjs';
+import { subagentHistory } from '../lib/subagent.mjs';
 import { fileVersion, seenContents, toldOf, writeKey, writeRefusal } from '../lib/write-guard.mjs';
 
 // A whole-file write to a file that is there goes through when the model has
@@ -29,7 +30,9 @@ export default function (pi: ExtensionAPI) {
       if (writeKey(path, ctx.cwd) !== path) return { block: true, reason: `Pion: write refused: "${path}" is no longer where it was checked. Try again.` };
       if (!existsSync(path)) return;
       const same = (other: string) => { try { return writeKey(other, ctx.cwd) === path; } catch { return false; } };
-      const messages = ctx.sessionManager.buildSessionProjection().messages;
+      // Some providers omit call IDs, so pi can omit parentToolCallId even for a worker.
+      const messages = subagentHistory.getStore() ??
+        (event.parentToolCallId === undefined ? ctx.sessionManager.buildSessionProjection().messages : []);
       // These reads are outside the sandbox, of a path the model chose, and only
       // ever of as many bytes as the model already has: exactly the size of a
       // content it has seen, and only to compare with it.

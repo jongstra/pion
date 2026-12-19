@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { buildSystemPrompt, buildSystemPromptSections, diffSystemPromptSections, normalizeBuildSystemPromptOptions } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js';
 import { getCurrentSystemMessage } from '../node_modules/@earendil-works/pi-ai/dist/utils/transcript.js';
 import { getSystemMessageText } from '../node_modules/@earendil-works/pi-ai/dist/utils/text.js';
-import { instructionsReminder, instructionsUpdate, promptSections, takesLaterPrompt } from '../lib/project-instructions.mjs';
+import { instructionsReminder, instructionsUpdate, projectInstructions, promptSections, takesLaterPrompt } from '../lib/project-instructions.mjs';
 
 const file = (/** @type {string} */ content, path = '/project/AGENTS.md') => ({ path, content });
 const A = [file('Use tabs.')], B = [file('Use spaces.')], C = [file('Use spaces.'), file('Ask first.', '/project/sub/CLAUDE.md')];
@@ -49,6 +49,7 @@ test('changed instructions leave the prompt as it was and reach the agent in a m
   assert.match(before, /Use tabs\./);
   assert.match(changed.message?.content ?? '', /^<project_instructions_update>\nThe project's instructions were changed after this conversation began\. The ones below replace the project instructions in your system prompt\.\n\n<project_instructions path="\/project\/AGENTS\.md">\nUse spaces\.\n<\/project_instructions>\n<\/project_instructions_update>$/);
   assert.equal(changed.message?.display, false);
+  assert.equal(projectInstructions(conversation), changed.message?.content);
   assert.deepEqual(changed.apart?.files, B);
   assert.equal(changed.notice, 'The project\'s instructions changed. The agent is told in a message; the old ones stay at the beginning of this conversation, and a new conversation drops them.');
   const next = start(conversation, B);
@@ -76,6 +77,7 @@ test('back to the instructions in the prompt: the later message is taken back', 
   const back = start(conversation, A);
   assert.equal(back.patch, undefined);
   assert.equal(back.apart, undefined);
+  assert.match(projectInstructions(conversation), /Use tabs\./);
   assert.equal(back.message?.content, '<project_instructions_update>\nThe project\'s instructions are the ones in your system prompt. What an earlier message told you about them no longer holds.\n</project_instructions_update>');
   assert.equal(back.notice, 'The project\'s instructions changed: the agent is told in a message.');
   assert.deepEqual(back.options.sections, {});
