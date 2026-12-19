@@ -150,6 +150,11 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `ctx.executeTool`. This keeps model authorization, tool hooks and the
   sandbox in force. The overwrite guard sees only the worker's completed
   turns. A read and a write issued together cannot authorize each other.
+- **Budget tool results once per assistant turn.** The main agent trims
+  only `toolResult` messages at `message_end`, after the sandbox checks
+  diagnostics and before pi saves what the model sees. Nested tool calls
+  do not emit those messages. Each worker uses the same budget function
+  on its own results, including pending results from that turn.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.

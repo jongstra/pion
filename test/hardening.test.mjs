@@ -8,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readPolicy, writeJson } from '../lib/settings.mjs';
 import { domainMatches, fetchText, searchResults } from '../lib/web.mjs';
-import { budgetedExcerpt, estimateTokens, readBudget } from '../lib/read-guard.mjs';
 const root = join(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'pion-hardening-'));
 const PI_PKG = join(root, 'node_modules/@earendil-works/pi-coding-agent');
@@ -60,13 +59,6 @@ test('web transport bounds response bytes and search retains usable result links
   assert.ok(text.length < 513000);
   assert.match(text, /truncated/);
   assert.match(searchResults('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com">Example</a>'), /https:\/\/example.com/);
-});
-
-test('replacement including its notice fits remaining context even for one huge line', () => {
-  for (const remaining of [0, 1, 10, 100, 500]) {
-    assert.ok(estimateTokens(budgetedExcerpt('x'.repeat(50000), remaining).length) <= remaining);
-  }
-  assert.ok(readBudget(1000, 4096) < 3096);
 });
 
 test('actual provider discovery resolves command-backed stored credentials', async () => {

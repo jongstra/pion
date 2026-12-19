@@ -1,13 +1,16 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { trimmedOutput } from "../lib/read-guard.mjs";
-import { subagentHistory } from "../lib/subagent.mjs";
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { outputBudget } from '../lib/read-guard.mjs';
 
 export default function (pi: ExtensionAPI) {
-  pi.on("tool_result", async (event, ctx) => {
-    // Workers budget their own results after the sandbox has seen the full diagnostics.
-    if (event.isError || subagentHistory.getStore()) return;
-    if (!["read", "grep", "bash", "web_fetch", "web_search", "subagent"].includes(event.toolName)) return;
-    const content = trimmedOutput(event.content, ctx.getContextUsage(), ctx.ui);
-    if (content) return { content };
+  let budget: ReturnType<typeof outputBudget> | undefined;
+  pi.on('turn_start', () => { budget = undefined; });
+  // pi emits results in call order here, after the sandbox has inspected the
+  // full diagnostics and before saving the message. Nested tools only emit
+  // tool_result, so workers charge their own budgets.
+  pi.on('message_end', ({ message }, ctx) => {
+    if (message.role !== 'toolResult') return;
+    budget ??= outputBudget(ctx.getContextUsage(), ctx.ui);
+    const content = budget(message.content, message.isError);
+    if (content) return { message: { ...message, content } };
   });
 }

@@ -31,7 +31,7 @@ for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skil
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
-let model = { id: 'fixture' }, truncate = false;
+let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let respond = () => 'PION_SMOKE_OK';
 const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
@@ -59,7 +59,7 @@ const server = createServer((req, res) => {
       res.setHeader('Content-Type', 'text/event-stream');
       for (const data of [
         { choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] },
-        { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: output, total_tokens: 10 + output } },
+        { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: promptTokens, completion_tokens: output, total_tokens: promptTokens + output } },
       ]) res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', ...data })}\n\n`);
       res.end('data: [DONE]\n\n');
     });
@@ -203,11 +203,17 @@ try {
     'DONE',
   ];
   const turns = [];
+  model = { id: 'fixture', context_length: 1048576 };
   respond = request => { turns.push(request); return script.shift() ?? 'UNEXPECTED'; };
   const delegated = await launch(settings);
   assert.equal(delegated.code, 0, delegated.output);
   assert.equal(turns.length, 8, delegated.output + JSON.stringify(turns.at(-1)?.messages.slice(-2)));
   const names = request => request.tools.map(t => t.function.name).sort();
+  assert.equal(turns[0].max_completion_tokens, 250000);
+  assert.equal(turns[2].max_completion_tokens, turns[0].max_completion_tokens, 'the worker inherits the active model limit');
+  const delegate = turns[0].tools.find(t => t.function.name === 'subagent');
+  assert.match(delegate.function.description, /same .*reply limit/i);
+  assert.match(delegate.function.description, /8,?000 characters/i);
   assert.deepEqual(names(turns[2]), ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'write']);
   const worker = JSON.stringify(turns[2].messages);
   assert.match(worker, /REPO_AGENTS_MD/);
@@ -224,6 +230,7 @@ try {
 
   // Only the active read tools are offered. A worker cannot call a hidden
   // tool, even if the server sends a structured call for one anyway.
+  model.max_completion_tokens = 16384;
   const workers = [];
   respond = request => {
     if (names(request).includes('subagent')) return request.messages.at(-1).role === 'tool'
@@ -239,9 +246,34 @@ try {
   const batch = await launch(settings, ['--no-session', '--exclude-tools', 'grep']);
   assert.equal(batch.code, 0, batch.output);
   assert.equal(workers.length, 4, batch.output);
-  for (const worker of workers) assert.deepEqual(names(worker), ['find', 'ls', 'read']);
+  for (const worker of workers) {
+    assert.deepEqual(names(worker), ['find', 'ls', 'read']);
+    assert.equal(worker.max_completion_tokens, 16384, 'each worker respects the lower server limit');
+  }
   assert.ok(!existsSync(join(repo, 'forbidden')));
   assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: Failed.*Task 3: Failed/s);
+
+  // With 20,000 tokens used, both agents should have 6,624 tokens for
+  // tool results and 2,048 for their next reply, even without compaction.
+  model = { id: 'fixture', context_length: 32768 };
+  promptTokens = 19995; // plus the fixture's five output tokens
+  writeFileSync(join(repo, 'large.txt'), 'x'.repeat(14000));
+  const pair = Array.from({ length: 2 }, () => call('read', { path: 'large.txt' }));
+  const failure = [call('bash', { command: 'cat large.txt large.txt; exit 1' })];
+  const budgetTurns = [];
+  const steps = [pair, failure, [call('subagent', { mode: 'work', tasks: ['Check the files'] })], pair, failure, 'REPORT', 'DONE'];
+  respond = request => { budgetTurns.push(request); return steps.shift() ?? 'UNEXPECTED'; };
+  const small = await launch({ ...settings, compaction: { enabled: false } });
+  assert.equal(small.code, 0, small.output);
+  for (const index of [1, 4]) {
+    const reads = budgetTurns[index], failed = budgetTurns[index + 1];
+    assert.equal(reads.messages.at(-2).content.length, 14000);
+    assert.match(reads.messages.at(-1).content, /output trimmed/);
+    assert.match(failed.messages.at(-1).content, /tool failed, output trimmed/);
+    assert.equal(reads.max_completion_tokens, 2048);
+    assert.equal(failed.max_completion_tokens, 2048);
+  }
+  assert.match(budgetTurns.at(-1).messages.at(-1).content, /Task 1: REPORT/);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
 } finally {
   server.closeAllConnections();

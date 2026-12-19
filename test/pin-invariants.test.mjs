@@ -72,12 +72,11 @@ test("the reference's pin table names the versions package.json installs", () =>
 });
 
 // A reply is answered with a message, never rewritten. message_end can replace
-// a finalized assistant turn, so a handler that returned one could put a tool
-// call in the model's mouth. This sees which files hook the event and that the
-// one that does returns no message; it cannot see a future handler that builds
-// the object indirectly.
-test('only the tool-call repair hooks message_end, and it never replaces the message', () => {
-  assert.deepEqual(using(/["']message_end["']/), ['extensions/tool-call-repair.ts']);
+// a finalized assistant turn. Only the output guard returns a replacement,
+// and only for tool results. The real handlers are tested in extension-ux.
+test('message_end handlers never replace an assistant message', () => {
+  assert.deepEqual(using(/["']message_end["']/), ['extensions/read-guard.ts', 'extensions/tool-call-repair.ts']);
+  assert.match(source['extensions/read-guard.ts'], /if \(message\.role !== 'toolResult'\) return;/);
   const src = source['extensions/tool-call-repair.ts'];
   assert.doesNotMatch(src, /return\s*\{[^}]*\bmessage\s*:/,
     'returning a message from message_end would let the host forge a tool call');

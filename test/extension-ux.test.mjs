@@ -347,6 +347,29 @@ test("guard: fails closed when there is no UI to ask", async () => {
   assert.match(res.reason, /access is refused/, "a UI-less mode must refuse, never silently allow");
 });
 
+test("only tool results share the output budget, fresh on the next turn", async () => {
+  const handlers = ext("read-guard.ts").handlers;
+  const [guard] = handlers.get("message_end");
+  const ctx = { getContextUsage: () => ({ tokens: 20000, contextWindow: 32768 }), ui: { notify() {} } };
+  const read = { role: "toolResult", toolName: "read", content: [{ type: "text", text: "x".repeat(14000) }] };
+  const failed = { role: "toolResult", toolName: "bash", isError: true, content: [{ type: "text", text: "x".repeat(35000) }] };
+  for (const role of ["assistant", "user", "system", "custom"]) {
+    assert.equal(await guard({ message: { role, content: failed.content } }, ctx), undefined);
+  }
+  // Both share one snapshot of the turn's usage. Each fits alone.
+  const finish = message => guard({ message }, ctx);
+  assert.equal(await finish(read), undefined);
+  assert.match((await finish(read)).message.content[0].text, /output trimmed/);
+  const [start] = handlers.get("turn_start");
+  await start({}, ctx);
+  const { message } = await finish(failed);
+  assert.equal(message.isError, true);
+  assert.match(message.content[0].text, /tool failed, output trimmed/);
+  assert.equal((await finish(read)).message.content[0].text, "");
+  await start({}, ctx);
+  assert.equal(await finish(read), undefined);
+});
+
 test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
   const { sandboxState } = await import("../lib/sandbox-state.mjs");
   const ready = sandboxState.ready;
@@ -356,27 +379,29 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   t.mock.method(result.runtime, "getActiveTools", () => ["read", "bash"]);
   t.mock.method(result.runtime, "getSettings", () => ({ retry: { provider } }));
   const usage = t.mock.method(result.runtime, "appendUsage", () => {});
-  const guard = ext("read-guard.ts").handlers.get("tool_result")[0];
   const tool = ext("subagent.ts").tools.get("subagent").definition;
   const calls = ["read", "bash"].map(name => ({ type: "toolCall", name, id: name, arguments: {} }));
-  const replies = [{ stopReason: "toolUse", content: calls, usage: { totalTokens: 500 } }, { stopReason: "error" }];
-  const file = "x".repeat(50000), requests = [];
+  const replies = [
+    { role: "assistant", stopReason: "toolUse", content: calls, usage: { totalTokens: 20000 } },
+    { stopReason: "length" },
+  ];
+  const file = "x".repeat(14000), requests = [];
   const ctx = {
-    cwd, model: { contextWindow: 32768, maxTokens: 4096 }, tools: calls,
+    cwd, model: { contextWindow: 32768, maxTokens: 250000 }, tools: calls,
     sessionManager: { buildSessionProjection: () => ({ messages: [] }) },
     getContextUsage: () => ({ tokens: 32768, contextWindow: 32768 }), ui: { notify() {} },
     modelRegistry: { streamSimple(_model, { messages }, options) {
       requests.push({ messages: messages.slice(), options });
-      return { result: () => replies.shift() };
+      return { result: () => ({ ...replies.shift(), timestamp: Date.now() }) };
     } },
     async executeTool(toolName) {
-      const event = { toolName, isError: toolName === "bash", content: [{ type: "text", text: file }] };
-      return { result: await guard(event, ctx) ?? event, isError: event.isError };
+      return { result: { content: [{ type: "text", text: file }] }, isError: toolName === "bash" };
     },
   };
   const run = signal => tool.execute("outer", { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
   const failed = await run();
   assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /limit/i);
   assert.match(failed.content[0].text, /partial changes/);
   assert.equal(usage.mock.callCount(), 2);
   for (const [key, value] of Object.entries(provider)) assert.equal(requests[0].options[key], value);
@@ -386,6 +411,8 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   assert.equal(requests[1].messages.at(-1).isError, true);
   await assert.rejects(run(AbortSignal.abort()), { name: "AbortError" });
   assert.equal(requests.length, 2);
+  replies.push({ stopReason: "error" });
+  assert.match((await run()).content[0].text, /Model stopped \(error\).*partial changes/);
 });
 
 test("guard: a session allowance covers one tool only, never a second one", async () => {

@@ -989,10 +989,12 @@ The first two are tool-level, adapted from
   compaction summed it up. Creating new files is always allowed. This guards
   against a mistake, not against a model that insists: what it then replaces
   is gone unless it is in git.
-- **Output budget.** Text from read, grep, bash and web tools is limited to
-  what the context still has room for, with space kept for the answer. Long
-  lines are cut too. When the current usage is unknown, the limit is half the
-  context window.
+- **Output budget.** The main agent and each worker budget tool results
+  against their own conversation. Results from one turn share the available
+  space, even when tools run in parallel. Pion allows for pi's 4,096-token
+  safety margin and keeps up to 2,048 additional tokens free for the reply.
+  When usage is unknown, tool results can use half the window left after
+  the safety margin. Pion trims long text, including single long lines.
 - **Unparseable tool call.** pi ends a run on the first reply that carries no
   tool call, and a small model's call that its server could not parse arrives
   as ordinary text, so the run would stop mid-task and you would have to type
@@ -1022,9 +1024,12 @@ read a file itself for the [overwrite guard](#guardrails-against-agent-mistakes)
 to count the read. Edits take effect in the same working tree and remain
 there if you cancel or the task fails.
 
-Each worker can make up to 12 model requests and 32 tool calls. The extra
-requests count towards usage, and a local model server may queue parallel
-requests. Start with `pion --exclude-tools subagent` to disable delegation.
+Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
+main agent, reduced to fit its own remaining context. The parent receives
+up to 8,000 characters of each final report. Each worker can make up to
+12 model requests and 32 tool calls. These count towards usage, and a local
+model server may queue parallel requests. Start with
+`pion --exclude-tools subagent` to disable delegation.
 
 ## Offline documentation lookup
 

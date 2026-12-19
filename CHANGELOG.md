@@ -9,6 +9,9 @@
 - **Truncated replies in scripts.** When pi cannot recover a cut-off reply,
   `pion -p` preserves the partial answer, reports the truncation and exits
   with status 1.
+- **Subagent replies.** Workers now use the active model's reply limit.
+  The parent and each worker budget tool results the same way, keeping
+  space for the next reply even when several tools return together.
 
 ## 0.3.14 (November 2026)
 

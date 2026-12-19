@@ -1,48 +1,60 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import {
-  FALLBACK_FRACTION,
-  estimateTokens,
-  firstLines,
-  shouldTrimRead,
-} from "../lib/read-guard.mjs";
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { clampMaxTokensToContext } from '../node_modules/@earendil-works/pi-ai/dist/api/simple-options.js';
+import { estimateTextTokens } from '../node_modules/@earendil-works/pi-ai/dist/utils/estimate.js';
+import { normalizeContext } from '../node_modules/@earendil-works/pi-ai/dist/utils/transcript.js';
+import { budgetedExcerpt, outputBudget, readBudget } from '../lib/read-guard.mjs';
 
-test("estimateTokens uses the ~3.5 chars/token heuristic", () => {
-  assert.equal(estimateTokens(35), 10);
-  assert.equal(estimateTokens(0), 0);
+const ui = { notify() {} };
+const text = (/** @type {string} */ text) => [{ type: /** @type {const} */ ('text'), text }];
+
+test('the largest untrimmed result leaves pi room for the reply', () => {
+  const contextWindow = 32768, tokens = 20000;
+  const budget = readBudget(tokens, contextWindow);
+  assert.equal(budget, 6624);
+  const fit = 'x'.repeat(23184);
+  const fresh = () => outputBudget({ tokens, contextWindow }, ui);
+  assert.equal(fresh()(text(fit)), undefined);
+  assert.match(fresh()(text(fit + 'x'))?.[0].text ?? '', /trimmed/);
+
+  // Exercise the pinned request clamp independently of Pion's calculation.
+  const model = /** @type {import('@earendil-works/pi-ai').Model<any>} */ ({ contextWindow });
+  const conversation = (/** @type {string} */ result) => normalizeContext({ messages: [
+    { role: 'user', content: 'a'.repeat(70000), timestamp: 1 },
+    { role: 'toolResult', toolCallId: '1', toolName: 'read', content: text(result), isError: false, timestamp: 2 },
+  ] });
+  assert.equal(clampMaxTokensToContext(model, conversation(fit), 250000), 2048);
+  const large = 'x'.repeat(35000);
+  assert.equal(clampMaxTokensToContext(model, conversation(large), 250000), 1);
+  const excerpt = fresh()(text(large));
+  assert.ok(excerpt);
+  assert.ok(clampMaxTokensToContext(model, conversation(excerpt[0].text), 250000) >= 2048);
 });
 
-test("firstLines behaves on edges", () => {
-  assert.equal(firstLines("a\nb\nc", 2), "a\nb");
-  assert.equal(firstLines("a", 5), "a");
+test('unknown usage shares half the usable window and an unknown window leaves results alone', () => {
+  const guard = outputBudget({ tokens: null, contextWindow: 8192 }, ui);
+  assert.equal(guard(text('a'.repeat(7168))), undefined);
+  assert.equal(guard(text('b'))?.[0].text, '');
+  assert.equal(outputBudget({ tokens: 0, contextWindow: 0 }, ui)(text('x'.repeat(50000))), undefined);
+  assert.equal(readBudget(1000, 4096), 0);
+  assert.equal(readBudget(500, 6096), 1000);
+  assert.equal(readBudget(32768, 32768), 0);
 });
 
-test("shouldTrimRead: unknown window does not trim; long lines still trim", () => {
-  assert.equal(
-    shouldTrimRead({ contentChars: 1e9, currentTokens: 0, contextWindow: 0 }),
-    false,
-  );
-  assert.equal(
-    shouldTrimRead({ contentChars: 1e9, currentTokens: 0, contextWindow: 1000 }),
-    true,
-  );
+test('a trimmed result costs only the returned excerpt, including the notice', () => {
+  const guard = outputBudget({ tokens: 0, contextWindow: 8192 }, ui);
+  const lines = guard(text('abc\n'.repeat(4000)));
+  assert.equal(lines?.[0].text.split('\n').length, 31);
+  assert.equal(guard(text('short')), undefined);
+  for (const remaining of [0, 1, 10, 100, 500]) {
+    assert.ok(estimateTextTokens(budgetedExcerpt('x'.repeat(50000), remaining)) <= remaining);
+  }
 });
 
-test("shouldTrimRead with known usage reserves room for the response", () => {
-  const base = { contentChars: 3500, contextWindow: 2000 }; // est = 1000
-  assert.equal(shouldTrimRead({ ...base, currentTokens: 500 }), false);
-  assert.equal(shouldTrimRead({ ...base, currentTokens: 501 }), true);
-});
-
-test("shouldTrimRead with unknown usage: trims past the fallback fraction", () => {
-  const window = 2000;
-  const overChars = Math.ceil(window * FALLBACK_FRACTION * 3.5) + 35;
-  assert.equal(
-    shouldTrimRead({ contentChars: overChars, currentTokens: null, contextWindow: window }),
-    true,
-  );
-  assert.equal(
-    shouldTrimRead({ contentChars: 350, currentTokens: null, contextWindow: window }),
-    false,
-  );
+test('images keep their content and still count toward the batch', () => {
+  const guard = outputBudget({ tokens: 20000, contextWindow: 32768 }, ui);
+  const image = { type: /** @type {const} */ ('image'), mimeType: 'image/png', data: 'test' };
+  assert.equal(guard([image]), undefined);
+  assert.match(guard(text('a'.repeat(21000)), true)?.[0].text ?? '', /tool failed, output trimmed/);
+  assert.equal(guard(text('next result'))?.[0].text, '');
 });
