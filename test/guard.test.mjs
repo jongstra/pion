@@ -2,77 +2,36 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tempFolder } from "./home-fixture.mjs";
 import { canonicalKey, isSecretPath, matchesDeniedPath, resolveGuardMode } from "../lib/guard.mjs";
 
 const cwd = "/repo";
 
-test("blocks .env at repo root and nested", () => {
-  assert.equal(isSecretPath(".env", cwd), true);
-  assert.equal(isSecretPath("/repo/.env", cwd), true);
-  assert.equal(isSecretPath("packages/api/.env", cwd), true);
-  assert.equal(isSecretPath(".env.local", cwd), true);
-  assert.equal(isSecretPath(".ENV", cwd), true);
+test("secret paths stay protected across spellings and project boundaries", () => {
+  const home = homedir();
+  for (const path of [
+    "/repo/.env", "packages/api/.env", ".ENV", "/repo/.env/config",
+    "certs/server.pem", "deploy.key", "backup/id_rsa.old", "CERTS/SERVER.PEM",
+    join(home, ".ssh/id_ed25519"), "~/.aws/credentials", "~/.netrc", "~/.npmrc", "~/.pypirc",
+    "~/.pion/agent/auth.json", "~/.pion/agent/sessions/2026/some-session.jsonl",
+    "~/.git-credentials", "~/.config/gh/hosts.yml",
+    join(home, "Downloads/server.pem"), join(home, "other-proj/.env"), "/anywhere/else/deploy.key",
+    join(home, ".env.production"), join(home, "backup/id_rsa.old"),
+  ]) assert.equal(isSecretPath(path, cwd), true, path);
 });
 
-test("blocks key material anywhere in repo", () => {
-  assert.equal(isSecretPath("certs/server.pem", cwd), true);
-  assert.equal(isSecretPath("deploy.key", cwd), true);
-  assert.equal(isSecretPath("backup/id_rsa.old", cwd), true);
-  assert.equal(isSecretPath("CERTS/SERVER.PEM", cwd), true);
-});
-
-test("blocks home secret dirs", () => {
-  assert.equal(isSecretPath(join(homedir(), ".ssh/id_ed25519"), cwd), true);
-  assert.equal(isSecretPath("~/.aws/credentials", cwd), true);
-});
-
-test("blocks registry credential files (publish tokens are an exfil channel)", () => {
-  assert.equal(isSecretPath("~/.netrc", cwd), true);
-  assert.equal(isSecretPath("~/.npmrc", cwd), true);
-  assert.equal(isSecretPath("~/.pypirc", cwd), true);
-});
-
-test("blocks Pion's own config home (API key + session transcripts)", () => {
-  assert.equal(isSecretPath("~/.pion/agent/auth.json", cwd), true);
-  assert.equal(isSecretPath("~/.pion/agent/sessions/2026/some-session.jsonl", cwd), true);
-  assert.equal(isSecretPath("~/.pion/dist/package.json", cwd), false); // runtime stays readable
-});
-
-test("blocks git HTTPS credentials, not lookalike dirs", () => {
-  assert.equal(isSecretPath("~/.git-credentials", cwd), true);
-  assert.equal(isSecretPath("~/.config/gh/hosts.yml", cwd), true);
-  assert.equal(isSecretPath("~/.config/ghostty/config", cwd), false);
-});
-
-test("blocks secret-named files OUTSIDE the repo cwd (patterns are not cwd-anchored)", () => {
-  assert.equal(isSecretPath(join(homedir(), "Downloads/server.pem"), cwd), true);
-  assert.equal(isSecretPath(join(homedir(), "other-proj/.env"), cwd), true);
-  assert.equal(isSecretPath("/anywhere/else/deploy.key", cwd), true);
-  assert.equal(isSecretPath(join(homedir(), ".env.production"), cwd), true);
-  assert.equal(isSecretPath(join(homedir(), "backup/id_rsa.old"), cwd), true);
-});
-
-test("still allows normal files outside the repo cwd", () => {
-  assert.equal(isSecretPath(join(homedir(), "other-proj/README.md"), cwd), false);
-  assert.equal(isSecretPath("/anywhere/else/notes.txt", cwd), false);
-});
-
-test("blocks files nested under a directory with a secret name", () => {
-  assert.equal(isSecretPath("/repo/.env/config", cwd), true);
+test("normal files, lookalike names and the installed runtime stay readable", () => {
+  for (const path of [
+    "src/index.ts", "src/.envelope", "README.md", "~/.config/ghostty/config",
+    "~/.pion/dist/package.json", join(homedir(), "other-proj/README.md"), "/anywhere/else/notes.txt",
+  ]) assert.equal(isSecretPath(path, cwd), false, path);
 });
 
 test("treats regex metacharacters in wildcard patterns as literals (incl. ?)", () => {
   assert.equal(isSecretPath("confg.txt", cwd, ["conf?g*"]), false);
   assert.equal(isSecretPath("cong.txt", cwd, ["conf?g*"]), false);
   assert.equal(isSecretPath("conf?g.txt", cwd, ["conf?g*"]), true);
-});
-
-test("allows normal project files", () => {
-  assert.equal(isSecretPath("src/index.ts", cwd), false);
-  assert.equal(isSecretPath("src/.envelope", cwd), false);
-  assert.equal(isSecretPath("README.md", cwd), false);
 });
 
 test("canonicalKey normalizes case, relative segments, and ~", () => {
@@ -93,7 +52,6 @@ test("resolveGuardMode: default prompt; either side can set block; a repo cannot
 // .env.example and friends are templates: committed to git, no secrets. The
 // `.env.*` rule is aimed at .env.local, .env.production and the like.
 test("environment templates are not secrets; every other .env file still is", () => {
-  const cwd = "/repo";
   for (const file of [".env.example", ".env.sample", ".env.template", "apps/web/.env.example", ".ENV.Example", "/elsewhere/.env.sample"]) {
     assert.equal(isSecretPath(file, cwd), false, file);
     assert.equal(matchesDeniedPath(file, cwd, [".env", ".env.*"]), false, file);
@@ -106,7 +64,7 @@ test("environment templates are not secrets; every other .env file still is", ()
 test("a template name does not excuse a secret: explicit denies and symlinks still apply", () => {
   assert.equal(matchesDeniedPath(".env.example", "/repo", [".env.example"]), true, "a rule that names the file wins");
   assert.equal(matchesDeniedPath("keys/.env.example/server.pem", "/repo", [".env.*", "*.pem"]), true);
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pion-envtpl-")));
+  const cwd = realpathSync(tempFolder("pion-envtpl-"));
   writeFileSync(join(cwd, ".env"), "SECRET=fake\n");
   symlinkSync(join(cwd, ".env"), join(cwd, ".env.example"));
   assert.equal(isSecretPath(".env.example", cwd), true, "a template-named link to .env is still .env");

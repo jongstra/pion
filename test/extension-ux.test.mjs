@@ -10,6 +10,7 @@
 // initialize the real OS sandbox; instead each extension's handlers are
 // invoked directly with stub contexts.
 import { test, after } from "node:test";
+import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -471,100 +472,51 @@ test("provider: a fresh session names the actual fallback and the picker's save 
   assert.match(empty.selectionReason, /models.json/);
 });
 
-// Provider registration has now broken silently twice on a pi bump: the
-// extension throws while loading, pi reports no models, and the only visible
-// symptom is an empty /model picker. Asserting "the extension loaded" is not
-// enough, so this drives the real thing against a stub OpenAI-compatible
-// endpoint and checks a model actually arrives with its discovered metadata.
-test("provider: discovers models from an endpoint and registers them", { skip: await noLocalServer() }, async () => {
-  const { createServer } = await import("node:http");
-  const { writeFileSync } = await import("node:fs");
+async function modelServer(t, respond) {
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    // Only the OpenAI-compat route; the LM Studio native route 404s, which is
-    // the normal case for a non-LM-Studio server.
-    if (req.url === "/v1/models") {
-      res.end(JSON.stringify({ data: [{ id: "test/model-a", context_length: 4242 }] }));
-    } else {
-      res.statusCode = 404;
-      res.end("{}");
-    }
+    respond(req.url, res);
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  return `http://127.0.0.1:${server.address().port}`;
+}
 
-  try {
-    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
-      stub: { baseUrl: base }, capped: { baseUrl: base, maxTokens: 100000 },
-    } }));
-    writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
-    // A fresh load: the extension does its discovery at factory time.
-    const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
-    assert.deepEqual(fresh.errors, [], "provider extension must load: " + fresh.errors.map((e) => e.error).join("; "));
-    // registerProvider queues onto the loader's runtime, not onto the
-    // extension record — that is where a silent registration failure shows.
-    const queued = fresh.runtime?.pendingProviderRegistrations ?? [];
-    const registered = queued.find((r) => r.name === "stub")?.config;
-    assert.ok(registered, "provider.ts registered no provider for the configured endpoint");
-    assert.equal(registered.baseUrl, base);
-    const model = registered.models.find((m) => m.id === "test/model-a");
-    assert.ok(model, "the endpoint's model must reach pi's registry");
-    assert.equal(model.contextWindow, 4242, "discovered context length must be carried through");
-    // One reply may be long whatever the context size: pi fits each request
-    // into the room left. A provider's own maxTokens wins, also above the context.
-    assert.equal(model.maxTokens, 65536, "the default reply limit is not cut to a share of the context");
-    const capped = queued.find((r) => r.name === "capped")?.config.models.find((m) => m.id === "test/model-a");
-    assert.equal(capped?.maxTokens, 100000, "a provider's maxTokens is used as set");
-  } finally {
-    server.close();
-  }
+// Registration has broken silently on pi upgrades. Check what actually
+// reached the registry, including endpoints with no context metadata.
+test("provider registers discovered models, fallback windows and explicit limits", { skip: await noLocalServer() }, async t => {
+  const { DEFAULT_CONTEXT_WINDOW } = await import("../lib/endpoints.mjs");
+  const base = await modelServer(t, (url, res) => {
+    if (url === "/v1/models") res.end(JSON.stringify({ data: [{ id: "test/model-a", context_length: 4242 }] }));
+    else if (url === "/bare/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
+    else { res.writeHead(404); res.end("{}"); } // No optional LM Studio metadata.
+  });
+  const baseUrl = base + "/v1";
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+    stub: { baseUrl }, capped: { baseUrl, maxTokens: 100000 }, bare: { baseUrl: base + "/bare/v1" },
+  } }));
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
+  const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
+  assert.deepEqual(fresh.errors, []);
+  const registered = name => fresh.runtime.pendingProviderRegistrations.find(r => r.name === name)?.config;
+  const model = (name, id) => registered(name)?.models.find(m => m.id === id);
+  assert.equal(registered("stub")?.baseUrl, baseUrl);
+  const discovered = model("stub", "test/model-a");
+  assert.equal(discovered?.contextWindow, 4242);
+  // Pi fits each reply into the remaining window. Keep the configured ceiling.
+  assert.equal(discovered.maxTokens, 65536);
+  assert.equal(model("capped", "test/model-a")?.maxTokens, 100000);
+  assert.equal(model("bare", "nameless/model")?.contextWindow, DEFAULT_CONTEXT_WINDOW);
 });
 
-// An endpoint that reports no context length falls back to Pion's own number,
-// and that number has to leave pi room to work. At 8,192 it did not: against a
-// stub server pi asked for max_completion_tokens of 3,231, then 89, then 1,
-// and compacted every turn, with no error anywhere. Two separate mechanisms
-// squeeze it: pi clamps each request into the room the conversation leaves
-// (CONTEXT_SAFETY_TOKENS, 4,096, or 15% of the input), and it compacts once
-// the context passes the window minus its compaction reserve. They apply at
-// different moments rather than stacking.
-// This checks the fallback Pion registers against what discovery reports; the
-// floor itself is pinned in test/pin-invariants.test.mjs, which runs even
-// where no loopback server may be started. Neither reads pi's reserve
-// constants, so a future pi that needs more room would not fail either.
-test('provider: an endpoint that reports no context length still gets a usable window', { skip: await noLocalServer() }, async () => {
-  const { createServer } = await import('node:http');
-  const { writeFileSync } = await import('node:fs');
-  const { DEFAULT_CONTEXT_WINDOW } = await import('../lib/endpoints.mjs');
-  // No context_length, no max_model_len: exactly what a plain llama.cpp or a
-  // vLLM build that omits the field reports.
-  const server = createServer((req, res) => {
-    res.setHeader('content-type', 'application/json');
-    if (req.url === '/v1/models') res.end(JSON.stringify({ data: [{ id: 'nameless/model' }] }));
-    else { res.statusCode = 404; res.end('{}'); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}/v1`;
-  try {
-    writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers: { bare: { baseUrl: base } } }));
-    const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
-    assert.deepEqual(fresh.errors, []);
-    const model = (fresh.runtime?.pendingProviderRegistrations ?? [])
-      .find(r => r.name === 'bare')?.config.models.find(m => m.id === 'nameless/model');
-    assert.ok(model, 'a model with no reported context length must still register');
-    assert.equal(model.contextWindow, DEFAULT_CONTEXT_WINDOW, 'the fallback window is the one from lib/endpoints.mjs');
-    assert.ok(DEFAULT_CONTEXT_WINDOW >= 32768,
-      `the fallback window must leave pi room for a reply; 8192 produced a 1-token limit, got ${DEFAULT_CONTEXT_WINDOW}`);
-  } finally { server.close(); }
-});
-
-test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async () => {
-  const { createServer } = await import('node:http');
+test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async t => {
   const { providerState } = await import('../lib/provider-state.mjs');
-  const server = createServer((req, res) => {
-    res.setHeader('content-type', 'application/json');
-    const provider = req.url.split('/')[1];
-    if (req.url.includes('/api/')) { res.writeHead(401); res.end('optional metadata unavailable'); }
+  const base = await modelServer(t, (url, res) => {
+    const provider = url.split('/')[1];
+    if (url.includes('/api/')) { res.writeHead(401); res.end('optional metadata unavailable'); }
     else if (provider === 'unauthorized' || provider === 'forbidden') { res.writeHead(provider === 'unauthorized' ? 401 : 403); res.end('RESPONSE_SECRET'); }
     else if (provider === 'invalid') res.end('RESPONSE_SECRET');
     else if (provider === 'wrongshape') res.end('{"unexpected":true}');
@@ -572,7 +524,6 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     else if (provider === 'timeout') { /* let the discovery timeout fire */ }
     else res.end(JSON.stringify({ data: provider === 'available' ? [{ id: 'model' }] : [] }));
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
   const expected = {
     available: 'available', empty: 'no models returned', unauthorized: 'authentication rejected (HTTP 401)',
     forbidden: 'authentication rejected (HTTP 403)', invalid: 'invalid model list', wrongshape: 'invalid model list',
@@ -580,7 +531,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
   };
   try {
     const providers = Object.fromEntries(Object.keys(expected).map(id => [id, {
-      baseUrl: id === 'unreachable' ? 'http://127.0.0.1:1/v1' : `http://127.0.0.1:${server.address().port}/${id}/v1`,
+      baseUrl: id === 'unreachable' ? 'http://127.0.0.1:1/v1' : `${base}/${id}/v1`,
     }]));
     writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers }));
     const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, 'extensions/provider.ts'), join(PKG_ROOT, 'extensions/doctor.ts')], cwd, agentDir);
@@ -624,7 +575,5 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     assert.match((await report()).fallbackReason, /enabledModels/);
   } finally {
     rmSync(join(agentDir, 'settings.json'), { force: true });
-    server.closeAllConnections();
-    await new Promise(r => server.close(r));
   }
 });

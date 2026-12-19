@@ -1,39 +1,15 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 // Git looks into a repository that another one lists as a submodule, and runs
 // the programs its settings name. A command can make and add one, so Pion says so.
-import { test, after, beforeEach } from 'node:test';
+import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { workspaceFixture } from './command-fixture.mjs';
 
-const root = join(import.meta.dirname, '..');
-const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-nested-')));
-const ws = join(home, 'Projects/workspace'), agent = join(home, '.pion/agent');
-for (const dir of [ws, agent]) mkdirSync(dir, { recursive: true });
-const prior = { cwd: process.cwd(), home: process.env.HOME, agent: process.env.PI_CODING_AGENT_DIR };
-process.chdir(ws);
-process.env.HOME = home;
-process.env.PI_CODING_AGENT_DIR = agent;
-process.env.PI_OFFLINE = '1';
-const load = p => import(pathToFileURL(join(root, p)).href);
-const { sandboxManager: manager, sandboxState, stopSandbox } = await load('lib/sandbox-state.mjs');
-const originals = Object.fromEntries(['initialize', 'reset', 'updateConfig', 'wrapWithSandboxArgv', 'cleanupAfterCommand'].map(name => [name, manager[name]]));
-manager.initialize = async () => {}; manager.reset = async () => {}; manager.updateConfig = () => {};
-manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
-manager.cleanupAfterCommand = () => {};
-const { gitlinks, nestedRepositoryWatch, nestedRepositoryMessage } = await load('lib/nested-repositories.mjs');
-const { baseProfile } = await load('lib/profiles.mjs');
-const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
-writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
-after(() => {
-  Object.assign(manager, originals);
-  process.chdir(prior.cwd);
-  for (const [key, value] of [['HOME', prior.home], ['PI_CODING_AGENT_DIR', prior.agent]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  rmSync(home, { recursive: true, force: true });
-});
+const { home, cwd: ws, sandboxState, stopSandbox, loadCommands, skip } = await workspaceFixture();
+const { gitlinks, nestedRepositoryWatch, nestedRepositoryMessage } = await import('../lib/nested-repositories.mjs');
 // The user's and the system's git config stay out of it.
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@example.invalid', '-c', 'protocol.file.allow=always', '-c', 'init.defaultBranch=main', ...args],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
@@ -186,13 +162,11 @@ test('the message is plain, and names cannot change how it looks', () => {
   assert.ok(!/[\n‮]/.test(odd) && odd.includes('\\u{202e}'));
 });
 
-test('it is said once per session, to the user and to the agent', { skip: noClosedHome() }, async () => {
+test('it is said once per session, to the user and to the agent', { skip }, async () => {
   const api = repository(join(ws, 'api'));
-  const loaded = await discoverAndLoadExtensions([root], ws, agent);
-  assert.deepEqual(loaded.errors, []);
-  const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
+  const { extension, ctx } = await loadCommands();
   const notices = [];
-  const ctx = { cwd: ws, hasUI: true, ui: { setStatus() {}, notify: (message, level) => notices.push([message, level]) } };
+  ctx.ui.notify = (message, level) => notices.push([message, level]);
   const fire = async (name, event = {}) => { const results = []; for (const handler of extension.handlers.get(name) ?? []) results.push(await handler(event, ctx)); return results.filter(Boolean); };
   const result = (toolName = 'bash') => fire('tool_result', { toolName, input: {}, isError: false, content: [{ type: 'text', text: 'output' }] });
   const ours = () => notices.filter(([message]) => /may run programs/.test(message));

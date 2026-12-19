@@ -9,16 +9,20 @@ import { createRequire } from 'node:module';
 const PKG_ROOT = join(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
 
-/** Pion's own source files, as paths from the package root. */
-const sources = ['lib', 'extensions', 'bin'].flatMap(dir => readdirSync(join(PKG_ROOT, dir), { recursive: true }).map(name => `${dir}/${name}`))
-  .filter(file => statSync(join(PKG_ROOT, file)).isFile());
+/** @param {string} dir */
+const filesIn = dir => readdirSync(join(PKG_ROOT, dir), { recursive: true })
+  .map(name => `${dir}/${name}`).filter(file => statSync(join(PKG_ROOT, file)).isFile());
+const sources = ['lib', 'extensions', 'bin'].flatMap(filesIn);
+const templates = filesIn('templates');
+// All structural checks share one snapshot of each file.
+const source = Object.fromEntries([...sources, ...templates].map(file => [file, readFileSync(join(PKG_ROOT, file), 'utf8')]));
 /** What puts the sandbox rules together, and its parts. */
 const RULES = ['lib/sandbox-policy.mjs', 'lib/git-protections.mjs', 'lib/secret-files.mjs', 'lib/home-content.mjs'];
 /** The source files whose text matches. @param {RegExp} pattern */
-const using = pattern => sources.filter(file => pattern.test(readFileSync(join(PKG_ROOT, file), 'utf8'))).sort();
+const using = (pattern, files = sources) => files.filter(file => pattern.test(source[file])).sort();
 
 test("Pion's command runner always cleans sandbox mount points", () => {
-  const src = readFileSync(join(PKG_ROOT, "lib/sandbox-exec.mjs"), "utf8");
+  const src = source["lib/sandbox-exec.mjs"];
   assert.match(src, /finally\s*\{[^}]*sandboxManager\.cleanupAfterCommand\(\)/s);
 });
 
@@ -36,14 +40,7 @@ test('no Pion source names a sampling parameter', () => {
   // them all.
   const sampling = /\b(temperature|top_p|topP|top_k|topK|min_p|typical_p|top_a|seed|logit_bias|min_tokens|presence_penalty|frequency_penalty|repetition_penalty)\b|\bsamplingParams/;
   assert.deepEqual(using(sampling), [], 'a sampling default belongs to the model server, not to Pion');
-  // templates/ ships the files a fresh install starts from, and is not part of
-  // the source list above.
-  const templates = readdirSync(join(PKG_ROOT, 'templates'), { recursive: true })
-    .map(name => join('templates', String(name)))
-    .filter(file => statSync(join(PKG_ROOT, file)).isFile());
-  assert.deepEqual(
-    templates.filter(file => sampling.test(readFileSync(join(PKG_ROOT, file), 'utf8'))), [],
-    'a scaffolded config must not set a sampling parameter either');
+  assert.deepEqual(using(sampling, templates), [], 'a scaffolded config must not set a sampling parameter either');
 });
 
 // Pion pins minimatch directly because lib/model-policy.mjs has to match model
@@ -81,14 +78,12 @@ test("the reference's pin table names the versions package.json installs", () =>
 // the object indirectly.
 test('only the tool-call repair hooks message_end, and it never replaces the message', () => {
   assert.deepEqual(using(/["']message_end["']/), ['extensions/tool-call-repair.ts']);
-  const src = readFileSync(join(PKG_ROOT, 'extensions/tool-call-repair.ts'), 'utf8');
+  const src = source['extensions/tool-call-repair.ts'];
   assert.doesNotMatch(src, /return\s*\{[^}]*\bmessage\s*:/,
     'returning a message from message_end would let the host forge a tool call');
 });
 
-// The fallback window is the one number that decides whether a session with an
-// unreporting endpoint works at all, and its only other assertion sits behind
-// a loopback-server skip.
+// Check the minimum even when the provider registration test cannot run a local server.
 test('the fallback context window leaves pi room to reply', async () => {
   const { DEFAULT_CONTEXT_WINDOW } = await import('../lib/endpoints.mjs');
   assert.ok(DEFAULT_CONTEXT_WINDOW >= 32768,
@@ -129,11 +124,11 @@ test('one function decides about a file tool call, and one extension calls it', 
 // to the sandbox: pi's own file tools would open it with the user's rights.
 test('the file tools get their operations from the sandbox, in one place', () => {
   assert.deepEqual(using(/create(Read|Edit|Write)ToolDefinition\(/), ['extensions/files.ts']);
-  const src = readFileSync(join(PKG_ROOT, 'extensions/files.ts'), 'utf8');
+  const src = source['extensions/files.ts'];
   for (const tool of ['Read', 'Edit', 'Write']) {
     assert.match(src, new RegExp(`create${tool}ToolDefinition\\(ctx\\.cwd, \\{[^}]*operations: ${tool.toLowerCase()}Operations\\(ctx\\.cwd`));
   }
-  assert.doesNotMatch(readFileSync(join(PKG_ROOT, 'extensions/search.ts'), 'utf8'), /node:fs/, 'ls lists in the sandbox');
+  assert.doesNotMatch(source['extensions/search.ts'], /node:fs/, 'ls lists in the sandbox');
 });
 
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others
@@ -200,18 +195,18 @@ test('only permissions.mjs decides what a host named in a command needs', () => 
 // folders the rules left out. Whether sameLook compares enough is not seen here.
 test('what is compared between tool calls comes from the look the rules were made from', () => {
   assert.deepEqual(using(/\bbuildRuntimeConfig\(/), ['extensions/sandbox.ts', 'lib/sandbox-policy.mjs']);
-  const extension = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8');
+  const extension = source['extensions/sandbox.ts'];
   assert.match(extension, /buildRuntimeConfig\([^;]*\bobserved\b/);
   assert.match(extension, /\bsameLook\([^)]*\bobserved\)/);
   // What a look finds is passed along, never kept in the module between two calls.
-  for (const part of RULES) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /^(?:export )?(?:const \w+ = (?:\/\*\*[^\n]*?\*\/ )?new (?:Map|Set|WeakMap)\(|let )/m, part);
+  for (const part of RULES) assert.doesNotMatch(source[part], /^(?:export )?(?:const \w+ = (?:\/\*\*[^\n]*?\*\/ )?new (?:Map|Set|WeakMap)\(|let )/m, part);
 });
 
 // sandbox-policy.mjs held six things in 50 KB. What it puts together now lies
 // in modules of its own, which know nothing of it: each can be read and tested
 // alone.
 test('the sandbox rules are split by what they are about', () => {
-  for (const part of RULES.slice(1)) assert.doesNotMatch(readFileSync(join(PKG_ROOT, part), 'utf8'), /sandbox-policy\.mjs['"]/, `${part} does not use what is made of it`);
+  for (const part of RULES.slice(1)) assert.doesNotMatch(source[part], /sandbox-policy\.mjs['"]/, `${part} does not use what is made of it`);
 });
 
 // The doctor must work when the sandbox engine does not: it loads
@@ -219,7 +214,7 @@ test('the sandbox rules are split by what they are about', () => {
 // it imports at its top may lead there. sandbox-policy.mjs is on that way,
 // which is why writeRoots is not in write-roots.mjs, beside effectiveWriteRoots.
 test('the doctor does not load the sandbox engine through its imports', () => {
-  const imports = (/** @type {string} */ file) => [...readFileSync(join(PKG_ROOT, file), 'utf8').matchAll(/^import [^;]*? from ['"]\.\/([\w-]+\.mjs)['"]/gm)].map(match => `lib/${match[1]}`);
+  const imports = (/** @type {string} */ file) => [...source[file].matchAll(/^import [^;]*? from ['"]\.\/([\w-]+\.mjs)['"]/gm)].map(match => `lib/${match[1]}`);
   const reached = new Set(['lib/doctor.mjs']);
   for (const file of reached) for (const next of imports(file)) reached.add(next);
   assert.ok(reached.has('lib/sandbox-policy.mjs') && !reached.has('lib/sandbox-state.mjs'), [...reached].join(' '));
@@ -231,7 +226,7 @@ test('the doctor does not load the sandbox engine through its imports', () => {
 // For hosts and for folders that a command could not open. A cache folder is
 // not offered again after any refusal: nothing else is offered in its place.
 test('a host or folder is remembered as declined only when a person declined it', () => {
-  const lines = readFileSync(join(PKG_ROOT, 'extensions/sandbox.ts'), 'utf8').split('\n').filter(line => /refused(?:Hosts|Reads)\.add\(/.test(line));
+  const lines = source['extensions/sandbox.ts'].split('\n').filter(line => /refused(?:Hosts|Reads)\.add\(/.test(line));
   assert.equal(lines.length, 2);
   for (const line of lines) assert.match(line, /\.byUser\b/, line.trim());
 });
@@ -266,7 +261,7 @@ test('a saved profile is rebuilt in one place, and never written without knowing
 // tools, which are part of the prompt and change with the mode (web.ts).
 test('one source file names the system prompt, and only hands it on', () => {
   assert.deepEqual(using(/systemPrompt/i), ['extensions/instructions.ts']);
-  const src = readFileSync(join(PKG_ROOT, 'extensions/instructions.ts'), 'utf8');
+  const src = source['extensions/instructions.ts'];
   assert.deepEqual(src.match(/\S*systemPrompt\S*/gi), ['event.systemPromptOptions,', 'event.systemPrompt,']);
   assert.match(src, /instructionsUpdate\([^;]*,\s+event\.systemPromptOptions, \(\) => event\.systemPrompt, [^;]*\);/);
 });

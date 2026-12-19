@@ -733,7 +733,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   user and reads the effective policy again after each answer, including
   the secret guard setting. `lib/context-files.mjs` uses the same decision
   without prompts. `extensions/sandbox.ts` checks shell commands and owns
-  the grant dialog (`sandboxState.grant`). Add checks to `authorizeFile`.
+  the grant dialog (`sandboxState.grant`). It registers the permission commands
+  in `extensions/sandbox-commands.ts` with that same dialog and session.
+  Add checks to `authorizeFile`.
   All session exceptions,
   secret-file allowances included, live in `sandboxState.allowances`.
 - **Files are opened in the sandbox** (`lib/sandbox-files.mjs`, registered by
@@ -798,7 +800,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **The write guard reads on the host** (`readRealFile`), outside the sandbox: a
   regular file only, of exactly the size the model supplied or saw, never
   waiting and never following a link. What the model has seen it reads from
-  the conversation at the moment of the write (`seenContents`, on
+  the conversation at the moment of the write (`writeHistory`, on
   `buildSessionProjection`): the full reads, the model's own writes, and
   those with its own edits made to them the way pi's edit tool makes them
   (exact text only; a loose match means reading the file again). It keeps

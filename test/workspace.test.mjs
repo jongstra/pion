@@ -1,44 +1,20 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 // A project folder that holds several repositories: each has hooks and config
 // that run outside the sandbox when the user next uses git there.
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { workspaceFixture } from './command-fixture.mjs';
 
-const root = join(import.meta.dirname, '..');
-const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-workspace-')));
-const ws = join(home, 'Projects/workspace'), agent = join(home, '.pion/agent');
-for (const dir of [ws, agent]) mkdirSync(dir, { recursive: true });
-const prior = { cwd: process.cwd(), home: process.env.HOME, agent: process.env.PI_CODING_AGENT_DIR };
-process.chdir(ws);
-process.env.HOME = home;
-process.env.PI_CODING_AGENT_DIR = agent;
-process.env.PI_OFFLINE = '1';
-const load = p => import(pathToFileURL(join(root, p)).href);
-const { sandboxManager: manager, sandboxState, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
-const originals = Object.fromEntries(['initialize', 'reset', 'updateConfig', 'wrapWithSandboxArgv', 'cleanupAfterCommand'].map(name => [name, manager[name]]));
-let running;
-manager.initialize = async config => { running = config; }; manager.reset = async () => {}; manager.updateConfig = config => { running = config; };
-manager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
-manager.cleanupAfterCommand = () => {};
-const { buildRuntimeConfig } = await load('lib/sandbox-policy.mjs'), { projectRepositories } = await load('lib/git-protections.mjs');
-const { effectivePolicy } = await load('lib/policy.mjs'), { saveGrant } = await load('lib/exceptions.mjs');
-const { authorizeFile } = await load('lib/authorize.mjs');
-const { writeInSandbox } = await load('lib/sandbox-files.mjs');
-const { projectStatePath } = await load('lib/paths.mjs');
-const { baseProfile } = await load('lib/profiles.mjs');
-const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
-writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
-after(() => {
-  Object.assign(manager, originals);
-  process.chdir(prior.cwd);
-  for (const [key, value] of [['HOME', prior.home], ['PI_CODING_AGENT_DIR', prior.agent]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  rmSync(home, { recursive: true, force: true });
-});
-const skip = noClosedHome();
+const { home, cwd: ws, sandboxState, startSandbox, stopSandbox, runtime, loadCommands, skip } = await workspaceFixture();
+const { buildRuntimeConfig } = await import('../lib/sandbox-policy.mjs');
+const { projectRepositories } = await import('../lib/git-protections.mjs');
+const { effectivePolicy } = await import('../lib/policy.mjs');
+const { saveGrant } = await import('../lib/exceptions.mjs');
+const { authorizeFile } = await import('../lib/authorize.mjs');
+const { writeInSandbox } = await import('../lib/sandbox-files.mjs');
+const { projectStatePath } = await import('../lib/paths.mjs');
 const cannotHide = process.getuid?.() === 0 && 'root reads every folder';
 const none = () => ({ domains: [], readPaths: [], writePaths: [] });
 const repository = dir => { mkdirSync(join(dir, '.git/hooks'), { recursive: true }); writeFileSync(join(dir, '.git/config'), ''); return dir; };
@@ -104,17 +80,12 @@ test('no repository can be made in a folder around a protected one (macOS)', { s
 test('a repository made after the session started stays open, until the next session', { skip }, async () => {
   empty();
   const api = repository(join(ws, 'api'));
-  const loaded = await discoverAndLoadExtensions([root], ws, agent);
-  assert.deepEqual(loaded.errors, []);
-  const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
-  const notices = [];
-  const ctx = { cwd: ws, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s } } };
-  const start = async () => { for (const handler of extension.handlers.get('session_start')) await handler({}, ctx); };
+  const { start, run } = await loadCommands();
   const tool = path => authorizeFile('write', path, ws, effectivePolicy(ws), none()).verdict;
   await start();
   const clone = repository(join(ws, 'clone'));
-  await extension.commands.get('sandbox-enable').handler('', ctx); // builds the rules again
-  assert.ok(closed(running.filesystem.denyWrite, join(api, '.git/config')) && !closed(running.filesystem.denyWrite, join(clone, '.git/config')));
+  await run('sandbox-enable'); // builds the rules again
+  assert.ok(closed(runtime().filesystem.denyWrite, join(api, '.git/config')) && !closed(runtime().filesystem.denyWrite, join(clone, '.git/config')));
   for (const name of ['.git/hooks/pre-commit', '.git/config', '.git', '.GIT/Config', '.git/modules/x/config']) {
     assert.equal(tool(join(api, name)), 'deny', name);
     if (name === '.git/config') assert.equal(tool(join(clone, name)), 'allow');
@@ -122,10 +93,10 @@ test('a repository made after the session started stays open, until the next ses
   for (const name of ['.git/info/exclude', 'src/hooks/use.ts', '.gitignore']) assert.equal(tool(join(api, name)), 'allow', name);
   // The folder is gone for the moment of a rebuild: the protection is not.
   rmSync(api, { recursive: true });
-  await extension.commands.get('sandbox-enable').handler('', ctx);
-  if (process.platform === 'darwin') assert.ok(closed(running.filesystem.denyWrite, join(api, '.git/config')));
+  await run('sandbox-enable');
+  if (process.platform === 'darwin') assert.ok(closed(runtime().filesystem.denyWrite, join(api, '.git/config')));
   await start();
-  assert.ok(closed(running.filesystem.denyWrite, join(clone, '.git/config')), 'found by the next session');
+  assert.ok(closed(runtime().filesystem.denyWrite, join(clone, '.git/config')), 'found by the next session');
   assert.equal(tool(join(clone, '.git/config')), 'deny');
   await stopSandbox();
 });
@@ -194,18 +165,15 @@ test('a template file is not written into a folder the sandbox closed whole', { 
 
 test('/revoke finds a saved domain in another spelling', { skip }, async () => {
   empty();
-  const loaded = await discoverAndLoadExtensions([root], ws, agent);
-  const extension = loaded.extensions.find(e => e.path.endsWith('sandbox.ts'));
-  const notices = [];
-  const ctx = { cwd: ws, hasUI: true, ui: { notify(text) { notices.push(text); }, setStatus() {}, theme: { fg: (_, s) => s } } };
-  for (const handler of extension.handlers.get('session_start')) await handler({}, ctx);
+  const { start, run, notices } = await loadCommands();
+  await start();
   const file = projectStatePath(ws, 'sandbox.json');
   saveGrant(ws, 'project', 'domain', 'kept.example');
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   saved.network.allowedDomains.push('Docs.Example.', 'Bücher.example');
   writeFileSync(file, JSON.stringify(saved));
-  await extension.commands.get('revoke').handler('docs.example', ctx);
-  await extension.commands.get('revoke').handler('bücher.example', ctx);
+  await run('revoke', 'docs.example');
+  await run('revoke', 'bücher.example');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).network.allowedDomains, ['kept.example'], notices.join('\n'));
   await stopSandbox();
 });

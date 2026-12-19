@@ -2,17 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileVersion, seenContents, toldOf, writeKey, writeRefusal } from "../lib/write-guard.mjs";
+import { resolveToolPath } from "../lib/paths.mjs";
+import { fileVersion, writeHistory, writeRefusal } from "../lib/write-guard.mjs";
 
-test("writeKey normalizes relative segments and ~ but preserves case", () => {
+test("resolveToolPath normalizes relative segments and ~ but preserves case", () => {
   const cwd = "/repo";
-  assert.equal(writeKey("sub/../a.md", cwd), "/repo/a.md");
-  assert.equal(writeKey("/repo/a.md", cwd), "/repo/a.md");
+  assert.equal(resolveToolPath("sub/../a.md", cwd), "/repo/a.md");
+  assert.equal(resolveToolPath("/repo/a.md", cwd), "/repo/a.md");
   // case preserved: on a case-sensitive FS A.md and a.md are different files,
   // so a lowercased key would let a read of one green-light a blind write of
   // the other.
-  assert.equal(writeKey("A.md", cwd), "/repo/A.md");
-  assert.equal(writeKey("~/x.md", cwd), join(homedir(), "x.md"));
+  assert.equal(resolveToolPath("A.md", cwd), "/repo/A.md");
+  assert.equal(resolveToolPath("~/x.md", cwd), join(homedir(), "x.md"));
 });
 
 test("writeRefusal names the file and teaches read-first + the overlap recovery", () => {
@@ -33,7 +34,8 @@ test("a refusal carries the version of the file, before anything the model chose
   assert.match(refusal, /send the same write again/);
   const call = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: input }] });
   const ended = (/** @type {string} */ id, /** @type {string} */ text, isError = true) => ({ role: "toolResult", toolCallId: id, isError, content: [{ type: "text", text }] });
-  const told = (/** @type {any[]} */ messages) => toldOf(messages, (path) => path === "/f", version);
+  const told = (/** @type {any[]} */ messages, /** @type {string | undefined} */ current = undefined) =>
+    writeHistory(messages, path => path === "/f", current).toldOf(version);
   assert.equal(told([call("1", "write", { path: "/f" }), ended("1", refusal)]), true);
   assert.equal(told([]), false);
   assert.equal(told([call("1", "write", { path: "/other" }), ended("1", refusal)]), false, "another file");
@@ -47,13 +49,12 @@ test("a refusal carries the version of the file, before anything the model chose
   assert.equal(told([ended("1", refusal)]), false, "a result without its call");
   // Told in the same message as the call that asks: the model sent both before it could read the answer.
   const two = { role: "assistant", content: [{ type: "toolCall", id: "a", name: "write", arguments: { path: "/f" } }, { type: "toolCall", id: "b", name: "write", arguments: { path: "/f" } }] };
-  const asks = (/** @type {any[]} */ messages, /** @type {string} */ current) => toldOf(messages, (path) => path === "/f", version, current);
-  assert.equal(asks([two, ended("a", refusal)], "b"), false);
-  assert.equal(asks([two, ended("a", refusal), call("c", "write", { path: "/f" })], "c"), true, "in its next message it has read it");
-  assert.equal(asks([two, ended("a", refusal)], "unknown"), true, "a call the conversation does not hold is in no message");
+  assert.equal(told([two, ended("a", refusal)], "b"), false);
+  assert.equal(told([two, ended("a", refusal), call("c", "write", { path: "/f" })], "c"), true, "in its next message it has read it");
+  assert.equal(told([two, ended("a", refusal)], "unknown"), true, "a call the conversation does not hold is in no message");
 });
 
-test("seenContents: what a full read showed, what a write put there, and that with the model's own edits, newest first", () => {
+test("writeHistory: what a full read showed, what a write put there, and that with the model's own edits, newest first", () => {
   let calls = 0;
   /** @type {any[]} */ const messages = [];
   const did = (/** @type {string} */ name, /** @type {object} */ input, /** @type {any} */ content = [{ type: "text", text: "" }], isError = false) => {
@@ -61,7 +62,7 @@ test("seenContents: what a full read showed, what a write put there, and that wi
     messages.push({ role: "assistant", content: [{ type: "text", text: "…" }, { type: "toolCall", id, name, arguments: input }] }, { role: "toolResult", toolCallId: id, isError, content });
   };
   const text = (/** @type {string} */ value) => [{ type: "text", text: value }];
-  const seen = () => seenContents(messages, (path) => path === "/f");
+  const seen = () => writeHistory(messages, path => path === "/f").contents;
   messages.push({ role: "user", content: "write /f" }, { role: "custom", customType: "x", content: "/f" }, { role: "branchSummary" });
   assert.deepEqual(seen(), []);
   did("read", { path: "/other" }, text("no"));

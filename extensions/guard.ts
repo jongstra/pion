@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GUARDED_TOOLS } from "../lib/guard.mjs";
 import { existsSync, realpathSync } from "node:fs";
-import { normalizeToolPath } from "../lib/paths.mjs";
+import { normalizeToolPath, toolPath } from "../lib/paths.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
 import { addException } from "../lib/exceptions.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
@@ -23,12 +23,9 @@ export default function (pi: ExtensionAPI) {
       return block("web_fetch requires open mode. The user can review /mode open; a domain exception does not enable this tool.");
     }
     if (!guardedTools.has(event.toolName)) return;
-    // pi's coding-agent tools name it `path`; its harness/beta variants use
-    // `file_path`, and pi's own renderers already read either. Accepting both
-    // costs nothing and means a tool set that switches naming cannot walk
-    // straight past the guard. grep/find/ls default to cwd when it is omitted.
+    // grep/find/ls default to cwd when the path is omitted.
     const input = event.input as { path?: unknown; file_path?: unknown };
-    const named = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : undefined;
+    const named = toolPath(input);
     const allowances = sandboxState.allowances;
     try {
       // pi's read tool also tries other spellings of a name that is not there
