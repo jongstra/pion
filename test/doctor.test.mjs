@@ -44,8 +44,8 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.match(formatDiagnostics({ ...report, requests: { silence: 30000, retry: { maxRetries: 2 } } }), /may last 0\.5 min; a failed request is sent again up to 2 times\n  Next: a local model[^\n]*\nModel scope/);
     // The longest reply per endpoint, and where it comes from.
     assert.deepEqual(report.endpoints.map(e => e.longestReply), [
-      { tokens: 65536, source: 'default' }, { tokens: 32768, source: 'models.json' }]);
-    assert.match(text, /Endpoint local: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 65,536 tokens \(Pion's default\)/);
+      { tokens: 250000, source: 'default' }, { tokens: 32768, source: 'models.json' }]);
+    assert.match(text, /Endpoint local: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 250,000 tokens \(Pion's default\)/);
     assert.match(text, /Endpoint capped: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 32,768 tokens \(maxTokens in models.json\)/);
     // A window nobody configured is the fallback, and only applies to models
     // whose endpoint reported no length of their own: say both, because an

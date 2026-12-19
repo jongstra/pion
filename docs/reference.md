@@ -304,11 +304,15 @@ Mistral, Groq). A model that reports nothing gets 32k, Pion's own guess rather
 than the server's: it has to leave pi room to work, not just to load, and at 8k
 pi asked for a one-token reply and compacted every turn with no error shown.
 
-The output limit is per reply, not per task: a task of ten steps is ten
-replies, each with the full limit. No server reports one, so Pion uses 64k
-tokens, enough to write a long file or README in one go with thinking before
-it. Before each reply pi shortens it to the room the conversation leaves, so a
-small model needs no lower value. A reply that reaches the limit stops there.
+Pion allows up to **250,000 tokens per reply** by default, including reasoning
+and the final answer. Each step in a task gets a fresh allowance. Before each
+request, pi reduces the limit to fit the conversation and a safety margin
+inside the model's context window. The model can finish early. A reply that
+reaches the limit stops there.
+
+Long replies can take hours on a local model. If a server rejects a large
+output limit or you want replies to stop sooner, set a lower `maxTokens` for
+that provider in `models.json`.
 
 `pion doctor` shows each provider's context window and longest reply and where
 each comes from, so a window that fell back to the guess above is visible;

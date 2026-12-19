@@ -507,7 +507,8 @@ test("provider registers discovered models, fallback windows and explicit limits
   const discovered = model("stub", "test/model-a");
   assert.equal(discovered?.contextWindow, 4242);
   // Pi fits each reply into the remaining window. Keep the configured ceiling.
-  assert.equal(discovered.maxTokens, 65536);
+  assert.equal(discovered.maxTokens, 250000);
+  assert.equal(model("bare", "nameless/model")?.maxTokens, 250000);
   assert.equal(model("capped", "test/model-a")?.maxTokens, 100000);
   assert.equal(model("bare", "nameless/model")?.contextWindow, DEFAULT_CONTEXT_WINDOW);
 });

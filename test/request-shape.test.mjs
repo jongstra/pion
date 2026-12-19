@@ -1,9 +1,7 @@
 // @ts-nocheck -- real loopback transport and the pinned model runtime.
 //
-// What Pion's providers actually put on the wire. Two properties, both found
-// by reading the Harness Leaderboard's "harness issues" notes and both
-// currently correct, pinned here because a pi bump could take either away
-// without a word:
+// What Pion's providers actually put on the wire. The first two checks come
+// from the Harness Leaderboard's "harness issues" notes.
 //
 //   1. The model's earlier reasoning is replayed. Two harnesses on that board
 //      had whole runs re-done because they sent reasoning back only to
@@ -17,6 +15,7 @@
 //      0.2 the board's models reasoned in circles until the time limit. Pion
 //      registers a bare model entry and pi adds nothing, so every request
 //      runs at the local server's own defaults.
+//   3. The reply limit fits the remaining context even on small models.
 //
 // What this does NOT see: it captures one request from pi's own model runtime,
 // so it covers the body pi builds from a Pion-shaped provider, not a whole
@@ -32,13 +31,14 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModelRuntime } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js';
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from '../lib/endpoints.mjs';
 import { noLocalServer } from './home-fixture.mjs';
 
 /** Pion's registered model entry, as extensions/provider.ts modelEntry builds it. */
 const PION_MODEL = {
   id: 'local/model', name: 'local/model', reasoning: false, input: ['text'],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: 32768, maxTokens: 65536,
+  contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS,
 };
 
 /** The whole body Pion's providers are expected to produce. Checked as an
@@ -105,6 +105,16 @@ async function capturedRequest(extra = {}) {
     else process.env.PI_CODING_AGENT_DIR = previous;
   }
 }
+
+test('the reply limit fits the window and respects provider overrides', { skip: await noLocalServer() }, async () => {
+  const large = { contextWindow: 1048576 };
+  const full = await capturedRequest(large);
+  assert.equal(full.max_completion_tokens, 250000);
+  const small = await capturedRequest();
+  assert.ok(small.max_completion_tokens > 0 && small.max_completion_tokens < DEFAULT_CONTEXT_WINDOW);
+  const limited = await capturedRequest({ ...large, maxTokens: 16384 });
+  assert.equal(limited.max_completion_tokens, 16384);
+});
 
 test("a Pion provider replays the model's earlier reasoning", { skip: await noLocalServer() }, async () => {
   const sent = await capturedRequest();
