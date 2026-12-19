@@ -3,8 +3,12 @@
 ## Unreleased
 
 - **Longer replies for reasoning models.** Pion now allows up to 250,000 tokens
-  per reply by default, including thinking. Requests still fit the remaining
-  context. Existing `maxTokens` settings in `models.json` take precedence.
+  per reply by default, including thinking. Pion respects smaller output
+  limits reported by individual models. Existing `maxTokens` settings in
+  `models.json` take precedence. Requests still fit the remaining context.
+- **Truncated replies in scripts.** When pi cannot recover a cut-off reply,
+  `pion -p` preserves the partial answer, reports the truncation and exits
+  with status 1.
 
 ## 0.3.14 (November 2026)
 

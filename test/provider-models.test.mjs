@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeContextWindows, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
+import { mergeModelLimits, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
 test("parses OpenAI-style /v1/models response", () => {
   const body = { object: "list", data: [{ id: "qwen2.5-coder" }, { id: "llama-3.3-70b" }] };
@@ -42,6 +42,22 @@ test("extracts mlx-serve's live context limit instead of the model maximum", () 
   assert.deepEqual(parseModelList(body), [{ id: "model", contextWindow: 153600 }]);
 });
 
+test("only explicit, positive output limits count, independently of context size", () => {
+  const data = [
+    { id: "flat", context_length: 131072, max_completion_tokens: 16384 },
+    { id: "output", max_output_tokens: 32768 },
+    { id: "routed", max_completion_tokens: 65536, top_provider: { max_completion_tokens: 8192 } },
+    { id: "unknown", max_tokens: 4096, max_completion_tokens: 0, max_output_tokens: "512" },
+    { id: "invalid", max_completion_tokens: -1, max_output_tokens: 1.5 },
+  ];
+  assert.deepEqual(parseModelList({ data }), [
+    { id: "flat", contextWindow: 131072, maxTokens: 16384 },
+    { id: "output", maxTokens: 32768 },
+    { id: "routed", maxTokens: 8192 },
+    { id: "unknown" }, { id: "invalid" },
+  ]);
+});
+
 test("tolerates garbage", () => {
   assert.deepEqual(parseModelList(null), []);
   assert.deepEqual(parseModelList({ data: "nope" }), []);
@@ -54,15 +70,18 @@ test("nativeModelsUrl derives LM Studio's /api/v0/models from a /v1 baseUrl", ()
   assert.equal(nativeModelsUrl("https://org.internal/llm"), null);
 });
 
-test("mergeContextWindows fills gaps by id without overwriting", () => {
-  const models = [{ id: "a" }, { id: "b", contextWindow: 1000 }, { id: "c" }];
+test("native metadata fills gaps by ID and the lower output limit wins", () => {
+  const models = [{ id: "a", maxTokens: 32 }, { id: "b", contextWindow: 1000 }, { id: "c" }, { id: "d", maxTokens: 256 }];
   const extra = [
-    { id: "a", contextWindow: 262144 },
-    { id: "b", contextWindow: 5 },
+    { id: "a", contextWindow: 262144, maxTokens: 512 },
+    { id: "b", contextWindow: 5, maxTokens: 128 },
+    { id: "d", maxTokens: 64 },
+    { id: "unlisted", contextWindow: 7 },
   ];
-  assert.deepEqual(mergeContextWindows(models, extra), [
-    { id: "a", contextWindow: 262144 },
-    { id: "b", contextWindow: 1000 },
+  assert.deepEqual(mergeModelLimits(models, extra), [
+    { id: "a", contextWindow: 262144, maxTokens: 32 },
+    { id: "b", contextWindow: 1000, maxTokens: 128 },
     { id: "c" },
+    { id: "d", maxTokens: 64 },
   ]);
 });

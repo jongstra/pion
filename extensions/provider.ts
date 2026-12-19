@@ -7,13 +7,13 @@ import { resolveConfigValue } from "../node_modules/@earendil-works/pi-coding-ag
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, parseArgs, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
-import { configuredModel, mergeContextWindows, modelName, nativeModelsUrl, parseModelList, selectedModel } from "../lib/provider-models.mjs";
+import { configuredModel, mergeModelLimits, modelName, nativeModelsUrl, parseModelList, selectedModel } from "../lib/provider-models.mjs";
 
 type Endpoint = ReturnType<typeof loadEndpoints>[number];
 type DiscoveredModel = ReturnType<typeof parseModelList>[number];
 
-// Precedence for the metadata pi needs: explicit models.json override, then
-// what the endpoint reported during discovery, then a conservative default.
+// Explicit settings win. A server may lower the default reply budget for
+// an individual model, even if its context window is much larger.
 function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
   return {
     id: model.id,
@@ -22,7 +22,7 @@ function modelEntry(model: DiscoveredModel, endpoint: Endpoint) {
     input: ["text"] as ("text" | "image")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: endpoint.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: endpoint.maxTokens ?? DEFAULT_MAX_TOKENS,
+    maxTokens: endpoint.maxTokens ?? Math.min(DEFAULT_MAX_TOKENS, model.maxTokens ?? Infinity),
   };
 }
 
@@ -83,7 +83,7 @@ async function discoverModels(baseUrl: string, key: string | undefined) {
     nativeUrl ? fetchModels(nativeUrl, key) : null,
   ]);
   // The optional metadata route must not hide the primary discovery outcome.
-  return { ...v1, models: mergeContextWindows(v1.models, native?.models ?? []) };
+  return { ...v1, models: mergeModelLimits(v1.models, native?.models ?? []) };
 }
 
 function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel>>,
@@ -96,6 +96,21 @@ function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel
 }
 
 export default async function (pi: ExtensionAPI) {
+  // pi 1.10 omits a truncated reply before trying to compact and retry.
+  // When there is nothing to compact, print mode sees no reply and exits 0.
+  // Only restore an omission still at the end after all retries. Keep the
+  // original length stop so pi prints the partial text and exits with an error.
+  pi.on("agent_before_settle", ({ context, entries }, { mode }) => {
+    if (mode !== "print") return;
+    const edit = context.contextEntries.at(-1)?.sourceEntry;
+    if (edit?.type !== "context_edit" || edit.replacement !== null) return;
+    const reply = context.contextEntries.at(-2)?.sourceEntry;
+    if (reply?.type !== "message" || reply.id !== edit.targetId ||
+        reply.message.role !== "assistant" || reply.message.stopReason !== "length") return;
+    const content = reply.message.content.filter(block => block.type === "text");
+    return { entries: [...entries, { type: "context_edit", targetId: reply.id, replacement: { content } }] };
+  });
+
   // Record why pi made the choice while we still have the discovery results.
   // A later /model choice must not inherit the startup fallback's explanation.
   pi.on("model_select", () => { providerState.selection = undefined; });

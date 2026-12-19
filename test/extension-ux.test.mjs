@@ -485,12 +485,32 @@ async function modelServer(t, respond) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
+test("a failed length recovery restores only visible text and leaves a successful retry alone", async () => {
+  const [settle] = ext("provider.ts").handlers.get("agent_before_settle");
+  const text = { type: "text", text: "partial" };
+  const reply = { type: "message", id: "a", message: { role: "assistant", stopReason: "length",
+    content: [{ type: "thinking", thinking: "private" }, text] } };
+  const omission = { type: "context_edit", targetId: "a", replacement: null };
+  const finish = (mode, ...entries) => settle({
+    entries: [], context: { contextEntries: entries.map(sourceEntry => ({ sourceEntry })) },
+  }, { mode });
+  assert.deepEqual(await finish("print", reply, omission), { entries: [{ ...omission, replacement: { content: [text] } }] });
+  for (const mode of ["tui", "rpc", "json"]) assert.equal(await finish(mode, reply, omission), undefined);
+  assert.equal(await finish("print", reply, omission, { type: "message", id: "b" }), undefined);
+  assert.equal(await finish("print", reply, { ...omission, targetId: "other" }), undefined);
+  assert.equal(await finish("print", { ...reply, message: { ...reply.message, stopReason: "error" } }, omission), undefined);
+});
+
 // Registration has broken silently on pi upgrades. Check what actually
 // reached the registry, including endpoints with no context metadata.
 test("provider registers discovered models, fallback windows and explicit limits", { skip: await noLocalServer() }, async t => {
   const { DEFAULT_CONTEXT_WINDOW } = await import("../lib/endpoints.mjs");
   const base = await modelServer(t, (url, res) => {
-    if (url === "/v1/models") res.end(JSON.stringify({ data: [{ id: "test/model-a", context_length: 4242 }] }));
+    if (url === "/v1/models") res.end(JSON.stringify({ data: [
+      { id: "test/model-a", context_length: 4242 },
+      { id: "small-output", max_output_tokens: 8192 },
+      { id: "large-output", max_completion_tokens: 500000 },
+    ] }));
     else if (url === "/bare/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
     else { res.writeHead(404); res.end("{}"); } // No optional LM Studio metadata.
   });
@@ -508,6 +528,9 @@ test("provider registers discovered models, fallback windows and explicit limits
   assert.equal(discovered?.contextWindow, 4242);
   // Pi fits each reply into the remaining window. Keep the configured ceiling.
   assert.equal(discovered.maxTokens, 250000);
+  assert.equal(model("stub", "large-output")?.maxTokens, 250000);
+  assert.equal(model("stub", "small-output")?.maxTokens, 8192);
+  assert.equal(model("capped", "small-output")?.maxTokens, 100000, "an explicit setting overrides discovery");
   assert.equal(model("bare", "nameless/model")?.maxTokens, 250000);
   assert.equal(model("capped", "test/model-a")?.maxTokens, 100000);
   assert.equal(model("bare", "nameless/model")?.contextWindow, DEFAULT_CONTEXT_WINDOW);

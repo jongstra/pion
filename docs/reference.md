@@ -305,18 +305,22 @@ than the server's: it has to leave pi room to work, not just to load, and at 8k
 pi asked for a one-token reply and compacted every turn with no error shown.
 
 Pion allows up to **250,000 tokens per reply** by default, including reasoning
-and the final answer. Each step in a task gets a fresh allowance. Before each
-request, pi reduces the limit to fit the conversation and a safety margin
-inside the model's context window. The model can finish early. A reply that
-reaches the limit stops there.
+and the final answer. A model can advertise a lower output limit through
+`max_completion_tokens`, `max_output_tokens` or
+`top_provider.max_completion_tokens`. Each step gets a fresh allowance.
+Before each request, pi reduces it to leave room for the conversation and a
+safety margin inside the model's context window.
+
+If a reply is cut short, pi may compact the conversation and retry once.
+If the reply remains truncated, `pion -p` prints any partial answer, warns
+on standard error and exits with status 1.
 
 Long replies can take hours on a local model. If a server rejects a large
 output limit or you want replies to stop sooner, set a lower `maxTokens` for
 that provider in `models.json`.
 
-`pion doctor` shows each provider's context window and longest reply and where
-each comes from, so a window that fell back to the guess above is visible;
-`/doctor` in a session adds the active model's context and longest reply, and
+`pion doctor` shows the configured limits or defaults for each provider.
+`/doctor` in a session adds the active model's context and reply limits.
 `pion --list-models` lists both per model (`context`, `max-out`).
 
 Both can be set per provider, and a set value wins over what the server

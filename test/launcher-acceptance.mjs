@@ -31,6 +31,7 @@ for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skil
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
+let model = { id: 'fixture' }, truncate = false;
 let respond = () => 'PION_SMOKE_OK';
 const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
@@ -38,19 +39,27 @@ const server = createServer((req, res) => {
   req.on('data', chunk => { body += chunk; });
   if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
+    res.end(JSON.stringify({ data: [model] }));
   } else if (req.url === '/v1/chat/completions') {
     req.on('end', () => {
       requests++;
       lastRequest = body;
-      const answer = respond(JSON.parse(body));
+      const request = JSON.parse(body);
+      if (request.max_completion_tokens > model.top_provider?.max_completion_tokens) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Output limit exceeded' } }));
+        return;
+      }
+      const answer = respond(request);
       const delta = Array.isArray(answer)
         ? { tool_calls: answer.map((tool, index) => ({ index, id: `call_${requests}_${index}`, ...tool })) }
         : { content: answer };
+      const finish = truncate ? 'length' : delta.tool_calls ? 'tool_calls' : 'stop';
+      const output = truncate ? request.max_completion_tokens : 5;
       res.setHeader('Content-Type', 'text/event-stream');
       for (const data of [
         { choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] },
-        { choices: [{ index: 0, delta: {}, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
+        { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: output, total_tokens: 10 + output } },
       ]) res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', ...data })}\n\n`);
       res.end('data: [DONE]\n\n');
     });
@@ -92,6 +101,26 @@ try {
   // Check the tool list in the prompt itself, separate from the callable schema.
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);
+
+  // With only one turn there is nothing to compact. A length stop below the
+  // configured ceiling must still deliver partial text and fail the script.
+  model = { id: 'fixture', context_length: 131072 };
+  truncate = true;
+  const partial = await launch(settings);
+  assert.equal(partial.code, 1, partial.output);
+  assert.equal(partial.sent, 1);
+  assert.equal(partial.stdout.trim(), 'PION_SMOKE_OK');
+  assert.match(partial.stderr, /truncated/i);
+  truncate = false;
+
+  // A large context does not mean the server accepts an equally large reply.
+  model = { id: 'fixture', context_length: 262144, top_provider: { max_completion_tokens: 65536 } };
+  const capped = await launch(settings);
+  assert.equal(capped.code, 0, capped.output);
+  assert.equal(JSON.parse(lastRequest).max_completion_tokens, 65536);
+  assert.match(capped.stdout, /PION_SMOKE_OK/);
+  model = { id: 'fixture' };
+
   const disabled = await launch(settings, ['--no-session', '--exclude-tools', 'subagent']);
   assert.equal(disabled.sent, 1, disabled.output);
   assert.doesNotMatch(prompt(), /^- subagent:/m);
