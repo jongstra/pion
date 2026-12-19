@@ -1,5 +1,5 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ ctx.ui.confirm = async (title, message) => { asked.push(`${title}\n${message}`);
 ctx.sessionManager = { buildContextEntries: () => conversation };
 // What the model still gets of the conversation: pi keeps a message of the extension there.
 const conversation = [], sentWith = [];
+beforeEach(() => { conversation.length = sentWith.length = 0; });
 loaded.runtime.sendMessage = (message, options) => { sentWith.push(options); conversation.push({ type: 'custom_message', ...message }); };
 const list = () => projectFolders(cwd, sandboxState.allowances);
 // The agent starts on a prompt of the user: the system prompt it gets, and what Pion tells it in a message.
@@ -137,7 +138,6 @@ test('/project-add --read gives reading only, and changes between the two', { sk
 });
 
 test('the agent hears of added folders once, of a change, and again where what it heard is gone', { skip }, async () => {
-  await told(); // whatever the tests before left untold
   assert.equal(await told(), '');
   answer = true;
   await run('project-add', other);
@@ -148,6 +148,7 @@ test('the agent hears of added folders once, of a change, and again where what i
   // again in a new process on the same conversation (a restart for /mode, a resume).
   assert.equal(await told(), '');
   await run('project-add', `--read ${docs}`);
+  assert.deepEqual(list(), [{ path: other, access: 'write' }, { path: docs, access: 'read' }]);
   const second = await told();
   assert.match(second, /^<added_folders>\nThis replaces what you were told about added folders before\.\nBesides the project/);
   assert.ok(second.includes(JSON.stringify(other)) && second.includes(JSON.stringify(docs)));
@@ -175,6 +176,28 @@ test('the agent hears of added folders once, of a change, and again where what i
   await run('project-remove', docs);
   assert.equal(await told(), '<added_folders>\nThe user took back the folders they had added: only the project is left to work in.\n</added_folders>');
   assert.equal(await told(), '');
+});
+
+test('each folder listing follows the current targets of the deny rules', { skip }, async () => {
+  await run('project-add', other);
+  await run('project-add', docs);
+  const file = projectStatePath(cwd, 'sandbox.json'), before = readFileSync(file, 'utf8');
+  const config = JSON.parse(before);
+  const link = join(home, 'denied');
+  config.filesystem.denyRead.push(link);
+  config.filesystem.denyWrite.push(other);
+  try {
+    symlinkSync(docs, link);
+    writeFileSync(file, JSON.stringify(config));
+    assert.deepEqual(list(), [{ path: other, access: 'read' }, { path: docs, access: 'closed' }]);
+    rmSync(link);
+    symlinkSync(other, link);
+    assert.deepEqual(list(), [{ path: other, access: 'closed' }, { path: docs, access: 'write' }]);
+  } finally {
+    writeFileSync(file, before);
+    await run('project-remove', other);
+    await run('project-remove', docs);
+  }
 });
 
 test('/project-add refuses what cannot be a project folder, without a question', { skip }, async () => {
@@ -215,14 +238,16 @@ test('the list of added folders is only a list: it grants nothing', { skip }, as
   }
   // A folder that is gone, or is a link by now, is not told to the agent.
   rmSync(file);
-  await run('project-add', other);
-  rmSync(other, { recursive: true });
+  const gone = join(home, 'Projects/gone');
+  mkdirSync(gone);
+  await run('project-add', gone);
+  rmSync(gone, { recursive: true });
   assert.equal(folderNote(cwd, sandboxState.allowances), undefined);
-  symlinkSync(docs, other);
+  symlinkSync(docs, gone);
   assert.equal(folderNote(cwd, sandboxState.allowances), undefined);
-  assert.match(await run('project-add'), /other.*not there/);
-  assert.match(await run('project-remove', other), /Removed/, 'and can still be removed');
-  assert.ok(!saved().allowWrite.includes(other));
+  assert.match(await run('project-add'), /gone.*not there/);
+  assert.match(await run('project-remove', gone + '/'), /Removed/, 'and can still be removed');
+  assert.ok(!saved().allowWrite.includes(gone));
 });
 
 // A command can make any number of folders unreadable, and each is closed whole

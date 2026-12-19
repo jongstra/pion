@@ -1,13 +1,13 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
 const { home, cwd, other, docs, agent, sandboxState, runtime, extension, applyMode, projectStatePath,
-  ctx, asked, run, saved, skip } = await commandFixture();
-const { setLocalPorts } = await import('../lib/exceptions.mjs');
+  ctx, asked, run, saved, skip, start } = await commandFixture();
+const { removeException, setLocalPorts, userExceptions } = await import('../lib/exceptions.mjs');
 const { classifyTarget } = await import('../lib/allow-target.mjs');
 
 const answers = [];
@@ -18,6 +18,15 @@ ctx.ui.select = async (title, options) => {
   return options.find(option => option === wanted || (wanted instanceof RegExp && wanted.test(option))) ?? wanted;
 };
 const runWith = (picks, name, args) => { answers.length = 0; answers.push(...picks); return run(name, args); };
+
+afterEach(async () => {
+  ctx.hasUI = true;
+  answers.length = 0;
+  const grants = userExceptions(cwd, sandboxState.allowances);
+  if (!grants.length) return;
+  for (const grant of grants) removeException(cwd, sandboxState.allowances, grant);
+  await start();
+});
 
 test('a target is a website or a path; what could be both is asked', () => {
   const kind = (text, existing = []) => classifyTarget(text, path => existing.includes(path));
@@ -95,11 +104,18 @@ test('/allow refuses what /sandbox-allow refuses', { skip }, async () => {
   applyMode(cwd, 'restricted');
   ctx.hasUI = false;
   assert.match(await run('allow', join(home, 'Projects')), /interactive/);
-  assert.match(await run('revoke'), /interactive/);
-  ctx.hasUI = true;
 });
 
 test('/revoke takes one exception back, by name or from a list', { skip }, async () => {
+  const allowDocs = async (scope = 'Allow for this project') => {
+    await runWith(['Allow for this session'], 'allow', `read ${docs}`);
+    await runWith([scope], 'allow', `write ${docs}`);
+  };
+  await runWith(['Allow for this project'], 'allow', 'example.org');
+  await allowDocs('Allow for all projects');
+  ctx.hasUI = false;
+  assert.match(await run('revoke'), /interactive/);
+  ctx.hasUI = true;
   const completions = () => extension.commands.get('revoke').getArgumentCompletions('').map(item => item.value);
   assert.ok(completions().includes('example.org') && completions().includes(docs));
   assert.match(await run('revoke', 'EXAMPLE.org'), /Removed domain example\.org/);
@@ -116,15 +132,13 @@ test('/revoke takes one exception back, by name or from a list', { skip }, async
   assert.ok(!runtime().filesystem.allowWrite.includes(docs));
   assert.ok(!JSON.parse(readFileSync(join(agent, 'sandbox.json'), 'utf8')).filesystem.allowWrite.includes(docs));
   // The kind may be named.
-  await runWith(['Read only', 'Allow for this session'], 'allow', docs);
-  await runWith(['Allow for this project'], 'allow', `write ${docs}`);
+  await allowDocs();
   assert.match(await run('revoke', `read ${docs}`), /Removed read/);
   assert.equal(asked.length, 0);
   assert.ok(saved('filesystem').allowWrite.includes(docs));
   await run('revoke', docs);
   // All of them at once.
-  await runWith(['Read only', 'Allow for this session'], 'allow', docs);
-  await runWith(['Allow for this project'], 'allow', `write ${docs}`);
+  await allowDocs();
   await runWith(['All of them'], 'revoke', docs);
   assert.ok(!saved('filesystem').allowWrite.includes(docs) && sandboxState.allowances.readPaths.length === 0);
   // Ask-first files and local ports.
@@ -149,10 +163,15 @@ test('/revoke takes one exception back, by name or from a list', { skip }, async
   // The base rules are not exceptions.
   assert.ok(!completions().some(value => ['.', '/tmp', 'github.com'].includes(value)));
   assert.match(await run('revoke', '/tmp'), /Nothing you allowed/);
-  // A folder that is gone, or a link by now, can still be taken back.
-  await runWith(['Allow for this project'], 'allow', `write ${other}x`);
-  symlinkSync(docs, `${other}x`);
-  assert.match(await run('revoke', `${other}x`), /Removed write/);
+  // The original name still works if a live or dangling link has taken its place.
+  for (const [name, target] of [['live', docs], ['dangling', join(home, 'missing')]]) {
+    const path = join(home, 'Projects', name);
+    await runWith(['Allow for this project'], 'allow', `write ${path}`);
+    assert.ok(saved().allowWrite.includes(path));
+    symlinkSync(target, path);
+    assert.match(await run('revoke', path), /Removed write/);
+    assert.ok(!saved().allowWrite.includes(path));
+  }
 });
 
 test('nothing is saved into a profile that does not parse: the grant is refused, and the file named', { skip }, async () => {

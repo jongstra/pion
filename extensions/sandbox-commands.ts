@@ -1,8 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { canonicalRule } from '../lib/address.mjs';
-import { classifyTarget } from '../lib/allow-target.mjs';
+import { classifyTarget, matchingExceptions } from '../lib/allow-target.mjs';
 import { audit } from '../lib/audit.mjs';
 import { cannotBeShown, shown, visible } from '../lib/display.mjs';
 import { grantRule, removeException, secretParts, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
@@ -59,8 +58,14 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
   // The short forms: Pion works out what is meant, the questions stay the same.
   const inScope = { session: 'this session', project: 'this project', global: 'all projects' } as const;
   const ofKind = { domain: 'website', read: 'read', write: 'write', secret: 'secret file', local: 'local ports' } as const;
-  const described = ({ scope, kind, value }: Exception, cwd: string, show = shown) =>
-    `${ofKind[kind]}  ${kind === 'local' ? '' : show(value) + ' '}(${inScope[scope]}${scope === 'project' && listedFolders(cwd).includes(value) ? ', added folder' : ''})`;
+  const describe = (items: Exception[], cwd: string, show = shown) => {
+    const added = new Set(items.some(item => item.scope === 'project') ? listedFolders(cwd) : []);
+    return items.map(({ scope, kind, value }) => {
+      const folder = scope === 'project' && added.has(value) ? ', added folder' : '';
+      const target = kind === 'local' ? '' : show(value) + ' ';
+      return `${ofKind[kind]}  ${target}(${inScope[scope]}${folder})`;
+    });
+  };
   const pick = async (ctx: ExtensionContext, title: string, options: string[]) => {
     const opts = { signal: AbortSignal.timeout(600_000) };
     const choice = await ctx.ui.select(title, options, opts);
@@ -70,8 +75,8 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
   const noPerson = (ctx: ExtensionContext, command: string) => ctx.ui.notify(`/${command} needs an interactive session: it asks you first.`, 'error');
   pi.registerCommand('allow', { description: 'Allow a website or a path: /allow <target>', handler: async (args, ctx) => {
     if (!args.trim()) {
-      const lines = userExceptions(ctx.cwd, allowances).map(exception => `  ${described(exception, ctx.cwd, visible)}`);
-      ctx.ui.notify(lines.length ? `You allowed:\n${lines.join('\n')}\nTake one back with /revoke. /sandbox shows every rule.`
+      const lines = describe(userExceptions(ctx.cwd, allowances), ctx.cwd, visible);
+      ctx.ui.notify(lines.length ? `You allowed:\n  ${lines.join('\n  ')}\nTake one back with /revoke. /sandbox shows every rule.`
         : 'You allowed nothing beyond the standard rules. Add something with /allow <website or path>', 'info');
       return;
     }
@@ -103,7 +108,7 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
       return;
     }
     const file = resolveToolPath(path!, ctx.cwd);
-    const now = folderAccess(file, ctx.cwd, allowances);
+    const now = folderAccess(file, ctx.cwd, allowances, config);
     const already = () => ctx.ui.notify(`${visible(file)} is already allowed (${inWords[now!]}).`, 'info');
     if (now === 'write') { already(); return; }
     if (matchesDeniedPath(file, ctx.cwd, config.filesystem.denyRead)) { ctx.ui.notify(policyDenial(target.access ?? 'read', file), 'warning'); return; }
@@ -136,25 +141,18 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     getArgumentCompletions: (prefix: string) => [...new Set(userExceptions(getCwd(), allowances).filter(({ kind }) => kind !== 'secret').map(({ value }) => value))]
       .filter(value => value.startsWith(prefix)).map(value => ({ value, label: visible(value) })),
     handler: async (args, ctx) => {
-      let found = userExceptions(ctx.cwd, allowances);
-      if (args.trim()) {
-        const target = classifyTarget(args, () => true);
-        const spell = (path: string) => [() => normalizeToolPath(path, ctx.cwd), () => resolveToolPath(path, ctx.cwd)].flatMap(spelled => { try { return [spelled().replace(/(.)\/+$/, '$1')]; } catch { return []; } });
-        const paths = target && 'path' in target && target.path !== undefined ? spell(target.path) : [];
-        found = found.filter(({ kind, value }) => {
-          if (!target) return false;
-          if ('local' in target) return kind === 'local';
-          if (kind === 'domain') return canonicalRule(value) === target.domain;
-          if (kind === 'local' || (target.access && kind !== target.access)) return false;
-          return paths.includes(normalizeToolPath(kind === 'secret' ? secretParts(value).file : value, ctx.cwd));
-        });
+      const target = args.trim();
+      const found = matchingExceptions(userExceptions(ctx.cwd, allowances), target, ctx.cwd);
+      if (!found.length) {
+        ctx.ui.notify(target ? `Nothing you allowed matches ${visible(target)}. /allow lists it; /sandbox shows every rule.`
+          : 'You allowed nothing beyond the standard rules.', 'info');
+        return;
       }
-      if (!found.length) { ctx.ui.notify(args.trim() ? `Nothing you allowed matches ${visible(args.trim())}. /allow lists it; /sandbox shows every rule.` : 'You allowed nothing beyond the standard rules.', 'info'); return; }
       let chosen = found;
-      if (!args.trim() || found.length > 1) {
+      if (!target || found.length > 1) {
         if (!ctx.hasUI) { noPerson(ctx, 'revoke'); return; }
-        const options = found.map(exception => described(exception, ctx.cwd));
-        const all = args.trim() ? ['All of them'] : [];
+        const options = describe(found, ctx.cwd);
+        const all = target ? ['All of them'] : [];
         const choice = await pick(ctx, 'What do you want to take back?', ['Abort', ...options, ...all]);
         if (!choice) { unchanged(ctx); return; }
         if (choice !== 'All of them') chosen = [found[options.indexOf(choice)]];
@@ -180,8 +178,9 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     const checked = checkFolder(named, access, ctx.cwd);
     if ('reason' in checked) { ctx.ui.notify(visible(checked.reason), 'warning'); return; }
     const { path } = checked;
-    const known = projectFolders(ctx.cwd, allowances).find(folder => folder.path === path);
-    if (known?.access === access) { ctx.ui.notify(`${visible(path)} is already added (${inWords[access]}).`, 'info'); return; }
+    if (listedFolders(ctx.cwd).includes(path) && folderAccess(path, ctx.cwd, allowances) === access) {
+      ctx.ui.notify(`${visible(path)} is already added (${inWords[access]}).`, 'info'); return;
+    }
     if (!ctx.hasUI) { noPerson(ctx, 'project-add'); return; }
     const opts = { signal: AbortSignal.timeout(600_000) };
     const allowed = access === 'read' ? 'The agent may read everything in it, except .env files and other closed files.'
