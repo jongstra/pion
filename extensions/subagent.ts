@@ -15,10 +15,11 @@ const text = (text: string) => ({ type: 'text' as const, text });
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: 'subagent', label: 'Subagent', exposure: 'model-only', executionMode: 'sequential',
+    promptSnippet: 'Delegate independent read-only tasks in parallel or use work mode to edit files and run commands.',
     description: 'Delegate self-contained tasks to fresh copies of the active model. They share the project and its instructions, but cannot see this chat or delegate further. Returns their reports in order.',
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1, maxLength: 8000 }), { minItems: 1, maxItems: 3 }),
-      mode: Type.Optional(Type.String({ enum: ['read', 'work'], description: 'read (default) for up to three parallel read-only tasks. work for one task that may edit files and run commands.' })),
+      mode: Type.Optional(Type.String({ enum: ['read', 'work'], description: 'read (default) for parallel read-only tasks. work for one task that may edit files and run commands.' })),
     }),
     async execute(_id, { tasks, mode }, signal, onUpdate, ctx) {
       requireSandbox();

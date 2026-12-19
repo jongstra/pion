@@ -89,6 +89,12 @@ try {
   }
   assert.ok(lastRequest.includes('REPO_AGENTS_MD'), "the project's AGENTS.md is still read");
   assert.ok(lastRequest.includes('context-docs'), "Pion's own bundled skill is still offered");
+  // Check the tool list in the prompt itself, separate from the callable schema.
+  const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
+  assert.match(prompt(), /^- subagent: .*read-only.*work/m);
+  const disabled = await launch(settings, ['--no-session', '--exclude-tools', 'subagent']);
+  assert.equal(disabled.sent, 1, disabled.output);
+  assert.doesNotMatch(prompt(), /^- subagent:/m);
   // A model outside the global enabledModels must never receive a prompt, even
   // when selected explicitly. This failed silently while the launcher ran pi's
   // bundled CLI, whose private ModelRuntime the preload never patched.
@@ -152,11 +158,14 @@ try {
   const path = 'example.txt', read = call('read', { path }), other = 'other.txt';
   writeFileSync(join(repo, path), 'ORIGINAL');
   writeFileSync(join(repo, other), 'Other');
+  const sameTurn = 'same-turn.txt';
+  writeFileSync(join(repo, sameTurn), 'Unread');
   const script = [
     [read],
     // Some model servers omit the call ID. The worker must still have its own history.
     [{ ...call('subagent', { mode: 'work', tasks: ['Change example'] }), id: undefined }],
-    [call('read', { path: other }), call('write', { path, content: 'Updated' })],
+    [call('read', { path: other }), call('read', { path: sameTurn }),
+      call('write', { path: sameTurn, content: 'Blind' }), call('write', { path, content: 'Updated' })],
     // The first write is now allowed by the refusal, the second by the worker's read.
     [call('write', { path, content: 'Updated' }), call('write', { path: other, content: 'Also updated' })],
     [call('edit', { path, edits: [{ oldText: 'Updated', newText: 'Changed' }] })],
@@ -174,7 +183,10 @@ try {
   const worker = JSON.stringify(turns[2].messages);
   assert.match(worker, /REPO_AGENTS_MD/);
   assert.doesNotMatch(worker, /ORIGINAL|Reply with the smoke marker/);
-  assert.match(turns[3].messages.at(-1).content, /already exists/);
+  const [freshRead, sameTurnWrite, parentOnlyWrite] = turns[3].messages.slice(-3);
+  assert.equal(freshRead.content, 'Unread');
+  assert.match(sameTurnWrite.content, /already exists/, 'a read in this turn cannot authorize a write');
+  assert.match(parentOnlyWrite.content, /already exists/, 'a parent read cannot authorize a worker write');
   assert.equal(readFileSync(join(repo, path), 'utf8'), 'Changed');
   assert.equal(readFileSync(join(repo, other), 'utf8'), 'Also updated');
   assert.match(turns[6].messages.at(-2).content, /Changed/);
