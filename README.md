@@ -6,6 +6,10 @@ network is **closed by default**, and everything security-relevant is pinned.
 It uses a model you host yourself: locally, for example with LM Studio, or
 behind your own LLM endpoint.
 
+Pion includes [**subagents**](#delegate-a-task) that use your active model
+and follow the same sandbox rules. Ask them to review code in parallel, or
+have a subagent fix a bug and run the tests.
+
 Pion is a separate project, not made by the developers of Pi. It installs its
 own pinned copy of pi and keeps its config in `~/.pion/agent`. If you already
 use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
