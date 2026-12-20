@@ -12,7 +12,7 @@
 import { test, after } from "node:test";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -232,6 +232,28 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
   const typed = await wrapped.getSuggestions(["/set"], 0, 4, {});
   assert.equal(typed.items[0].label, "settings", "fuzzy ranking wins once letters are typed");
   assert.equal(typeof wrapped.applyCompletion, "function", "delegation intact");
+});
+
+test('/context forwards registry arguments and refuses unsupported source options before spawning', async () => {
+  const root = join(agentDir, 'context-fixture');
+  for (const dir of ['extensions', 'lib', 'templates', 'node_modules/.bin']) mkdirSync(join(root, dir), { recursive: true });
+  for (const file of ['extensions/context.ts', 'lib/arguments.mjs', 'lib/context-catalog.mjs', 'templates/context-catalog.txt']) {
+    copyFileSync(join(PKG_ROOT, file), join(root, file));
+  }
+  const bin = join(root, 'node_modules/.bin/context');
+  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$0.log"\n', { mode: 0o700 });
+  const loaded = await discoverAndLoadExtensions([join(root, 'extensions/context.ts')], cwd, agentDir);
+  assert.deepEqual(loaded.errors, []);
+  const { handler } = loaded.extensions[0].commands.get('context');
+  const output = [];
+  const ctx = { ui: { notify: text => output.push(text) } };
+  await handler('install python 3.11', ctx);
+  assert.match(output.at(-1), /source recipe/);
+  await handler('install py --server staging', ctx);
+  assert.match(output.at(-1), /source recipe/);
+  assert.equal(existsSync(bin + '.log'), false);
+  await handler('install react 18.2.0 --server staging', ctx);
+  assert.equal(readFileSync(bin + '.log', 'utf8'), 'install\nnpm/react\n18.2.0\n--server\nstaging\n');
 });
 
 test("/context completions: subcommand menu and package stages stay non-blocking shapes", async () => {

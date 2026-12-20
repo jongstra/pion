@@ -201,7 +201,11 @@ export default function (pi: ExtensionAPI) {
       // `search` is Pion's name for the CLI's `browse` verb.
       const cliSub = sub === "search" ? "browse" : sub;
       const recipe = sub === "install" ? resolveCatalog(CATALOG, subArgs[0] ?? "") : undefined;
-      const runArgs = recipe?.args ?? [cliSub, ...subArgs];
+      if (recipe && recipe.args[0] !== "install" && subArgs.length > 1) {
+        ctx.ui.notify(`${recipe.names[0]} uses a source recipe. Use /context install ${recipe.names[0]} alone or /context add with your own tag.`, "error");
+        return;
+      }
+      const runArgs = recipe ? [...recipe.args, ...subArgs.slice(1)] : [cliSub, ...subArgs];
       // Source builds can take minutes; announce start, then report the tail.
       ctx.ui.notify(
         `context ${runArgs.join(" ")}: running (installs may take a few minutes)…`,

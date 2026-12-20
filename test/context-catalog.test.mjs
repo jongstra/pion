@@ -66,8 +66,10 @@ test('installer doc selection resolves aliases, deduplicates and rejects unknown
   assert.deepEqual(selectDocPackages(PKG_ROOT, 'none'), []);
   // Resolving the default bundle itself checks that every recipe is in the catalog.
   const defaults = selectDocPackages(PKG_ROOT, 'default');
-  assert.equal(defaults.length, 7);
-  assert.ok(defaults.some(entry => entry.installName === 'node/docs'));
+  assert.deepEqual(defaults, selectDocPackages(PKG_ROOT, 'python,go,rust,node,pandas,kubernetes,helm'));
+  const legacy = scratchCatalog('react | React | install npm/react\n');
+  writeFileSync(join(legacy, 'templates/context-packages.txt'), 'install npm/react\n');
+  assert.deepEqual(selectDocPackages(legacy, 'default'), selectDocPackages(legacy, 'react'));
   assert.deepEqual(selectDocPackages(PKG_ROOT, 'py,python,JS').map(entry => entry.names[0]), ['python', 'node']);
   for (const names of ['pythno', '', 'node,', 'python; touch BAD']) {
     assert.throws(() => selectDocPackages(PKG_ROOT, names), /Unknown doc collection/);

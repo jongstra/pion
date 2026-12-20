@@ -1,30 +1,9 @@
-# Optional offline doc bundle for the `context` CLI: installed by
-# sh install.sh --docs default (best-effort). Plain install.sh offers missing
-# docs in a terminal (No by default), and skips docs in scripts/CI.
-# --docs python,node selects catalog entries without prompting.
-# PION_REFRESH_DOC_PACKAGES=1 rebuilds selected collections from today's docs.
-# Edit this list to match your org's stack. Keep entries in sync with
-# context-catalog.txt (the /context install <name> catalog): this file is
-# the bundled subset of that catalog, VERBATIM (a test enforces it).
-#
-# Each non-comment line selects the matching catalog recipe:
-#   install <ecosystem>/<lib> [version]
-#       pre-built package from the registry: fast, small. Check availability
-#       first with: context browse <ecosystem>/<lib>
-#   add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch|tag>
-#       built from a repo's docs folder: clones the repo, slow the first time.
-#       Use --tag for unattended installs. Context labels main as main,
-#       v1.2 as 1.2 and lib@1.2 as 1.2. Set --pkg-version to override the
-#       label. Run `context list` for the installed name@version.
-# No spaces inside values: lines are word-split.
-
-# Languages
-add https://github.com/python/cpython --path Doc --name python/docs --tag main
-add https://github.com/golang/website --path _content --name go/docs --tag master
-add https://github.com/rust-lang/book --path src --name rust/book --tag main
-add https://github.com/nodejs/node --path doc/api --name node/docs --tag main
-
-# Libraries & infra
-add https://github.com/pandas-dev/pandas --path doc/source --name pip/pandas --tag main
-add https://github.com/kubernetes/website --path content/en/docs --name kubernetes/docs --tag main
-add https://github.com/helm/helm-www --path docs --name helm/docs --tag main
+# Optional documentation installed by sh install.sh --docs default.
+# Use one name per line from context-catalog.txt. Order is preserved.
+python
+go
+rust
+node
+pandas
+kubernetes
+helm
