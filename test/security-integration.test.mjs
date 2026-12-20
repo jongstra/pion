@@ -233,6 +233,19 @@ test('registered ls marks directories and both entry and byte truncation', async
   SandboxManager.wrapWithSandboxArgv = async command => ({ argv: ['/bin/bash', '-c', command], env: {} });
   t.after(() => { SandboxManager.wrapWithSandboxArgv = stub; });
   assert.equal(await list(500), 'a-folder/\nb-file');
+  // A deny can be a symlink. Resolve it again for the next listing.
+  const policy = projectStatePath(cwd, 'sandbox.json'), prior = readFileSync(policy, 'utf8');
+  const deny = join(cwd, 'hidden-by-link');
+  const config = JSON.parse(prior);
+  config.filesystem.denyRead.push(deny);
+  writeFileSync(policy, JSON.stringify(config));
+  try {
+    symlinkSync(join(dir, 'b-file'), deny);
+    assert.equal(await list(500), 'a-folder/');
+    rmSync(deny);
+    symlinkSync(join(dir, 'a-folder'), deny);
+    assert.equal(await list(500), 'b-file');
+  } finally { rmSync(deny, { force: true }); writeFileSync(policy, prior); }
   assert.match(await list(1), /^a-folder\/\n\[Pion: listing truncated/);
   for (let i = 0; i < 280; i++) writeFileSync(join(dir, 'é'.repeat(100) + i), '');
   const output = await list(500);
@@ -572,6 +585,11 @@ test('with home content protected, a command that names a folder outside the pro
     assert.match(shown, new RegExp(`Allow read: ${join(home, 'Documents', 'work').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`), 'the folder the file lies in');
     assert.match(shown, /outside the project/);
     assert.equal(declined.block, true);
+    for (const command of ['cat "$HOME/Documents/Client Files/notes.txt"', 'cat ~/Documents/Client\\ Files/notes.txt']) {
+      assert.equal((await call('bash', { command })).block, true);
+      assert.ok(shown.includes('/Documents/Client␣Files\n'), shown);
+    }
+    prompts = 1;
     // macOS finds the folder in another case too.
     if (existsSync(join(home, 'DOCUMENTS'))) {
       assert.equal((await call('bash', { command: `cat ${join(home, 'documents', 'WORK', 'letter.txt')}` })).block, true);
@@ -683,6 +701,7 @@ test('a running command that needs a new host makes Pion ask: once per host, one
     assert.match(shown, /Allow domain: files\.example/);
     assert.match(shown, /running command/);
     assert.match((await ask('files.example')).reason, /declined/);
+    assert.match((await call('bash', { command: 'curl https://Files.Example./' })).reason, /declined earlier/);
     assert.equal(prompts, 1, 'a declined host is not asked about again this session');
     // Only a person's no is remembered: a name that cannot be asked about is refused for what it is, each time.
     for (const again of [1, 2]) assert.match((await ask('a b.example')).reason, /not valid/, `try ${again}`);
@@ -701,6 +720,21 @@ test('a running command that needs a new host makes Pion ask: once per host, one
     applyMode(cwd, 'closed');
     assert.match((await ask('three.example')).reason, /closed mode/);
     assert.equal(prompts, 3);
+    applyMode(cwd, 'restricted');
+    choice = 'Abort';
+    const command = { command: 'curl https://explicit.example' };
+    assert.match((await call('bash', command)).reason, /not approved/);
+    assert.match((await ask('explicit.example')).reason, /declined earlier/);
+    assert.match((await call('bash', command)).reason, /declined earlier/);
+    assert.equal(prompts, 4);
+    choice = 'Allow for this session';
+    await ext('sandbox.ts').commands.get('sandbox-allow').handler('domain explicit.example', ctx);
+    assert.equal(await call('bash', command), undefined);
+    assert.equal(await ask('explicit.example'), true);
+    assert.equal(prompts, 5);
+    await start();
+    assert.equal(await ask('files.example'), true, 'a new session asks again');
+    assert.equal(prompts, 6);
   } finally {
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.domains.length = 0;
@@ -836,7 +870,8 @@ test('open-mode web_fetch asks before reaching a local address; the shell is not
   }
 });
 
-test('failed reinitialization invalidates execution', async () => {
+test('failed reinitialization invalidates execution', async t => {
+  t.after(async () => { failInit = false; await start(); });
   await stopSandbox(); failInit = true;
   await assert.rejects(() => startSandbox({}), /injected/);
   assert.equal((await call('bash', { command: 'true' }))?.block, true);
@@ -844,10 +879,10 @@ test('failed reinitialization invalidates execution', async () => {
   await assert.rejects(() => runSandboxed('true', cwd, { onData() {} }), /blocked/);
 });
 
-// pi's write/edit tools run in the host process, outside the OS sandbox: the
-// guard must refuse git hooks, git config and the .git entry itself, which
+// The guard must refuse git hooks, git config and the .git entry itself, which
 // run code the next time the user uses git in this project.
 test('write and edit cannot plant git hooks or config', async () => {
+  if (!sandboxState.ready) { failInit = false; await start(); }
   for (const path of ['.git/hooks/pre-commit', '.GIT/Hooks/post-checkout', '.git/config', '.git/modules/sub/hooks/x',
     '.git/worktrees/wt/config.worktree', '.git', join(cwd, '.git/hooks/pre-push')]) {
     for (const tool of ['write', 'edit']) {
@@ -858,6 +893,6 @@ test('write and edit cannot plant git hooks or config', async () => {
   }
   for (const path of ['src/hooks/useThing.ts', '.git/info/exclude', 'vendor/lib/.git/config', '.gitignore']) {
     const outcome = await call('write', { path, content: 'x' });
-    assert.notEqual(outcome?.reason?.includes('git hooks'), true, `${path} is ordinary project content`);
+    assert.equal(outcome, undefined, `${path} is ordinary project content: ${outcome?.reason}`);
   }
 });

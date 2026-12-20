@@ -43,6 +43,18 @@ test('allow rules resolve against the project, follow symlinks and preserve lite
     assert.ok(matchesPattern('real/a?.txt', ['real/*?.txt'], root));
     assert.equal(matchesPattern('real/ab.txt', ['real/*?.txt'], root), false);
     assert.ok(matchesPattern('real/new', ['/'], root));
+    const disconnected = join(root, 'disconnected');
+    symlinkSync(join(root, 'offline'), disconnected);
+    for (const rules of [[disconnected, 'real'], ['real', disconnected], [disconnected + '/*', 'real']]) {
+      assert.ok(matchesPattern('real/new', rules, root));
+    }
+    assert.throws(() => matchesPattern(disconnected, ['/'], root), /Dangling/);
+    assert.throws(() => matchesPattern('real/new', ['bad\0path', 'real'], root), /Invalid/);
+    const hidden = searchExclusions(root, root, [disconnected, 'real/hidden']);
+    assert.ok(hidden.includes('!disconnected') && hidden.includes('!real/hidden'));
+    mkdirSync(join(root, 'offline'));
+    assert.ok(searchExclusions(root, root, [disconnected]).includes('!offline'));
+    assert.ok(matchesPattern('offline/now', [disconnected], root));
     const config = { ...effectivePolicy(root), mode: /** @type {const} */ ('restricted') };
     // Older installations retain per-file entries; these must not become
     // mounts beneath the already protected .pi directory. The folder exists
@@ -234,6 +246,15 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
     const rules = (/** @type {string[]} */ writePaths, /** @type {NodeJS.Platform} */ platform = 'darwin', /** @type {string[]} */ notices = []) =>
       buildRuntimeConfig({ ...effectivePolicy(project), protectHome: false }, { domains: [], readPaths: [], writePaths }, project, { platform, onNotice: m => notices.push(m) });
     for (const platform of /** @type {const} */ (['darwin', 'linux'])) {
+      const file = join(lib, 'notes.txt');
+      writeFileSync(file, 'notes');
+      /** @type {string[]} */ const notices = [];
+      const one = rules([file], platform, notices);
+      assert.ok(mayWrite(one, file) && !mayWrite(one, join(lib, 'sibling')));
+      assert.ok(!notices.some(message => message.includes(file) || message.includes('ENOTDIR')), notices.join('\n'));
+      assert.ok(![...one.filesystem.denyRead, ...one.filesystem.denyWrite].some(rule => rule.startsWith(file + '/')));
+      const control = join(lib, '.git/config');
+      assert.ok(rules([control], platform).filesystem.denyWrite.includes(control));
       const { filesystem, git } = rules([lib], platform);
       for (const name of ['.git/hooks', '.git/config']) assert.ok(filesystem.denyWrite.includes(join(lib, name)), `${platform} ${name}`);
       for (const name of ['.env', '**/.env', '**/.env.*']) assert.ok(filesystem.denyRead.includes(join(lib, name)), `${platform} ${name}`);

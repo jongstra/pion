@@ -18,8 +18,10 @@ export default function (pi: ExtensionAPI) {
     requireSandbox(); signal?.throwIfAborted();
     const root = resolveToolPath(params.path || '.', ctx.cwd), denies = searchDenies(ctx.cwd);
     if (matchesDeniedPath(root, ctx.cwd, denies)) throw new Error('Pion: listing path denied by policy');
-    const entries = (await listInSandbox(root, ctx.cwd, signal)).filter(name => {
-      try { return !matchesDeniedPath(join(root, name), ctx.cwd, denies); } catch { return false; }
+    const names = await listInSandbox(root, ctx.cwd, signal);
+    const roots = new Map<string, string[]>();
+    const entries = names.filter(name => {
+      try { return !matchesDeniedPath(join(root, name), ctx.cwd, denies, roots); } catch { return false; }
     }).sort();
     const limit = Math.max(1, Math.min(2000, Math.floor(params.limit ?? 500)));
     const notice = '\n[Pion: listing truncated; narrow the path or raise the entry limit.]';

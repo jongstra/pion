@@ -144,6 +144,15 @@ test('paths a command names: absolute, home-relative and parent-relative ones', 
   assert.deepEqual(paths('ls $HOME/Downloads "${HOME}/Desktop"'), ['/home/dev/Desktop', '/home/dev/Downloads']);
   assert.deepEqual(paths('cp ../other/file.txt . && ls ..'), ['/home/dev/Projects', '/home/dev/Projects/other/file.txt']);
   assert.deepEqual(paths('tool --input=/data/set.csv'), ['/data/set.csv']);
+  const file = '/home/dev/Documents/Client  Files/notes.txt';
+  for (const command of ['cat "$HOME/Documents/Client  Files/notes.txt"', "cat '" + file + "'",
+    'cat ~/Documents/Client\\ \\ Files/notes.txt', 'cat ~/Documents/"Client  Files"/notes.txt']) {
+    assert.deepEqual(paths(command), [file]);
+  }
+  for (const command of ['cat "$HOME/Documents/$client/notes"', 'cat "$HOME/Documents/Client Files',
+    'cat "$HOME/Documents/$(choose)"', 'cat ~/Documents/*/notes', 'ls ~/Documents/{Client,Private}',
+    'ls \\$HOME/Documents', 'ls \\~/Documents', "ls '$HOME/Documents'"]) assert.deepEqual(paths(command), []);
+  assert.deepEqual(paths('ls ${HOME}/Documents'), ['/home/dev/Documents']);
   assert.deepEqual(paths('npm test && cat src/app.ts ./notes.md'), [], 'paths inside the project are not of interest');
 });
 
@@ -165,6 +174,10 @@ test('a program that could not open something in a closed folder leads to a ques
   assert.deepEqual(ask("PermissionError: [Errno 1] Operation not permitted: '../shared lib/m.py'"), ['/home/dev/Projects/shared lib']);
   assert.deepEqual(ask("Error: Cannot find module '../lib'\nRequire stack:"), ['/home/dev/Projects/lib']);
   assert.deepEqual(ask('ls: /home/dev/Documents: Operation not permitted'), ['/home/dev/Documents']);
+  assert.deepEqual(ask('cat: /home/dev/Documents/Client Files/notes.txt: Permission denied'), ['/home/dev/Documents/Client Files']);
+  assert.deepEqual(ask('Directory /home/dev/Documents/work not found'), []);
+  assert.deepEqual(ask('open /home/dev/Documents/work Permission denied'), []);
+  assert.deepEqual(ask('/home/dev/Documents/work/file:12:8: Permission denied'), ['/home/dev/Documents/work']);
   assert.deepEqual(ask('cat: ~/Documents/a.txt: No such file or directory'), ['/home/dev/Documents']);
   assert.deepEqual(ask("x.c:1:10: fatal error: '../lib/m.h' file not found"), ['/home/dev/Projects/lib']);
   assert.deepEqual(ask("fatal: unable to access '/home/dev/Documents/gitconfig': Operation not permitted"), ['/home/dev/Documents'], 'git, for an included config');

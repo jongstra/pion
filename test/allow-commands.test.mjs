@@ -1,7 +1,7 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
@@ -112,6 +112,7 @@ test('the long commands keep repeated spaces and strip matching quotes around a 
   const spaced = join(home, 'Projects/my  docs');
   await runWith(['Allow for this project'], 'sandbox-allow', `read ${docs}`);
   await runWith(['Allow for this project'], 'sandbox-allow', `read   "${spaced}"`);
+  assert.match(asked.at(-1), /Remove with \/revoke and select/);
   assert.ok(saved().allowRead.includes(spaced));
   assert.match(await run('sandbox-revoke', `project read   '${spaced}'`), /Exception removed/);
   assert.ok(!saved().allowRead.includes(spaced) && saved().allowRead.includes(docs));
@@ -124,6 +125,8 @@ test('the long commands keep repeated spaces and strip matching quotes around a 
   assert.deepEqual(sandboxState.allowances.writePaths, [spaced]);
   assert.match(await run('revoke', `write "${spaced}"`), /Removed write/);
   assert.deepEqual(sandboxState.allowances.writePaths, []);
+  await runWith(['Allow for this project'], 'allow', `read ${join(home, 'Projects/my␣docs')}`);
+  assert.match(asked.at(-1), /Remove with \/revoke and select/);
 });
 
 test('/sandbox-revoke reports and audits only removals in the named scope', { skip }, async () => {
@@ -248,13 +251,26 @@ test('/revoke takes one exception back, by name or from a list', { skip }, async
   // The base rules are not exceptions.
   assert.ok(!completions().some(value => ['.', '/tmp', 'github.com'].includes(value)));
   assert.match(await run('revoke', '/tmp'), /Nothing you allowed/);
-  // The original name still works if a live or dangling link has taken its place.
+});
+
+test('both revoke commands recognize grants even after a link replaces the original path', { skip }, async () => {
   for (const [name, target] of [['live', docs], ['dangling', join(home, 'missing')]]) {
     const path = join(home, 'Projects', name);
+    mkdirSync(path);
     await runWith(['Allow for this project'], 'allow', `write ${path}`);
     assert.ok(saved().allowWrite.includes(path));
+    sandboxState.allowances.writePaths.push(path);
+    rmSync(path, { recursive: true });
     symlinkSync(target, path);
+    assert.match(await run('sandbox-revoke', `session write ${path}`), /Exception removed/);
+    assert.ok(!sandboxState.allowances.writePaths.includes(path));
+    assert.ok(saved().allowWrite.includes(path));
+    if (name === 'dangling') {
+      assert.match(await run('sandbox-revoke', `project write ${path}`), /Exception removed/);
+      sandboxState.allowances.writePaths.push(path);
+    }
     assert.match(await run('revoke', path), /Removed write/);
+    assert.ok(!sandboxState.allowances.writePaths.includes(path));
     assert.ok(!saved().allowWrite.includes(path));
   }
 });

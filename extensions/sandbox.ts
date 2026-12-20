@@ -172,7 +172,7 @@ export default function (pi: ExtensionAPI) {
   type HostAnswer = true | { allow: false, reason: string };
   const pendingHosts = new Map<string, Promise<HostAnswer>>();
   let hostQuestions: Promise<unknown> = Promise.resolve();
-  async function askAboutHost(host: string, isPrivate: boolean): Promise<HostAnswer> {
+  async function askAboutHost(host: string, reason?: string): Promise<HostAnswer> {
     const refuse = (reason: string) => ({ allow: false as const, reason });
     const ctx = live;
     if (!ctx) return refuse('host is not on the allow list');
@@ -181,23 +181,23 @@ export default function (pi: ExtensionAPI) {
     const allowed = allowedDomains(config, allowances);
     if (allowed.some(p => p !== '*' && domainMatches(host, p))) return true;
     if (refusedHosts.has(host)) return refuse(`${host} was declined earlier in this session; the user can allow it with /sandbox-allow domain ${host}`);
-    const failure = await grant('domain', host, ctx, isPrivate ? LOCAL_ADDRESS_REASON : RUNNING_COMMAND_REASON);
+    const failure = await grant('domain', host, ctx, reason);
     if (!failure) return true;
     // Only a person's no is remembered: a rule, the mode and a session without UI can change.
     if (failure.byUser) refusedHosts.add(host);
     return refuse(failure.reason);
   }
-  sandboxState.ask = (host, isPrivate) => {
-    const name = host.toLowerCase();
+  function requestHost(name: string, reason?: string) {
     let answer = pendingHosts.get(name);
     if (!answer) {
-      answer = hostQuestions.then(() => askAboutHost(name, isPrivate)).catch(error => ({ allow: false as const, reason: error instanceof Error ? error.message : String(error) }));
+      answer = hostQuestions.then(() => askAboutHost(name, reason)).catch(error => ({ allow: false as const, reason: error instanceof Error ? error.message : String(error) }));
       hostQuestions = answer;
       pendingHosts.set(name, answer);
       void answer.finally(() => pendingHosts.delete(name));
     }
     return answer;
-  };
+  }
+  sandboxState.ask = (host, isPrivate) => requestHost(canonicalHost(host), isPrivate ? LOCAL_ADDRESS_REASON : RUNNING_COMMAND_REASON);
 
   pi.on('tool_call', async (event, ctx) => {
     live = ctx;
@@ -219,8 +219,8 @@ export default function (pi: ExtensionAPI) {
           const needs = await commandHostNeeds(domain, config, allowances, process.platform);
           if (needs.need === 'refusal') throw new Error(needs.reason);
           const failure = needs.need === 'local-ports' ? await grantLocalPorts(ctx, `A command wants to reach ${shown(domain)}, a port on this machine.`)
-            : needs.need === 'domain' ? await grant('domain', domain, ctx, needs.reason) : undefined;
-          if (failure) throw new Error(failure.reason);
+            : needs.need === 'domain' ? await requestHost(domain, needs.reason) : undefined;
+          if (failure && failure !== true) throw new Error(failure.reason);
         }
         // With home content protected, a command that names a folder it may
         // not read gets the question first. Without it the command would see

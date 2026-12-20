@@ -8,8 +8,7 @@ import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
 
 const root = join(import.meta.dirname, '..');
 const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-dangling-')));
-const cwd = join(home, 'Projects/app');
-mkdirSync(cwd, { recursive: true }); mkdirSync(join(home, '.pion/agent'), { recursive: true });
+mkdirSync(join(home, '.pion/agent'), { recursive: true });
 process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, '.pion/agent');
 process.on('exit', () => rmSync(home, { recursive: true, force: true }));
@@ -18,8 +17,10 @@ const { buildRuntimeConfig } = await load('lib/sandbox-policy.mjs');
 const { effectivePolicy } = await load('lib/policy.mjs');
 const none = { domains: [], readPaths: [], writePaths: [] };
 
-test('a denied path that is a link to nowhere does not stop the sandbox: it is named and stays closed', { skip: noClosedHome() }, () => {
+test('a denied path that is a link to nowhere does not stop the sandbox: it is named and stays closed', { skip: noClosedHome() }, t => {
+  const cwd = mkdtempSync(join(home, 'app-'));
   symlinkSync(join(home, 'not-mounted/kube'), join(home, '.kube'));
+  t.after(() => unlinkSync(join(home, '.kube')));
   symlinkSync('/nowhere/env', join(cwd, '.env'));
   symlinkSync('/nowhere/pi', join(cwd, '.pi'));
   writeFileSync(join(cwd, 'a.txt'), 'x');
@@ -38,7 +39,7 @@ test('a denied path that is a link to nowhere does not stop the sandbox: it is n
 });
 
 test('where such a link leads is closed too, and the links of an earlier look are forgotten', { skip: noClosedHome() }, () => {
-  for (const path of [join(home, '.kube'), join(cwd, '.env'), join(cwd, '.pi')]) unlinkSync(path);
+  const cwd = mkdtempSync(join(home, 'app-'));
   // A repository can ship this: the target is made later, and then the link leads somewhere.
   mkdirSync(join(cwd, 'x'));
   symlinkSync('x/policies', join(cwd, '.pi'));
