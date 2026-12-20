@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Installation.** Pion checks ownership before replacing a runtime or
+  purging settings. An unrelated directory or checkout stops the operation.
+- **Sessions and models.** Mode changes resume the active project and
+  transcript, even when two launchers are running. Pion skips models
+  identified as embedding or reranking models. An unrecoverable context
+  overflow in print mode reports the error and exits with a failure.
+- **Permissions and search.** Quoted paths keep their spaces. Declining a
+  host applies to both explicit URLs and connections during commands.
+  Disconnected links no longer interrupt unrelated searches. Pion handles
+  single-file grants separately and resolves rules once per listing.
+- **Documentation.** Registry aliases preserve versions and server options.
+  The optional bundle uses names from the same catalog as `/context`.
+
 - **Licensing and reporting.** Pion is now licensed under Apache-2.0.
   Corrected the little-coder attribution and included the license,
   third-party notices and private reporting instructions in each install.

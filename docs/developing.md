@@ -35,7 +35,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   name with `PION_LMS_PROVIDER`, disable with `PION_AUTOSTART_LMS=0`).
 - **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
   SHA-256 to `PREVIOUS_DEFAULTS` in `lib/agent-instructions.mjs`, so
-  `install.sh` can update the copies nobody edited. A test fails until you do.
+  `install.sh` can update the copies nobody edited. The release job checks
+  the template against every earlier version in Git. Keep the independent
+  digest in `test/agent-instructions.test.mjs` current for shallow clones.
 - **`templates/agent/settings.json` is copied only when there is no settings
   file.** A setting added to it later does not reach an existing install.
   Two of them matter too much for that, `httpIdleTimeoutMs` and `retry`: pi by
@@ -131,7 +133,8 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 
 - **Linux** runs in [GitHub Actions](../.github/workflows/ci.yml) on Node
   22.19.0 and 24. Each job tests a clean install, then repeats the sandbox,
-  tool and launcher checks with production dependencies. Ubuntu restricts
+  tool and launcher checks with production dependencies. An isolated home
+  also exercises a real install, upgrade and uninstall. Ubuntu restricts
   user namespaces, so CI loads an AppArmor profile for `/usr/bin/bwrap` on
   the disposable runner. npm and all checks run as the ordinary runner user.
 - **macOS** is run by hand.
@@ -288,17 +291,14 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      leaves that checkout readable for good). Only paths that still exist AND
      still carry `org-config.json` + `bin/pion` are dropped; plain grants and
      vanished paths are left alone.
-- **Launcher restart marker** (`pion-restart`, beside the project's mode
-  under `~/.pion/agent/projects/`) carries the session id
-  (line 1) and the owning launcher's pid (line 2, from $PION_LAUNCHER_PID);
-  with two pion sessions in one repo, each launcher consumes only its own
-  marker. The launcher keeps `--no-session`, so `/mode` must confirm before
-  discarding an in-memory conversation. It resumes saved chats with
-  `--session-id` (find-or-create). NOT
-  `--session` (hard-errors on unknown ids) and NOT `--continue` (resumes the
-  wrong session when the live one was never persisted). IDs must start and end
-  with a letter or digit and may contain dots, underscores or hyphens.
-  Invalid IDs fall back to `--continue`. On resume the
+- **Launcher restarts.** Each pi child has a private IPC channel to its
+  launcher. On a mode change, it sends the active project, session ID and
+  the absolute path of a saved chat. The launcher waits for the child to
+  close, recomputes policy for that project and passes the exact file with
+  `--session`. For an unsaved chat it uses `--session-id`. It keeps
+  `--no-session`, so `/mode` must confirm before discarding an in-memory
+  conversation. A broken restart must never open an unrelated chat.
+  On resume the
   user's own selectors (`-r`, `-c`, `--session`, `--session-id`, `--fork`)
   and initial messages/@files are dropped from the original argv
   (`lib/restart-args.mjs`, checked against pi's real `parseArgs`): pi

@@ -145,7 +145,11 @@ Good to know:
   saw.
 - **Use separate, absolute directories** for `PION_DIST_DIR` and
   `PION_AGENT_DIR`. Neither may be a symlink or contain the other.
-  Keep `PION_BIN_DIR` outside the runtime and its backup. The installer
+  Keep the checkout and `PION_BIN_DIR` outside the runtime, its backup
+  and the config directory. Use dedicated directories. Installation and
+  removal stop if Pion cannot recognize existing data. Inspect it and
+  choose an empty directory or move the data aside before retrying.
+  The installer
   refuses to replace other programs at `pion` or `pion-context`. Choose
   another command directory if either name is taken.
 - **Recovery.** Pion checks the new runtime before the swap. If a required
@@ -1066,8 +1070,9 @@ Python, Go, Rust, Node.js, pandas, Kubernetes and Helm.
 [catalog](../templates/context-catalog.txt), aliases included. A plain
 `sh install.sh` in a terminal offers the collections you miss, with No as
 the default; scripts skip the question, and so does an explicit `--docs`
-choice. The installer prints what is installed when it finishes. Edit the
-bundle and the catalog together to match your organization's stack.
+choice. The installer prints what is installed when it finishes. List the
+catalog names you want in the bundle, one per line. Older lists containing
+full catalog recipes still work.
 
 Installed versions are kept unless you ask for a refresh. A collection that
 fails prints its `/context install <name>` command and the others continue; a
@@ -1131,6 +1136,11 @@ Three routes, the easiest first.
 
        /context search fastapi
        /context install pip/fastapi
+       /context install react 18.2.0 --server staging
+
+   Registry aliases accept a version and a configured server name.
+   Source recipes such as `python` have their own tag. To change it,
+   use `/context add` with the source repository and your tag.
 
    The full index is at
    [github.com/neuledge/context → `registry/`](https://github.com/neuledge/context/tree/main/registry).
