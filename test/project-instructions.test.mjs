@@ -217,6 +217,7 @@ test('the extension asks at the start of a run and after a compaction, and holds
   assert.equal(sent.length, 0, 'nothing is apart');
   const changed = run(B);
   assert.equal(changed.patch, undefined);
+  assert.equal(changed.result.systemPrompt, undefined);
   assert.match(changed.result.message.content, /Use spaces\./);
   assert.deepEqual(notices, ['The project\'s instructions changed. The agent is told in a message; the old ones stay at the beginning of this conversation, and a new conversation drops them.']);
   on.session_compact({}, ctx);

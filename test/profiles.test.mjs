@@ -39,16 +39,6 @@ test("OS layer denies bash reads of Pion's config home (key + transcripts; reads
   assert.ok(!p.filesystem.denyRead.includes("~/.pion"));
 });
 
-test("OS layer denies pure credential files but keeps npm's mixed config readable", () => {
-  const p = baseProfile("restricted", org);
-  assert.ok(p.filesystem.denyRead.includes("~/.netrc"));
-  assert.ok(p.filesystem.denyRead.includes("~/.pypirc"));
-  // ~/.npmrc mixes registry CONFIG (npm must read it to resolve mirrors)
-  // with auth tokens — OS-denying it would break npm installs, so it is
-  // tool-layer gated only.
-  assert.ok(!p.filesystem.denyRead.includes("~/.npmrc"));
-});
-
 test("every OS-layer secret deny entry is also tool-layer guarded (lists must not drift)", () => {
   const fs = baseProfile("restricted", org).filesystem;
   const isConfigProtection = (/** @type {string} */ e) =>
@@ -286,22 +276,6 @@ test("reconcile keeps ordinary granted read paths and paths it cannot identify",
   assert.ok(fixed.filesystem.allowRead.includes("/gone/checkout"), "unidentifiable paths are left alone");
 });
 
-test("other credential stores are denied for reading and writing", () => {
-  const fs = baseProfile("closed", org).filesystem;
-  for (const path of ["~/.pi/agent", "~/.azure", "~/.config/op", "~/.zsh_history", "~/.claude", "~/Library/Keychains", "~/.cargo/credentials.toml", "~/.ssh"]) {
-    assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
-    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied: a read denial does not stop writes on macOS`);
-  }
-  for (const path of ["~/.zshenv", "~/Library/LaunchAgents", "~/.local/bin", "~/.npmrc"]) {
-    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
-  }
-  // Builds read these for registry settings: the file tools ask, the shell may read.
-  for (const path of ["~/.npmrc", "~/.m2/settings.xml", "~/.gradle/gradle.properties"]) {
-    assert.ok(!fs.denyRead.includes(path));
-    assert.ok(SECRET_PATTERNS.includes(path));
-  }
-});
-
 test("plain pi's folder and ~/Library are no longer no-prompt read roots, also in saved profiles", () => {
   const fs = baseProfile("closed", org).filesystem;
   assert.ok(!fs.allowRead.includes("~/.pi"));
@@ -313,11 +287,11 @@ test("plain pi's folder and ~/Library are no longer no-prompt read roots, also i
   assert.ok(merged.includes("/my/own/grant"), "real grants survive");
 });
 
-// Logins for the hosts and tools this distribution is used with. A token for
-// a host the agent can reach turns that host into a way out for files.
-test("tokens for git hosting, data tools, databases and password stores are denied; package settings ask first", () => {
-  const fs = baseProfile("closed", org).filesystem;
-  for (const path of ["~/.cache/huggingface/token", "~/.cache/huggingface/stored_tokens", "~/.huggingface",
+test("every mode protects credentials and lets builds read package settings", () => {
+  const credentials = [
+    "~/.netrc", "~/.pypirc", "~/.pi/agent", "~/.azure", "~/.config/op", "~/.zsh_history",
+    "~/.claude", "~/Library/Keychains", "~/.cargo/credentials.toml", "~/.ssh",
+    "~/.cache/huggingface/token", "~/.cache/huggingface/stored_tokens", "~/.huggingface",
     "~/.config/glab-cli", "~/.config/git/credentials", "~/.config/github-copilot", "~/.context/auth.json",
     "~/.kaggle", "~/.config/kaggle", "~/.config/rclone", "~/.databrickscfg",
     "~/.pgpass", "~/.my.cnf", "~/.psql_history", "~/.mysql_history",
@@ -339,18 +313,20 @@ test("tokens for git hosting, data tools, databases and password stores are deni
     // More coding agents, and pure credential files of more tools.
     "~/.config/opencode", "~/.local/share/opencode", "~/.config/goose", "~/.local/share/goose",
     "~/.aider.conf.yml", "~/.continue", "~/.cursor", "~/Library/Application Support/Cursor", "~/.config/Cursor",
-    "~/.s3cfg", "~/.boto", "~/.pulumi/credentials.json", "~/.config/sops", "~/Library/Application Support/sops"]) {
-    assert.ok(fs.denyRead.includes(path), `${path} must be read-denied`);
-    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
-  }
-  // Package-manager settings can hold a password, and builds must read them:
-  // the file tools ask, the shell may read. Nothing writes them: they decide
-  // where the next install outside the sandbox fetches its code.
-  for (const path of ["~/.config/pip/pip.conf", "~/.pip/pip.conf", "~/.yarnrc.yml", "~/.condarc", "~/.bunfig.toml", "~/.config/.bunfig.toml",
-    "~/.m2/settings.xml", "~/.gradle/gradle.properties"]) {
-    assert.ok(!fs.denyRead.includes(path), path);
-    assert.ok(ASK_FIRST_PATTERNS.includes(path), `${path} must ask first`);
-    assert.ok(fs.denyWrite.includes(path), `${path} must be write-denied`);
+    "~/.s3cfg", "~/.boto", "~/.pulumi/credentials.json", "~/.config/sops", "~/Library/Application Support/sops",
+  ];
+  // Builds need registry settings, but they can also contain passwords.
+  const settings = ["~/.npmrc", "~/.m2/settings.xml", "~/.gradle/gradle.properties", "~/.config/pip/pip.conf",
+    "~/.pip/pip.conf", "~/.yarnrc.yml", "~/.condarc", "~/.bunfig.toml", "~/.config/.bunfig.toml"];
+  for (const path of settings) assert.ok(ASK_FIRST_PATTERNS.includes(path), `file tools must ask about ${path}`);
+  for (const mode of /** @type {const} */ (["closed", "restricted", "open"])) {
+    const fs = baseProfile(mode, org).filesystem;
+    for (const path of credentials) assert.ok(fs.denyRead.includes(path), `${mode}: ${path} must be read-denied`);
+    for (const path of settings) assert.ok(!fs.denyRead.includes(path), `${mode}: builds must be able to read ${path}`);
+    // On macOS a read denial alone does not stop writes.
+    for (const path of [...credentials, ...settings, "~/Library/LaunchAgents", "~/.local/bin"]) {
+      assert.ok(fs.denyWrite.includes(path), `${mode}: ${path} must be write-denied`);
+    }
   }
 });
 

@@ -188,9 +188,10 @@ Other
 - The structural rules above (extension order, one editor owner, one file
   authorizer, who may start a process, one spelling of the path helpers, of the
   domains and of the mode in force, one model of the user's exceptions, one
-  look for the sandbox rules and their split, who a refusal is from, one way
+  look for the sandbox rules and their split, one way
   to rebuild a profile) are checked by
   `test/pin-invariants.test.mjs`. A failure there is a design question.
+  `test/security-integration.test.mjs` checks which refusals are remembered.
 - Sandbox or policy: the real-OS suites, on macOS and Linux.
 - Pin bump (pi or sandbox runtime): `npm install`, full suite, adversarial on
   a real host. Read failures in `tool-coverage`, `pin-invariants` and

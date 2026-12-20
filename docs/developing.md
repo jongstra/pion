@@ -189,7 +189,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **What is compared between tool calls comes from the look the rules were
   made from.** `observe` (sandbox-policy.mjs) looks once at where commands may
   write, which folders hold a closed file (macOS) and what lies in the home
-  folder. `buildRuntimeConfig` makes the rules from that look, and still reads
+  folder. On macOS, the scan and the rules for each writable folder share
+  the resolved read and write patterns from that observation. Each refresh
+  resolves them again so changed links are picked up.
+  `buildRuntimeConfig` makes the rules from that look, and still reads
   the rest itself (git protections, the files a rule matches on Linux).
   sandbox.ts keeps the look, and before the next tool call `sameLook` compares
   a later one with it in two things, the same two as before: the home folder,

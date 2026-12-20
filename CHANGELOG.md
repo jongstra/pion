@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Sandbox.** Building the policy for large workspaces takes less time.
+  The migration notice for old project settings no longer reads those files
+  or suggests a network mode from the repository.
 - **Models.** Exact model IDs such as `instruct[1m]` and `instruct:high`
   take priority over patterns and thinking levels. LM Studio starts only
   on its own local endpoint. Set `PION_LMS_PROVIDER` if you renamed it.

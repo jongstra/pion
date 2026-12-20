@@ -10,7 +10,7 @@ import { expandWriteDenies, foldersWithSecrets } from '../lib/secret-files.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
 import { baseProfile, loadOrgConfig, resolveProfileSymlinks } from '../lib/profiles.mjs';
-import { insideRoots, isWithin, leadsOut, projectStatePath } from '../lib/paths.mjs';
+import { insideRoots, isWithin, leadsOut, outermostRules, projectStatePath } from '../lib/paths.mjs';
 import { commandHostNeeds, LOCAL_ADDRESS_REASON, promptPermission } from '../lib/permissions.mjs';
 import { searchExclusions } from '../lib/search.mjs';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -23,6 +23,15 @@ process.on('exit', () => rmSync(String(process.env.PION_AGENT_DIR), { recursive:
 const mayWrite = (/** @type {{filesystem: {allowWrite: string[]}}} */ runtime, /** @type {string} */ path) =>
   runtime.filesystem.allowWrite.some(root => path === root || path.startsWith(root + '/'));
 const TEMPLATES = (/** @type {string} */ root) => ['.env.example', '.env.sample', '.env.template'].map(name => `${root}/**/${name}`);
+
+test('only literal ancestors cover other write rules, regardless of order', () => {
+  const rules = ['/a/deep/child', '/ab', '/a/**/*.key', '/b/*', '/b/*/child',
+    '/b/file', '/a', '/c[1]?/child', '/c[1]?', '/c1', '/d/**/.env'];
+  assert.deepEqual(outermostRules(rules), ['/ab', '/b/*', '/b/*/child', '/b/file', '/a', '/c[1]?', '/c1', '/d/**/.env']);
+  assert.deepEqual(outermostRules([...rules, '/']), ['/']);
+  // An absolute gitdir can be supplied with its trailing slash intact.
+  assert.deepEqual(outermostRules(['/git/', '/git/config', '/github', '/other/', '/other']), ['/git/', '/github', '/other']);
+});
 
 test('allow rules resolve against the project, follow symlinks and preserve literal punctuation', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-rules-')));

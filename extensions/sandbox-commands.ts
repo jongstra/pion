@@ -1,11 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifyTarget, matchingExceptions, namedRule } from '../lib/allow-target.mjs';
+import { classifyTarget, matchingExceptions, namedRule, scopedExceptions, scopedRule } from '../lib/allow-target.mjs';
 import { audit } from '../lib/audit.mjs';
 import { cannotBeShown, shown, visible } from '../lib/display.mjs';
-import { grantRule, removeException, secretParts, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
-import { canonicalKey, matchesDeniedPath } from '../lib/guard.mjs';
+import { grantRule, removeException, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
+import { matchesDeniedPath } from '../lib/guard.mjs';
 import { normalizeToolPath, resolveToolPath } from '../lib/paths.mjs';
 import { formatPermissions, policyDenial } from '../lib/permissions.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
@@ -43,8 +43,8 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     return removed;
   }
   pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
-    const [scope, rule = ''] = args.trim().split(/\s+([\s\S]*)/, 2);
-    const { kind, value } = namedRule(rule);
+    const rule = scopedRule(args);
+    const { scope, kind, value } = rule;
     if (kind === 'local' && !value) {
       if (scope !== 'session' && scope !== 'project') { ctx.ui.notify('Usage: /sandbox-revoke <session|project> local', 'error'); return; }
     } else if (kind === 'secret' && value) {
@@ -52,15 +52,7 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     } else if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !value) {
       ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>, /sandbox-revoke session secret <path>, or /sandbox-revoke <session|project> local', 'error'); return;
     }
-    const scoped = userExceptions(ctx.cwd, allowances).filter(item => item.scope === scope && item.kind === kind);
-    const file = kind === 'secret' ? canonicalKey(value, ctx.cwd) : undefined;
-    // The long form takes back a secret file for every tool at once.
-    let found = file ? scoped.filter(item => secretParts(item.value).file === file) : matchingExceptions(scoped, rule, ctx.cwd);
-    // A replacement link can match two grants. Prefer the name the user gave.
-    if ((kind === 'read' || kind === 'write') && found.length > 1) {
-      const path = normalizeToolPath(value, ctx.cwd);
-      found = [found.find(item => item.value === value) ?? found.find(item => normalizeToolPath(item.value, ctx.cwd) === path) ?? found[0]];
-    }
+    const { file, found } = scopedExceptions(userExceptions(ctx.cwd, allowances), rule, ctx.cwd);
     if (!await revoke(found, ctx, file)) return;
     if (file) { ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return; }
     ctx.ui.notify(kind === 'local' ? 'Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.'

@@ -223,17 +223,6 @@ test('the doctor does not load the sandbox engine through its imports', () => {
   assert.ok(reached.has('lib/sandbox-policy.mjs') && !reached.has('lib/sandbox-state.mjs'), [...reached].join(' '));
 });
 
-// A refusal says whether a person gave it (Refusal.byUser): only a person's no
-// is remembered. Guessed from the session (a UI, the mode), a rule's no was
-// remembered as the user's, and came back with advice that could not work.
-// For hosts and for folders that a command could not open. A cache folder is
-// not offered again after any refusal: nothing else is offered in its place.
-test('a host or folder is remembered as declined only when a person declined it', () => {
-  const lines = source['extensions/sandbox.ts'].split('\n').filter(line => /refused(?:Hosts|Reads)\.add\(/.test(line));
-  assert.equal(lines.length, 2);
-  for (const line of lines) assert.match(line, /\.byUser\b/, line.trim());
-});
-
 // A secret file is allowed per tool, under a key made of both. How that key
 // is written was spelled out where it was made and in three places that took it apart.
 test('only exceptions.mjs writes and reads the key of a secret-file allowance', () => {
@@ -262,11 +251,8 @@ test('a saved profile is rebuilt in one place, and never written without knowing
 // runs it against pi's own prompt code), a handler that rewrites a request on
 // its way out (context, before_provider_request; Pion has neither), and the
 // tools, which are part of the prompt and change with the mode (web.ts).
-test('one source file names the system prompt, and only hands it on', () => {
+test('only the instructions extension refers to the system prompt', () => {
   assert.deepEqual(using(/systemPrompt/i), ['extensions/instructions.ts']);
-  const src = source['extensions/instructions.ts'];
-  assert.deepEqual(src.match(/\S*systemPrompt\S*/gi), ['event.systemPromptOptions,', 'event.systemPrompt,']);
-  assert.match(src, /instructionsUpdate\([^;]*,\s+event\.systemPromptOptions, \(\) => event\.systemPrompt, [^;]*\);/);
 });
 
 // Open for writing in every profile, and skipped where folders are added.

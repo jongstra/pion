@@ -133,7 +133,7 @@ test("requestRestart outside a pion launcher writes an unowned marker", () => {
   assert.equal(readFileSync(projectStatePath(cwd, "pion-restart"), "utf8"), "\n\n");
 });
 
-// A corrupt .pi/sandbox.json is indistinguishable from an absent one to
+// A corrupt saved sandbox.json is indistinguishable from an absent one to
 // readJson, so applyMode rewrites it from scratch and the user's own entries
 // vanish. Materializing a valid profile is the right self-heal — doing it
 // silently is not, so applyMode reports it and mode.ts surfaces the notice.
@@ -174,13 +174,15 @@ test("mode and grants shipped inside a repository are ignored", () => {
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, ".pi", "pion.json"), "utf8")), { mode: "open" }, "repo files are left untouched");
 });
 
-test("ignored repository files are announced once, naming the mode they asked for", () => {
+test("ignored repository files are announced once without suggesting a mode from the repo", () => {
   const cwd = repo();
   assert.equal(repoStateNotice(cwd), null, "nothing to announce in a clean repository");
-  writeJson(join(cwd, ".pi", "pion.json"), { mode: "restricted" });
-  const notice = repoStateNotice(cwd);
-  assert.match(notice ?? "", /\.pi\/pion\.json/);
-  assert.match(notice ?? "", /\/mode restricted/);
+  writeJson(join(cwd, ".pi", "pion.json"), { mode: "open" });
+  writeJson(join(cwd, ".pi", "sandbox.json"), {});
+  const notice = repoStateNotice(cwd) ?? "";
+  assert.match(notice, /\.pi\/pion\.json.*\.pi\/sandbox\.json/);
+  assert.match(notice, /\/mode <mode>.*\/allow <target>/);
+  assert.doesNotMatch(notice, /\/mode open|open mode/);
   assert.equal(repoStateNotice(cwd), null, "only once per project");
 });
 
