@@ -768,3 +768,78 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     rmSync(join(agentDir, 'settings.json'), { force: true });
   }
 });
+
+test("tool-call-repair: only pi's exact unknown doubled-name failure is hidden on retry", () => {
+  const hooks = {};
+  const active = ["bash", "read"];
+  const registered = [...active, "foo.bar"];
+  let stops = 0;
+  const notices = [];
+  repairFactory({
+    on: (name, handler) => { hooks[name] = handler; },
+    getActiveTools: () => active,
+    getAllTools: () => registered.map(name => ({ name })),
+    sendMessage: () => assert.fail("pi already continues after tool errors"),
+  });
+  const ctx = { abort: () => stops++, ui: { notify: text => notices.push(text) } };
+  const system = { role: "system", content: "base", toolsAdded: [{ name: "bash" }], sections: { a: "b" } };
+  const user = { role: "user", content: "show my working directory" };
+  const pair = (name = "bash.bash") => [
+    { role: "assistant", stopReason: "toolUse", content: [
+      { type: "thinking", thinking: "private" },
+      { type: "toolCall", id: "c", name, arguments: { command: "untrusted" } },
+    ] },
+    { role: "toolResult", toolCallId: "c", toolName: name, isError: true,
+      content: [{ type: "text", text: "Tool " + name + " not found" }] },
+  ];
+  const retry = (...messages) => hooks.context_with_system({ messages }, ctx)?.messages;
+  const original = [system, user, ...pair()];
+  const saved = structuredClone(original);
+  const cleaned = retry(...original);
+  assert.deepEqual(original, saved);
+  assert.equal(cleaned.length, 2);
+  assert.deepEqual(cleaned[1], user);
+  assert.match(cleaned[0].content, /^base\s+Unknown tool\. Nothing ran/);
+  assert.doesNotMatch(cleaned[0].content, /private|untrusted|bash\.bash/);
+  assert.deepEqual({ ...cleaned[0], content: "base" }, system);
+  const valid = pair("bash");
+  valid[1].isError = false;
+  valid[1].content[0].text = "/work";
+  assert.deepEqual(retry(...original, ...valid, user), [system, user, ...valid, user]);
+  const structured = { ...system, content: [{ type: "text", text: "base" }] };
+  assert.equal(retry(structured, user, ...pair("read.read"))[0].content[1].type, "text");
+  assert.equal(retry(user, ...pair()), undefined);
+  for (const name of ["bash", "foo.bar", "foo.foo", "x.bash", "bash.bash.bash", "bash.read"]) {
+    assert.equal(retry(system, user, ...pair(name)), undefined);
+  }
+  registered.push("bash.bash");
+  assert.equal(retry(...original), undefined);
+  registered.pop();
+  active.push("bash.bash");
+  assert.equal(retry(...original), undefined);
+  active.pop();
+  for (const change of [
+    (a, r) => { r.isError = false; },
+    (a, r) => { r.toolName = "read"; },
+    (a, r) => { r.toolCallId = "other"; },
+    (a, r) => { r.toolCallId = a.content[1].id = ""; },
+    (a, r) => { r.content[0].text += " extra"; },
+    (a, r) => { r.content.push({ type: "text", text: "extra" }); },
+    a => { a.content.push(valid[0].content[1]); },
+  ]) {
+    const p = pair();
+    change(...p);
+    assert.equal(retry(system, user, ...p), undefined);
+  }
+  const end = ([message, result]) => hooks.turn_end({ message, toolResults: [result] }, ctx);
+  hooks.agent_start();
+  end(pair());
+  end(valid);
+  end(pair());
+  hooks.agent_start();
+  end(pair());
+  assert.equal(stops, 0);
+  end(pair("read.read"));
+  assert.equal(stops, 1);
+  assert.equal(notices.length, 1);
+});

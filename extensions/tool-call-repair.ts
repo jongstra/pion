@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { alreadyRepaired, looksLikeAttemptedToolCall, repairMessage } from "../lib/tool-call-repair.mjs";
+import { alreadyRepaired, looksLikeAttemptedToolCall, rejectedDouble, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
 
 // Ask the model once to re-issue a tool call its server could not parse.
 // Why this exists, and why it is one message rather than a rewrite, is in
@@ -9,6 +9,27 @@ const CUSTOM_TYPE = "pion-tool-call-repair";
 
 export default function (pi: ExtensionAPI) {
   let noted = false;
+  let retrying = false;
+  const registered = () => pi.getAllTools().map(tool => tool.name);
+
+  // Unknown structured calls fail before tool_call. Pi records the error
+  // and continues on its own. Never execute an inferred name or queue a
+  // second follow-up. Stop a loop only after both errors were recorded.
+  pi.on("agent_start", () => { retrying = false; });
+  pi.on("turn_end", ({ message, toolResults }, ctx) => {
+    const failed = toolResults.length === 1 && toolResults[0].isError &&
+      rejectedDouble(message, toolResults[0], pi.getActiveTools(), registered());
+    if (failed && retrying) {
+      ctx.abort();
+      ctx.ui.notify("Pion stopped after two consecutive invalid doubled tool names. Neither call ran.", "warning");
+    }
+    retrying = failed;
+  });
+
+  pi.on("context_with_system", (event) => {
+    const messages = retryContext(event.messages, pi.getActiveTools(), registered());
+    if (messages) return { messages };
+  });
 
   pi.on("message_end", async (event, ctx) => {
     const message = event.message as {
