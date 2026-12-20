@@ -1,57 +1,46 @@
 # What changed
 
-## Unreleased
+## 0.4.0 (in preparation)
 
-- **Installation.** Pion checks ownership before replacing a runtime or
-  purging settings. An unrelated directory or checkout stops the operation.
-- **Sessions and models.** Mode changes resume the active project and
-  transcript, even when two launchers are running. Pion skips models
-  identified as embedding or reranking models. An unrecoverable context
-  overflow in print mode reports the error and exits with a failure.
-- **Permissions and search.** Quoted paths keep their spaces. Declining a
-  host applies to both explicit URLs and connections during commands.
-  Disconnected links no longer interrupt unrelated searches. Pion handles
-  single-file grants separately and resolves rules once per listing.
-- **Documentation.** Registry aliases preserve versions and server options.
-  The optional bundle uses names from the same catalog as `/context`.
-
-- **Licensing and reporting.** Pion is now licensed under Apache-2.0.
-  Corrected the little-coder attribution and included the license,
-  third-party notices and private reporting instructions in each install.
-- **Sandbox.** Building the policy for large workspaces takes less time.
-  The migration notice for old project settings no longer reads those files
-  or suggests a network mode from the repository.
-- **Models.** Exact model IDs such as `instruct[1m]` and `instruct:high`
-  take priority over patterns and thinking levels. LM Studio starts only
-  on its own local endpoint. Set `PION_LMS_PROVIDER` if you renamed it.
-- **Sessions.** With `--no-session`, `/mode` asks before restarting and
-  discarding a conversation.
+- **Tool calls.** If the model doubles a tool name such as `bash.bash`, Pion
+  keeps the rejection in the session and asks for a fresh call without
+  replaying the failed pair. A second consecutive rejection stops the run.
+  Pion never guesses a replacement tool or executes the rejected call.
+- **Models and sessions.** Exact model IDs take priority over patterns and
+  thinking levels. Pion skips embedding and reranking models. LM Studio
+  starts only on its own local endpoint. Set `PION_LMS_PROVIDER` if you
+  renamed it. Mode changes resume the active transcript even with multiple
+  launchers. With `--no-session`, Pion asks before discarding the conversation.
+- **Reply limits.** The main agent and subagents allow up to 250,000 tokens
+  per reply by default, including reasoning. Model limits, explicit
+  `maxTokens` settings and remaining context still apply. The agents budget
+  tool results consistently and retain failure status when trimming.
 - **Subagents.** Parallel reports show each task's status before the details.
-  Workers retry a tool call returned as plain text once within the turn limit.
-- **Safer installs and removals.** The installer protects unrelated launchers,
-  recovers an interrupted runtime swap and rolls back failed activation.
-  The uninstaller handles help without deleting files and refuses extra
-  or unknown arguments, including after `--purge`.
-- **Permissions.** Allow and revoke commands preserve spaces in paths and
-  accept quotes. Pion reports when nothing was revoked. `/project-add` now
-  distinguishes saved access from temporary permission.
-- **Tool results.** The main agent and subagents can still see that a tool
-  failed when earlier results fill the context budget. When a server omits
-  or reuses call IDs, Pion now matches each read to the right file before
-  deciding whether to allow an overwrite.
-- **Dependencies.** Pion and pi now share minimatch 11.0.19 for model
-  selection. Pion checks this on startup. Sandbox-runtime 0.0.84 needs one
-  fewer local patch and shares Zod 4.6.7 with the SDKs via its v3 API.
-- **Longer replies for reasoning models.** Pion now allows up to 250,000 tokens
-  per reply by default, including thinking. Pion respects smaller output
-  limits reported by individual models. Existing `maxTokens` settings in
-  `models.json` take precedence. Requests still fit the remaining context.
-- **Truncated replies in scripts.** When pi cannot recover a cut-off reply,
-  `pion -p` preserves the partial answer, reports the truncation and exits
-  with status 1.
-- **Subagent replies.** Workers now use the active model's reply limit.
-  The parent and each worker budget tool results the same way, keeping
-  space for the next reply even when several tools return together.
+  A worker can retry a tool call returned as plain text once within its turn
+  limit.
+- **Scripts and edits.** Unrecoverable truncation or context overflow makes
+  `pion -p` report the problem and exit with a failure. Truncated answers
+  retain partial output. The overwrite guard handles missing or reused call IDs.
+- **Permissions and search.** Quoted paths and spaces work in grants and
+  revocations. Pion distinguishes temporary from saved folder access and
+  reports when nothing was revoked. Declined hosts stay blocked for both
+  explicit URLs and connections during commands. Searches handle disconnected
+  links and single-file grants, and resolve rules once per listing.
+- **Sandbox.** Policy setup is faster in large workspaces. Migration notices
+  no longer read old project settings or suggest a network mode from them.
+- **Installation and removal.** Pion checks ownership before replacing a
+  runtime or purging settings, protects unrelated launchers and checkouts,
+  recovers interrupted swaps and rolls back failed activation. Uninstall
+  handles help without deleting files and refuses unexpected arguments.
+- **Offline docs.** The installer and `/context` share a catalog. Registry
+  aliases preserve versions and server options.
+- **Dependencies.** Pion and pi share minimatch 11.0.19, verified at startup.
+  Sandbox-runtime 0.0.84 needs one fewer local patch and shares Zod 4.6.7
+  with the SDKs through its v3 API.
+- **Documentation and licensing.** The README now includes a terminal example
+  and explains the sandbox's limits. Pion is licensed under Apache-2.0. Each
+  install includes the license, corrected third-party attribution and private
+  reporting instructions.
 
 ## 0.3.14 (November 2026)
 

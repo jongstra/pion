@@ -4,7 +4,9 @@ Everything beyond getting started: configuration, modes in depth, offline docs,
 skills, the security model, and developing Pion. New here? Start with the
 [README](../README.md).
 
-**Contents:** [Platform notes](#platform-notes) · [Install details](#install-details) ·
+[Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
+[Install details](#install-details) · [LM Studio](#set-up-lm-studio) ·
+[Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Permissions](#permissions) · [Subagents](#subagents) ·
@@ -13,6 +15,57 @@ skills, the security model, and developing Pion. New here? Start with the
 [Uninstall](#uninstall) · [Developing](#developing-pion) · [Built on](#built-on)
 
 ## Platform notes
+
+### Install the prerequisites
+
+Use Git to clone the repository and pull updates. Install the packages for
+your system, then [check the versions](#check-versions) before running
+`sh install.sh`. Linux and WSL also need [user namespaces](#linux-and-wsl-user-namespaces).
+
+#### macOS ([Homebrew](https://brew.sh))
+
+```bash
+brew install git node ripgrep fd
+```
+
+#### Debian / Ubuntu / WSL
+
+```bash
+sudo apt update && sudo apt install -y git ripgrep fd-find bubblewrap socat curl
+```
+
+Check your distribution's Node.js version. If it is older than 22.19,
+you can install Node 24 with npm from [NodeSource](https://github.com/nodesource/distributions).
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt install -y nodejs
+```
+
+To update a NodeSource installation later, use the same package manager.
+
+```bash
+sudo apt update && sudo apt install --only-upgrade -y nodejs
+```
+
+For a per-user Node installation with [nvm](https://github.com/nvm-sh/nvm),
+run `nvm install 24 && nvm alias default 24`.
+
+#### Fedora / RHEL
+
+```bash
+sudo dnf install -y git nodejs npm ripgrep fd-find bubblewrap socat
+```
+
+If your release ships Node below 22.19, use nvm as above. RHEL UBI containers
+need an extra repository for bubblewrap. See
+[platform notes](#rhel-ubi-containers).
+
+#### Check versions
+
+```bash
+node --version    # must be v22.19 or newer
+npm --version
+```
 
 ### Why the prerequisites are mandatory
 
@@ -123,8 +176,8 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
    See [Updating](#updating) for changes to older defaults.
 4. Offers the offline docs (below).
 
-Then configure your endpoint and key (see
-[Configuration](#configuring-your-pion-install)) and run `pion`.
+Use [LM Studio](#set-up-lm-studio) or [configure your own endpoint](#endpoints-modelsjson),
+then start `pion` in your project.
 
 | Location | Default | Override |
 |---|---|---|
@@ -184,6 +237,32 @@ is reported before anything is installed. Docs download only after the
 runtime is installed and checked; a collection that fails prints a retry
 command and leaves Pion usable.
 
+## Set up LM Studio
+
+Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
+`http://localhost:1234/v1`. The recommended default model is
+**Sharp-Spark-X2.6-4B**, a small, fast coding model.
+
+1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai).
+2. **Download the model.** In LM Studio open **Discover** (the search tab),
+   search for `peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF`, pick the
+   **Q6_K_XL** file (or Q4_K_XL on a GPU with ~4 GB memory) and click
+   Download. Or open the
+   [model page](https://huggingface.co/peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF)
+   and choose **Use this model → LM Studio**.
+3. **Turn on Just-in-Time model loading.** Open **Model Server** (the
+   Developer tab) → **Server Settings** and enable **Just-in-Time Model
+   Loading**. LM Studio then loads the model automatically when Pion asks for
+   it, so you don't have to load it by hand.
+4. **Start the server.** In **Model Server**, switch the server on (status
+   *Running*). If you have LM Studio's `lms` command, `pion` starts the local
+   server for the `lmstudio` provider automatically.
+
+New installs default to `sharp-spark-x2.6-4b`. Updates keep your saved choice.
+If it's unavailable, Pion warns you and names the model it picked for this
+session. Open `/model`, highlight a model and press **Ctrl+S** to make it
+your default, or **Enter** to use it just for this session.
+
 ## Diagnostics
 
 - **`pion doctor`** prints the configured default model, versions, configuration
@@ -210,6 +289,56 @@ a change, tools and model requests stay blocked; `/doctor` shows why, and
 There is no way to switch the sandbox off: no flag, no command, no hotkey. At
 start Pion also checks that all of its own extensions are present, and refuses
 to run without them.
+
+## Troubleshooting
+
+Start with `pion doctor` (outside Pion) or `/doctor` (inside). It shows what is
+missing and what to do next.
+
+### Connect WSL to LM Studio on Windows
+
+Run LM Studio on Windows only. No second copy inside WSL is needed.
+
+1. Check whether WSL can see LM Studio's API:
+
+   ```bash
+   curl -s http://localhost:1234/v1/models
+   ```
+
+   If this prints a list of models, keep Pion’s default endpoint.
+
+2. If it prints nothing, find the Windows host's address as seen from WSL:
+
+   ```bash
+   ip route show default | awk '{print $3}'
+   ```
+
+   and put that address in `~/.pion/agent/models.json`:
+
+   ```json
+   "lmstudio": { "baseUrl": "http://<that-ip>:1234/v1" }
+   ```
+
+3. If you need **Serve on Local Network** in LM Studio's **Model Server** →
+   **Server Settings**, restrict access to trusted clients first. This setting
+   can expose the server to other devices on your network. Repeat the
+   `curl` check with the new address and restart `pion`.
+
+Running inside a dev container instead? See
+[dev containers](#dev-containers-and-lm-studio-on-windows).
+
+### Other common problems
+
+| Symptom | What to try |
+|---|---|
+| `pion: command not found` | Add `~/.local/bin` to your `PATH` or run `~/.local/bin/pion`. |
+| Missing sandbox dependencies | Install the [prerequisites](#install-the-prerequisites) for your system. |
+| Linux or WSL reports `write /proc/self/uid_map` | Run as an ordinary user and check [user namespaces](#linux-and-wsl-user-namespaces). |
+| The agent cannot run `git init`, add a remote or change Git config | Pion protects Git hooks and config. Run those commands yourself. |
+| `git push` or `gh` fails | Pion blocks `~/.ssh`, `~/.config/gh` and common Git credential stores. Push from your own terminal. |
+| A tool such as uv or pre-commit cannot write under `~/.cache` | Grant just its cache folder, for example `/allow ~/.cache/uv` and **Read and change**, then retry. |
+| A gated or private Hugging Face model fails to download | Download it in your own terminal. Pion blocks the usual Hugging Face token files. |
+| No models appear in `/model` | Use `/doctor` to check the endpoint. Start the server or fix the configuration, then restart Pion. |
 
 ## Updating
 
@@ -1012,16 +1141,14 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   the safety margin. Pion trims long text, including single long lines.
   It reserves space for each pending result. When details no longer fit,
   the model still sees `[tool failed]` or `[text omitted]`.
-- **Unparseable tool call.** pi ends a run on the first reply that carries no
-  tool call, and a small model's call that its server could not parse arrives
-  as ordinary text, so the run would stop mid-task and you would have to type
-  "continue". Pion notices a reply that looks like such an attempt and asks the
-  model once, per message you send, to issue the call again; it says so when it
-  does. It is a guess, so it can be wrong both ways: it needs a chat template's
-  call markup together with a live tool's name in the position a template puts
-  it, it reads only the start and end of a very long reply, and it never
-  rewrites what the model said. When it declines, typing "continue" still
-  works, exactly as before.
+- **Malformed tool calls.** If a reply looks like a tool call returned as
+  plain text, Pion asks the model once per user message to send a structured
+  call. Detection uses template markup and an active tool name near the
+  beginning or end of the reply. If it misses one, you can type “continue”.
+  If pi rejects a single unknown doubled name such as `bash.bash`, Pion
+  keeps the failed call and result in the session but omits them from the
+  model's retry prompt. A second consecutive rejection of this kind stops
+  the run. Pion never renames or executes a rejected call.
 
 ## Subagents
 
