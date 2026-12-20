@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Dependencies.** Pion and pi now share minimatch 11.0.19 for model
+  selection. Pion checks this on startup. Sandbox-runtime 0.0.84 needs one
+  fewer local patch and shares Zod 4.6.7 with the SDKs via its v3 API.
 - **Longer replies for reasoning models.** Pion now allows up to 250,000 tokens
   per reply by default, including thinking. Pion respects smaller output
   limits reported by individual models. Existing `maxTokens` settings in

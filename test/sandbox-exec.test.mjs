@@ -141,7 +141,11 @@ test("the proxy never receives open mode's wildcard; it asks Pion about unlisted
   const seen = [];
   /** @type {(request: {host: string, port: number}) => Promise<unknown>} */
   let ask = async () => undefined;
-  sandboxManager.initialize = async (config, callback) => { seen.push(config); ask = /** @type {any} */ (callback); };
+  sandboxManager.initialize = async (config, callback, enableLogMonitor) => {
+    assert.equal(enableLogMonitor, false);
+    seen.push(config);
+    ask = /** @type {any} */ (callback);
+  };
   sandboxManager.updateConfig = config => { seen.push(config); };
   sandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'exit 0'], env: {} });
   const config = (/** @type {string[]} */ allowedDomains) =>

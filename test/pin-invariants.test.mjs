@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createRequire } from 'node:module';
+import { SandboxRuntimeConfigSchema } from '@anthropic-ai/sandbox-runtime';
+import { z } from 'zod/v3';
 const PKG_ROOT = join(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
 
@@ -43,18 +44,13 @@ test('no Pion source names a sampling parameter', () => {
   assert.deepEqual(using(sampling, templates), [], 'a scaffolded config must not set a sampling parameter either');
 });
 
-// Pion pins minimatch directly because lib/model-policy.mjs has to match model
-// patterns the way pi's own model resolver does. That only holds while both
-// name the same version and resolve the same package on disk.
-test('Pion and pi pin the same minimatch, and the tree holds one copy', () => {
+// A change to pi's own pin must prompt review of the scoped override.
+test('pi uses Pion’s exact minimatch pin for model selection', () => {
   const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
   const pi = read('node_modules/@earendil-works/pi-coding-agent/package.json');
   assert.match(pkg.dependencies.minimatch, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
-  assert.equal(pkg.dependencies.minimatch, pi.dependencies.minimatch,
-    'follow pi when it moves its own minimatch pin, or the lockstep is gone');
-  assert.equal(read('node_modules/minimatch/package.json').version, pkg.dependencies.minimatch);
-  const fromPi = createRequire(join(PKG_ROOT, 'node_modules/@earendil-works/pi-coding-agent/package.json'));
-  assert.equal(fromPi.resolve('minimatch'), createRequire(import.meta.url).resolve('minimatch'));
+  assert.equal(pkg.overrides[pi.name][`minimatch@${pi.dependencies.minimatch}`], '$minimatch',
+    'review the override when pi moves its pin and remove it once pi pins a patched release');
 });
 
 // The repository's own version table is read by users deciding what Pion runs,
@@ -89,10 +85,18 @@ test('the fallback context window leaves pi room to reply', async () => {
     `8192 produced a one-token reply limit and compaction every turn; got ${DEFAULT_CONTEXT_WINDOW}`);
 });
 
-test('the installed sandbox engine matches the exact production pin', () => {
+test('the sandbox pin and its scoped Zod override still use the v3 schema API', () => {
   const engine = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/@anthropic-ai/sandbox-runtime/package.json'), 'utf8'));
   assert.match(pkg.dependencies['@anthropic-ai/sandbox-runtime'], /^\d+\.\d+\.\d+$/);
   assert.equal(engine.version, pkg.dependencies['@anthropic-ai/sandbox-runtime']);
+  const override = pkg.overrides[`${engine.name}@${engine.version}`];
+  const installed = JSON.parse(readFileSync(join(PKG_ROOT, 'node_modules/zod/package.json'), 'utf8'));
+  assert.equal(override?.[`zod@${engine.dependencies.zod}`], installed.version, 'review the Zod override on a runtime upgrade');
+  assert.ok(SandboxRuntimeConfigSchema instanceof z.ZodType);
+  const network = { allowedDomains: [], deniedDomains: [] };
+  const filesystem = { denyRead: [], allowWrite: [], denyWrite: [] };
+  assert.equal(SandboxRuntimeConfigSchema.safeParse({ network, filesystem }).success, true);
+  assert.equal(SandboxRuntimeConfigSchema.safeParse({ network: { ...network, allowLocalPorts: [0] }, filesystem }).success, false);
 });
 
 // session_start handlers run in this order: the mode must be settled before

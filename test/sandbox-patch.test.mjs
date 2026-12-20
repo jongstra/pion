@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, realpathSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { checkSandboxPatch, sandboxPatches } from '../lib/sandbox-patch.mjs';
+import { checkSandboxPatch, sandboxFiles } from '../lib/sandbox-patch.mjs';
 import { wrapCommandWithSandboxLinux, cleanupBwrapMountPoints } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js';
 import { containsGlobChars, expandGlobPattern } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js';
 import { globToRegex } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js';
@@ -40,8 +40,8 @@ test('the runtime patch is reproducible, idempotent, and rejects unreviewed sour
   const directory = join(root, 'node_modules/@anthropic-ai/sandbox-runtime');
   mkdirSync(join(directory, 'dist/sandbox'), { recursive: true });
   try {
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.83' }));
-    for (const patch of sandboxPatches) {
+    writeFileSync(join(directory, 'package.json'), readFileSync(new URL('../node_modules/@anthropic-ai/sandbox-runtime/package.json', import.meta.url)));
+    for (const patch of sandboxFiles) {
       const patched = readFileSync(new URL(`../node_modules/@anthropic-ai/sandbox-runtime/${patch.file}`, import.meta.url), 'utf8');
       // The original whole-file hash anchors this reconstruction to upstream.
       const original = patch.edits.toReversed().reduce((text, [before, after]) => text.replaceAll(after, () => before), patched);
@@ -51,9 +51,12 @@ test('the runtime patch is reproducible, idempotent, and rejects unreviewed sour
     checkSandboxPatch({ root, apply: true });
     checkSandboxPatch({ root, apply: true });
     checkSandboxPatch({ root });
-    const path = join(directory, sandboxPatches[0].file);
-    writeFileSync(path, readFileSync(path, 'utf8') + '\n// changed upstream\n');
-    assert.throws(() => checkSandboxPatch({ root, apply: true }), /unexpected sandbox source/);
+    for (const { file } of sandboxFiles) {
+      const path = join(directory, file), before = readFileSync(path, 'utf8');
+      writeFileSync(path, before + '\n// changed upstream\n');
+      assert.throws(() => checkSandboxPatch({ root, apply: true }), /unexpected sandbox source/, file);
+      writeFileSync(path, before);
+    }
     writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.0' }));
     assert.throws(() => checkSandboxPatch({ root, apply: true }), /runtime pin/);
   } finally { rmSync(root, { recursive: true, force: true }); }

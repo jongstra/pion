@@ -179,7 +179,7 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
 
 // The preload is what makes the security extensions mandatory. A manifest that
 // drops one, or loads the sandbox before the mode it reads, must stop pi.
-test('mandatory runtime preload refuses a manifest that drops a security extension or changes their order', async () => {
+test('mandatory runtime preload checks extension presence, order and the minimatch pin', async () => {
   const pkg = join(dir, 'tampered');
   cpSync(join(root, 'lib'), join(pkg, 'lib'), { recursive: true });
   cpSync(join(root, 'extensions'), join(pkg, 'extensions'), { recursive: true });
@@ -187,7 +187,8 @@ test('mandatory runtime preload refuses a manifest that drops a security extensi
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const listed = manifest.pi.extensions;
   const { checkExtensionManifest } = await import(pathToFileURL(join(pkg, 'lib/extension-check.mjs')).href);
-  const write = extensions => writeFileSync(join(pkg, 'package.json'), JSON.stringify({ pi: { extensions } }));
+  const write = (extensions, dependencies = manifest.dependencies) =>
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ dependencies, pi: { extensions } }));
 
   // Exercise the real preload once. Check the other malformed manifests in process.
   write(listed.filter(path => path !== './extensions/files.ts'));
@@ -205,10 +206,24 @@ test('mandatory runtime preload refuses a manifest that drops a security extensi
   write(reversed);
   assert.throws(checkExtensionManifest, /extension order is invalid/);
 
+  write(listed, { minimatch: '0.0.0' });
+  assert.throws(checkExtensionManifest, /pinned minimatch/);
   write(listed);
   checkExtensionManifest();
   rmSync(join(pkg, 'extensions/sandbox.ts'));
   assert.throws(checkExtensionManifest, /mandatory extension sandbox is missing/);
+});
+
+test('preload refuses a separate minimatch under pi even at the same version', async () => {
+  const pkg = join(dir, 'split');
+  const matcher = 'node_modules/minimatch/package.json';
+  for (const file of ['package.json', 'lib/extension-check.mjs', matcher]) {
+    cpSync(join(root, file), join(pkg, file));
+  }
+  symlinkSync(join(root, 'extensions'), join(pkg, 'extensions'));
+  cpSync(join(root, matcher), join(pkg, 'node_modules/@earendil-works/pi-coding-agent', matcher));
+  const { checkExtensionManifest } = await import(pathToFileURL(join(pkg, 'lib/extension-check.mjs')).href);
+  assert.throws(checkExtensionManifest, /pinned minimatch/);
 });
 
 test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {

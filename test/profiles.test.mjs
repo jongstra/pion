@@ -246,11 +246,16 @@ test("profile disables the upstream ssh proxy and the unauthenticated socks prox
   }
 });
 
-test("a stale or hand-edited profile cannot re-enable them", () => {
-  const sneaky = { network: { sshProxy: true, allowUnauthenticatedSocksProxy: true } };
-  const fixed = reconcileSandbox(sneaky, "restricted", org);
-  assert.equal(fixed.network.sshProxy, false);
-  assert.equal(fixed.network.allowUnauthenticatedSocksProxy, false);
+test("saved profiles cannot enable upstream proxies, extra network grants or permissive defaults", () => {
+  const edited = {
+    default: "allow",
+    filesystem: { default: "allow", disabled: true },
+    network: {
+      default: "allow", sshProxy: true, allowUnauthenticatedSocksProxy: true,
+      allowLocalPorts: [3000], allowRead: ["read.example"], allowWrite: ["write.example"],
+    },
+  };
+  assert.deepEqual(reconcileSandbox(edited, "restricted", org), baseProfile("restricted", org));
 });
 
 // The package root is baked into ALLOW_READ, so each distinct $PION_DIR a repo

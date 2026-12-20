@@ -300,10 +300,12 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
 - **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
-  `@anthropic-ai/sandbox-runtime` 0.0.83. It makes `?` and brackets
+  `@anthropic-ai/sandbox-runtime` 0.0.84. It makes `?` and brackets
   literal in policy paths (glob-pattern.js parser, containsGlobChars, static
   prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
-  any-depth git denies. Explicit Pion policy remains. Version and whole-file hashes must match.
+  any-depth git denies. Explicit Pion policy remains. The optional Linux log
+  monitor stays off, so `sandbox-manager.js` needs only a hash check.
+  Version and whole-file hashes must match.
   `sandbox-state.mjs` verifies it before use. Review/rebase on a runtime bump;
   never loosen the hash check to make an unknown package pass. On a bump, read
   upstream's policy matching, deny-list behaviour and mount cleanup, update
@@ -331,13 +333,20 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Known issues in the pinned packages** show in the pipeline's `audit` job
   (`npm audit --omit=dev`). It is a report and never blocks: read it when it
   turns orange. A fix that stays inside the pins is `npm audit fix
-  --package-lock-only`, then a clean `npm ci` and the release check. The
-  sandbox runtime requires zod 3, which has no patched version for
-  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
-  Pion and pi must use the same minimatch for model authorization. Follow
-  pi's pin when it moves. The override for pi's semver 7.8.5 fixes
+  --package-lock-only`, then a clean `npm ci` and the release check.
+- **Dependency overrides** belong to specific upstream pins. Review each
+  on upgrade and remove it when upstream ships a compatible fix.
+  Pion and pi share one minimatch for model authorization. pi's 11.0.9
+  resolves to Pion's pin via `$minimatch` for
+  [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w).
+  The override for pi's semver 7.8.5 fixes
   [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
-  Remove it once pi pins a patched release.
+  The sandbox runtime declares Zod 3 but imports only [`zod/v3`](https://zod.dev/library-authors).
+  An override scoped to 0.0.84 lets the SDKs share Zod 4.6.7 and keeps the
+  runtime on that compatibility API. The [collection size fix](https://github.com/colinhacks/zod/pull/6652)
+  for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+  applies to the v4 parser only. Pion passes its own policy to `SandboxManager`
+  and does not use the runtime's config loader or external decider.
 - On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,

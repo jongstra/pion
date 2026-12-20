@@ -41,10 +41,10 @@
     "postinstall": "node lib/sandbox-patch.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@neuledge/context": "2.0.4",
-    "minimatch": "11.0.9",
+    "minimatch": "11.0.19",
     "typebox": "1.3.27"
   },
   "devDependencies": {
@@ -56,7 +56,11 @@
   },
   "overrides": {
     "@earendil-works/pi-coding-agent": {
+      "minimatch@11.0.9": "$minimatch",
       "semver@7.8.5": "7.8.6"
+    },
+    "@anthropic-ai/sandbox-runtime@0.0.84": {
+      "zod@^3.25.0": "4.6.7"
     }
   }
 }
