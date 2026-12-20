@@ -35,8 +35,8 @@ use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
 There are exceptions, such as cache folders and key files in a project. They
 are on the [overview page](docs/how-pion-works.html), with the modes and what
 Pion does not protect against. How Pion compares with other coding agents is
-on the [comparison page](docs/pion-vs-alternatives.html). Open both from your
-checkout in a browser; GitLab shows only their source.
+on the [comparison page](docs/pion-vs-alternatives.html). Open the HTML files
+from your local checkout in a browser to see the rendered pages.
 
 ## 1. Install the prerequisites
 
@@ -104,7 +104,7 @@ npm install -g npm@latest
 ## 2. Install Pion
 
 ```bash
-git clone git@gitlab.com:YOUR_NAMESPACE/pion.git pion && cd pion && sh install.sh
+git clone git@github.com:jongstra/pion.git && cd pion && sh install.sh
 ```
 
 The installer builds Pion into `~/.pion/dist` and puts the `pion` command in

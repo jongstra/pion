@@ -123,10 +123,10 @@ suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets for every
 step, an OS sandbox that cannot start is a failure, not a skip, and no test
 skips for where it runs. So run it in a plain terminal, not inside Pion.
 
-- **Linux** runs in GitLab CI on Node 22.19 and 24, followed by a check of the
-  production dependency layout. CI installs OS packages as root, then runs npm
-  and the checks as the image's ordinary `node` user. The runner must allow
-  Bubblewrap user namespaces.
+- **Linux** runs in [GitHub Actions](../.github/workflows/ci.yml) on Node
+  22.19.0 and 24. Each job tests a clean install, then repeats the sandbox,
+  tool and launcher checks with production dependencies. Only the OS package
+  installation uses `sudo`. The runner must allow Bubblewrap user namespaces.
 - **macOS** is run by hand.
 - The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
   registered tools and also covers project shell settings, inherited
@@ -319,7 +319,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   host process creating such a path mid-command is not covered until the next
   command. Do not describe the between-command credential test as continuous
   protection. Existing masked directories cover newly created contents.
-  Run Linux CI as the image's ordinary `node` user: the seccomp helper fails to
+  Run Linux CI as an ordinary user. The seccomp helper fails to
   map UID 0 after Bubblewrap drops capabilities. Keep the real OS gate mandatory.
 - **Provider credentials:** `extensions/provider.ts` reads the key with pi's
   `readStoredCredential()`, which honors `PI_CODING_AGENT_DIR`. A provider
@@ -330,9 +330,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
   && npm install` works, and `install.sh` is unaffected because `npm ci`
   always starts from an empty tree.
-- **Known issues in the pinned packages** show in the pipeline's `audit` job
-  (`npm audit --omit=dev`). It is a report and never blocks: read it when it
-  turns orange. A fix that stays inside the pins is `npm audit fix
+- **Known issues in the pinned packages** appear in the `audit` job
+  (`npm audit --omit=dev`). Review its warnings even when CI passes.
+  A fix that stays inside the pins is `npm audit fix
   --package-lock-only`, then a clean `npm ci` and the release check.
 - **Dependency overrides** belong to specific upstream pins. Review each
   on upgrade and remove it when upstream ships a compatible fix.
