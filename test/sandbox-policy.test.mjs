@@ -261,8 +261,9 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
       assert.ok(filesystem.allowRead.includes(join(lib, '**/.env.example')), 'its templates stay readable');
       assert.ok(git?.safeDirectories?.includes(lib), 'git works there on Linux');
       // Every repository in an allowed parent, also when a command made a `.git` above them.
-      const parent = rules([join(home, 'Projects')], platform).filesystem;
-      for (const repo of [project, lib, deep]) assert.ok(parent.denyWrite.includes(join(repo, '.git/hooks')), `${platform} ${repo}`);
+      const parent = rules([join(home, 'Projects')], platform);
+      for (const repo of [project, lib, deep]) assert.ok(parent.filesystem.denyWrite.includes(join(repo, '.git/hooks')), `${platform} ${repo}`);
+      assert.deepEqual(rules([lib, join(home, 'Projects')], platform), parent, 'overlapping grants keep the same rules');
       mkdirSync(join(home, 'Projects/.git'));
       assert.ok(rules([join(home, 'Projects')], platform).filesystem.denyWrite.includes(join(lib, '.git/hooks')), 'a .git above hides nothing');
       rmSync(join(home, 'Projects/.git'), { recursive: true });
@@ -1037,6 +1038,7 @@ test('a host named in a command needs a domain grant, local ports or nothing, or
   // about; an address there is not: the sandbox refuses it whatever is granted.
   assert.equal(await needs('public.example', open), 'nothing');
   assert.deepEqual(await commandHostNeeds('wiki.corp.example', open, { domains: [] }, 'linux', lookup), { need: 'domain', reason: LOCAL_ADDRESS_REASON });
+  assert.equal(await needs('wiki.corp.example', open, 'linux', ['*.corp.example']), 'nothing', 'a specific grant still counts alongside *');
   assert.deepEqual([await needs('10.0.0.5', open), await needs('169.254.169.254', open)], ['nothing', 'refusal']);
 });
 

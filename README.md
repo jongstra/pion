@@ -120,6 +120,7 @@ protecting newly created files.
 
 Built by [Thomas Jongstra](https://mindmatter.nl/about/) · [Pion website](https://mindmatter.nl/pion/)
 
-Pion is independent of the pi developers. See the [developer guide](docs/developing.md)
-and [third-party notices](NOTICE). Pion uses the [Apache License 2.0](LICENSE).
+Pion is independent of the pi developers. See [Contributing](CONTRIBUTING.md)
+and the [developer guide](docs/developing.md). Pion uses the
+[Apache License 2.0](LICENSE) and includes [third-party notices](NOTICE).
 Please [report security issues privately](SECURITY.md).

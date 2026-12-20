@@ -1,17 +1,19 @@
-# Developing Pion: invariants and why they exist
+# Developing Pion
 
-The full version of the rules that `CLAUDE.md` lists in one line each. Read
-the matching part before changing that area: most entries record a failure
-that already happened, or a property of pi or the sandbox runtime that is easy
-to get wrong. The user-facing reference is [reference.md](reference.md).
+See [Contributing](../CONTRIBUTING.md) for a first change and the
+[reference](reference.md) for user-facing behavior. This guide explains
+the design decisions behind the code and the tests that protect them.
 
-Modes are a three-tier network-reach ladder (`lib/mode.mjs`): **closed**
-(default; org endpoints only, no web search), **restricted** (org + curated
-`openModeExtraDomains`, web search on), **open** (`*` all domains, web search
-on). The launcher loads extensions/web.ts in restricted+open (not closed) and
-reconciles the global `~/.pion/agent/sandbox.json` as **closed**; the
-per-project `sandbox.json` (materialized by `applyMode`) elevates from there.
-Unknown modes fall back to closed (fail-safe).
+[Setup](#working-on-pion) · [Commands](#commands) · [Release checks](#release-checks) ·
+[Architecture](#architecture-invariants-do-not-break) · [Verification](#verifying-changes) ·
+[Upstream quirks](#known-upstream-quirks) · [Authorization](#pion-owned-authorization)
+
+## Modes and project state
+
+`effectiveMode` in `lib/mode.mjs` applies policy to the saved [network mode](reference.md#modes).
+Unknown modes default to closed. The launcher loads `extensions/web.ts` in
+restricted and open modes. It reconciles the global sandbox profile as
+closed, then `applyMode` builds the project profile for the effective mode.
 
 **Project mode and grants live outside the repository**, in
 `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath` in `lib/paths.mjs`).
@@ -20,17 +22,15 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Working on Pion
 
-- **Work in the checkout.** Nothing reaches the installed runtime in
-  `~/.pion/dist` until `sh install.sh` runs.
-- **To let an agent work on Pion, run the installed `pion` in the checkout.**
-  `PION_DIR=$PWD pion` runs the checkout's own code, which is right for
-  trying a change yourself, but the agent in that session cannot edit the
-  checkout: the running runtime and the docs store are write-protected, so
-  Pion cannot modify itself.
+- **Trying a change.** After `npm ci`, run `./bin/pion` from the checkout.
+  With Pion already installed, `PION_DIR="$PWD" pion` also uses this checkout.
+  To let an agent edit Pion itself, run the installed `pion` in the checkout
+  without that override. The sandbox protects the running runtime and docs
+  store against writes.
 - **Manual testing runs against LM Studio.** The shipped config points at a
   local [LM Studio](https://lmstudio.ai) server (`localhost:1234`). The test
   suites need no live model; an interactive session needs the server running
-  with a model loaded (README, "Set up a model"). With the `lms` command
+  with a [model loaded](reference.md#set-up-lm-studio). With the `lms` command
   installed the launcher starts the local `lmstudio` provider (override its
   name with `PION_LMS_PROVIDER`, disable with `PION_AUTOSTART_LMS=0`).
 - **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
@@ -72,50 +72,41 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Commands
 
-- `npm ci`: clean install of pinned runtime packages and development tools;
-  also applies the checked sandbox policy patch.
-- `npm test`: full suite (lib units + `test/extension-ux.test.mjs`, which
-  drives the REAL pi loader/provider/editor from the pinned dependency).
-  - **Every test file gets a home folder that does not exist**
-    (`test/isolate-home.mjs`, a preload in the test scripts). A test then
-    never reads your own grants, policy file or credential folders: the
-    result is the same on every machine. No test writes into that home; one
-    that needs files in a home folder makes its own
-    (`tempOutsideWriteFolders` in `test/home-fixture.mjs`) and points `HOME`
-    at it. To run one file:
-    `node --import ./test/isolate-home.mjs --test test/<name>.test.mjs`.
-  - **The suite also runs inside Pion**, which is how an agent that works on
-    Pion runs it. A few tests cannot run there and skip with their reason:
-    three need a home folder outside the folders a command may write
-    (`noClosedHome`), and on macOS three start a local server, which needs
-    `/sandbox-allow local` (`noLocalServer`). Use those two helpers for a new
-    test of that kind; never let one fail for where it runs.
-  - With `PION_REQUIRE_OS_SANDBOX=1` nothing skips, so a release check cannot
-    pass by skipping.
-- `npx tsc --noEmit`: typecheck. Run it bare: piping through `tail`/`grep`
-  masks the exit code (this has shipped a type error before).
-- `npm run test:as-linux`: the same suite on a Mac, with the platform
-  reported as Linux (`test/as-linux.mjs`, a preload) and `/tmp` as the temp
-  folder. Pion's platform-dependent decisions and the tests' own expectations
-  then take their Linux branch. Two pipelines failed on tests that silently
-  assumed macOS (a fake home inside `/tmp`, which commands may write; a rule
-  that Linux applies only to existing folders); this run reproduces both on
-  the Mac. It does not show how the real Linux sandbox behaves. On Linux it
-  does nothing. Give every new test that depends on the platform an explicit
-  `platform` option or a fixture that holds on both.
-- `npm run adversarial`: OS-sandbox acceptance drills. Only meaningful on a
-  real host; it self-skips under nested sandboxes (agent harnesses,
-  userns-less containers) where bwrap cannot start.
-- `sh install.sh`: build + deploy the runtime to `~/.pion/dist`. **Edits to
-  the checkout do nothing until this runs.** `~/.pion/dist/BUILD_INFO` shows
-  the deployed version/commit (`-dirty` = built from uncommitted changes).
-  After runtime validation, offer missing default docs only in a terminal
-  outside CI (No by default). Explicit `--docs` or legacy skip/refresh choices
-  never prompt. `--docs python,node` selects from the shared `/context` catalog;
-  `--docs default` installs the bundled seven. Validate selection before building.
-  Doc failures must not invalidate the runtime.
-- Dev loop without reinstalling: `PION_DIR=$PWD pion` runs the checkout in
-  place.
+- `npm ci` installs the pinned dependencies and applies the sandbox patch.
+- `npm run check` runs `tsc --noEmit`. Run it directly so a pipe to `tail`
+  or `grep` cannot hide the exit status.
+- `npm test` runs the full suite, including integration tests against pi's
+  real loader, provider and editor. To run one file with the same isolation,
+  use `node --import ./test/isolate-home.mjs --test test/<name>.test.mjs`.
+- On macOS, run `npm run test:as-linux` after `npm test` before pushing.
+  Running both at once can cause timing failures in the launcher’s Ctrl+C test.
+  The simulation sets the platform to Linux and the temp folder to `/tmp`.
+  It catches platform assumptions in fixtures but cannot test OS enforcement.
+  On Linux it does nothing. Give platform-dependent tests an explicit
+  `platform` option or a fixture that works on both systems.
+- `npm run adversarial` runs the OS sandbox, tool and launcher checks.
+  Use a real host. A nested sandbox may prevent the OS sandbox from starting.
+- `sh install.sh` deploys the checkout to `~/.pion/dist`. Check
+  `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
+  `-dirty` suffix means Git reported changes in the checkout at build time,
+  even if they were untracked files outside the runtime.
+  Validate any `--docs` selection before building. Offer missing default
+  docs only after runtime validation, in an interactive terminal outside CI
+  with no explicit docs choice. The default answer is no. A docs failure
+  must leave the runtime usable.
+
+### Test isolation
+
+The [test preload](../test/isolate-home.mjs) sets `HOME` to a nonexistent
+path so tests cannot read personal grants, policies or credentials. Tests
+that need files there should create their own temporary home and point
+`HOME` at it. Use [the fixture helpers](../test/home-fixture.mjs) for
+tests that also run inside Pion.
+
+- Use `tempOutsideWriteFolders` with `noClosedHome` when the home must be
+  outside the writable folders. Inside Pion there may be no such location.
+- Use `noLocalServer` for tests that listen on loopback. On macOS, Pion
+  needs `/sandbox-allow local` to allow a listener.
 
 ## Release checks
 
@@ -125,11 +116,11 @@ in GitHub settings. Check that a visitor without admin access sees
 **Report a vulnerability** on [Pion's advisories page](https://github.com/jongstra/pion/security/advisories).
 Publishing [SECURITY.md](../SECURITY.md) alone leaves that setting unchanged.
 
-`npm run test:release` must pass on **macOS and Linux** before a release: the
-type check, the tests, the as-Linux run (on a Mac) and the real-sandbox
-suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets for every
-step, an OS sandbox that cannot start is a failure, not a skip, and no test
-skips for where it runs. So run it in a plain terminal, not inside Pion.
+Run `npm run test:release` in a terminal outside Pion on **macOS and Linux**
+before a release. It runs the type check, tests, Linux simulation (on a Mac)
+and real sandbox checks in order. It sets `PION_REQUIRE_OS_SANDBOX=1` so
+the fixture helpers cannot skip tests for lack of access and a sandbox
+startup failure fails the check.
 
 - **Linux** runs in [GitHub Actions](../.github/workflows/ci.yml) on Node
   22.19.0 and 24. Each job tests a clean install, then repeats the sandbox,
@@ -146,9 +137,16 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   credentials.
 - The first suite (`test/adversarial.mjs`) ends by running Pion's own tests
   inside the sandbox, the way an agent that works on Pion runs them. A test
-  that fails only there depends on where it runs: see `npm test` above.
+  that fails only there depends on where it runs: see [Test isolation](#test-isolation).
 
 ## Architecture invariants (do not break)
+
+[Structural tests](../test/pin-invariants.test.mjs) check which modules own
+these decisions. When one fails, look for a second implementation of an
+existing rule. [Integration tests](../test/security-integration.test.mjs)
+exercise the resulting behavior, including which refusals Pion remembers.
+
+### Extensions and tools
 
 - **Required extensions.** The installer and preload both call
   `checkExtensionManifest` in `lib/extension-check.mjs`. Keep `files.ts`
@@ -168,6 +166,17 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
+- **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
+  runs per keystroke. No subprocess, no network, no slow IO: for example installed
+  doc packages are read straight from `~/.context/packages/` filenames
+  (`<group>__<name>@<version>.db`), never via `context list` (~570ms).
+- **Slash commands run unsandboxed in the host process.** That is safe by
+  design: only the human can type them; the agent cannot invoke registered
+  commands. The sandbox constrains the agent, not the user. Never expose a
+  host-process code path to agent-controllable input.
+
+### Paths and permissions
+
 - **"Does this path lie in that folder" is `isWithin`** in `lib/paths.mjs`, and
   `insideRoots` for rules with a `*`. Seventeen hand-written copies had
   drifted: some did not know that `/` holds everything, one left out the folder
@@ -253,23 +262,13 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **An extension asks, lib decides what there is to ask.** `authorizeFile` does
   that for a file tool call, `commandHostNeeds` (permissions.mjs) for a host
   that a command names. Both return a verdict and can be tested without a UI.
-- **Vendored pins**: Pi, Context and the sandbox runtime are production
-  dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
-  When changing pins, check the upstream licenses and notices, including
-  the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
-  [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [SECURITY.md](../SECURITY.md)
-  with the runtime.
-- **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
-  runs per keystroke. No subprocess, no network, no slow IO: for example installed
-  doc packages are read straight from `~/.context/packages/` filenames
-  (`<group>__<name>@<version>.db`), never via `context list` (~570ms).
-- **Slash commands run unsandboxed in the host process.** That is safe by
-  design: only the human can type them; the agent cannot invoke registered
-  commands. The sandbox constrains the agent, not the user. Never expose a
-  host-process code path to agent-controllable input.
+
+### Profiles and restarts
+
 - **Keep the offline doc store read-only.** Commands need `~/.context/packages`
   for offline queries. Keep `~/.context/auth.json` in `CREDENTIAL_PATHS` so
   site cookies and tokens stay private.
+
 - **Profile input is untrusted, including the user's own edits.** Every list
   in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
   Users hand-edit `~/.pion/agent/sandbox.json`, and reconcile is the FIRST
@@ -298,19 +297,29 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `--session`. For an unsaved chat it uses `--session-id`. It keeps
   `--no-session`, so `/mode` must confirm before discarding an in-memory
   conversation. A broken restart must never open an unrelated chat.
-  On resume the
-  user's own selectors (`-r`, `-c`, `--session`, `--session-id`, `--fork`)
+  On resume the user's selectors (`-r`, `-c`, `--session`, `--session-id`, `--fork`)
   and initial messages/@files are dropped from the original argv
   (`lib/restart-args.mjs`, checked against pi's real `parseArgs`): pi
   rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
 
 ## Verifying changes
 
-- Anything touching pi internals (editor, completions, providers) must be
-  verified against the pinned pi: extend `test/extension-ux.test.mjs`. In
-  ad-hoc harnesses, never emit `session_start` through the full extension
-  set: Pion initializes the real OS sandbox (hangs the process in
-  sandboxed environments); invoke individual extensions' handlers directly.
+- For editor, completion or provider changes, extend
+  [the pinned pi integration tests](../test/extension-ux.test.mjs).
+  Invoke individual extension handlers in test harnesses. Emitting
+  `session_start` through the full extension set starts the real OS sandbox.
+- For permission and sandbox changes, use the [release checks](#release-checks)
+  on macOS and Linux. A simulated platform cannot test OS enforcement.
+
+### Dependency updates
+
+- **Vendored pins**: Pi, Context and the sandbox runtime are production
+  dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
+  When changing pins, check the upstream licenses and notices, including
+  the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
+  [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [SECURITY.md](../SECURITY.md)
+  with the runtime.
+
 - **Pi/sandbox compatibility:** Pion owns the manager, runner, config conversion
   and native permission dialogs. `lib/sandbox-policy.mjs` and the two modules
   split from it (`git-protections.mjs`, `secret-files.mjs`) retain attribution
@@ -381,6 +390,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   core tools, so `test/tool-coverage.test.mjs` does not see them.
   `--no-extensions` keeps them out and `--no-mcp` is passed as well; recheck
   `dist/extensions/index.js` and the acceptance MCP probe on every bump.
+
+### Projects and repositories
+
 - **A folder allowed for writing is a second project** (`addedFolders`,
   sandbox-policy.mjs). Repositories in it are named one by one, because an
   any-depth rule would break git init/clone; past 200 the folder is not
@@ -417,6 +429,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 - **A closed path that is a link to nowhere** (`Dangling`): its name is closed, and on
   macOS where it leads (`danglingEnd`), since a command could make that later. Linux
   cannot deny what is missing; there it counts from the next rules on.
+
+### Session instructions
+
 - **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
   `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
   in a message (`foldersMessage`): when it starts on a prompt and there is
@@ -434,13 +449,12 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   its beginning
   (models registered without `supportsMidConvoSystemMessages`, and many local
   chat templates refuse a later system message anyway), so a model server that
-  caches what it has read reads the whole conversation again. Measured on a
-  local server: 92,600 tokens and nine minutes for one added folder. No
-  extension of Pion changes the system prompt. Two things still change it,
-  once each: a mode switch restarts pi with another set of tools, and a
-  conversation saved by a version that had the section loses it at its next
-  start. The `AGENTS.md` of an added folder is not loaded: pi would give it
-  the project's authority.
+  caches the conversation must process it again. On one local server,
+  adding a folder this way cost 92,600 tokens and nine minutes.
+  Keep session updates out of the stored system prompt. A mode switch
+  restarts pi with different tools, and old sessions can lose a retired
+  prompt section on resume. The `AGENTS.md` of an added folder is not loaded
+  automatically because pi would give it the project's authority.
 - **Instructions that changed during a conversation** (`lib/project-instructions.mjs`):
   pi reads `AGENTS.md` and `CLAUDE.md` when it starts and, when they differ
   from the section the conversation's prompt has, writes the new text into the
@@ -467,6 +481,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   disk for it. A file cannot end the tags it is quoted in (`quoted`): text
   after them would read as the user's own words. `extensions/instructions.ts`
   is the one file that names pi's prompt options, and it only hands them on.
+
+### Filesystem protections
+
 - **A wildcard deny holds a file, not its folder** (macOS): moved to /tmp along
   with its folder, a nested `.env` was open. `foldersWithSecrets` lists the folders
   with such files and pins them (`.pion-pin`); the list is made again before every
@@ -539,47 +556,49 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 
 ## Known upstream quirks
 
+- npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
+  vendored `node_modules/.bin/pi` shim even though the package installs fine:
+  the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
+  recreates it from the pi package's own `bin` manifest when `.bin/pi` is
+  missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**,
+  so update it on a pi rename/pin bump. The same block also `chmod +x`es
+  `bin/pion`, since zip/tarball extraction strips the execute bit.
+
 - context's hosted registry search misses packages that exist (check the
   GitHub index: neuledge/context `registry/`); maven ids are indexed but do
   not resolve. The catalog (`templates/context-catalog.txt`) works around
   both: verify recipes by installing, not by searching.
-- **pi ends a run on the first assistant reply with no structured tool call**,
-  with no retry, no repair and no setting (`pi-agent-core` `agent-loop.js`:
-  `hasMoreToolCalls` is raised only inside `if (toolCalls.length > 0)`).
-  Malformed *arguments* inside a real tool call are already handled, coming
-  back as an error tool result; the fatal case is a call the model server
-  could not parse at all and passed through as plain TEXT. Frontier models
-  rarely do this. The small local models Pion targets do it often, and SGLang
-  and vLLM both parse strictly, so the run stops mid-task and the user has to
-  type "continue". The Harness Leaderboard found the same thing and named pi
-  among the harnesses that "end the attempt there".
-  `extensions/tool-call-repair.ts` asks the model once, per user turn, to send
-  the call again. Three things about it are deliberate, and a change to any of
-  them needs the reasoning re-done:
-  1. It sends a MESSAGE and never rewrites what the model said.
-     `MessageEndEventResult.message` can replace a finalized assistant message
-     while keeping its role, so turning the text into a real tool call is
-     technically possible, and it is refused: the host would be parsing
-     agent-controlled text into a tool invocation the model never validly
-     made, and the transcript would stop saying what the model produced.
-  2. Detection needs a chat template's call markup AND an active tool's name
-     in a position a template would put it: quoted, or after `=`, `>` or `.`.
-     The name clause was first written as a bare substring test, which did no
-     narrowing at all, because tool names are short English words: `ls` matched
-     inside "false", "calls" and "details", `read` inside "already", `find`
-     inside "finding". `test/tool-call-repair.test.mjs` keeps that corpus as
-     negative cases. Only the first and last `SCAN_CHARS` are read, each
-     reaching one tag-length further so a tag on the seam is not cut in half,
-     with plain substring tests and never a pattern that could backtrack,
-     because the text is agent-controlled and may be as long as the model's
-     whole output limit. A reply whose call sits in the unread middle is a
-     known miss. Bare JSON with no markup is left alone on purpose: it is
-     indistinguishable from a model quoting a call.
-  3. The bound is counted from the conversation (`alreadyRepaired` over a
-     session projection, back to the last real `user` message), not from a
-     variable kept beside it. "One per assistant message" would not bound
-     anything, because each message the nudge prompts is a new assistant
-     message and pi drains the follow-up queue again after it.
+
+### Tool call recovery
+
+Keep the original response and any rejection in the session. Never turn
+model text into an invocation or rename a tool. The two recovery paths in
+[`tool-call-repair.ts`](../extensions/tool-call-repair.ts) have different
+triggers and limits.
+
+- **Plain text.** pi ends a turn with no structured calls. A server may
+  have passed through a call it could not parse. Require both template
+  markup and an active tool name in call position. Bare JSON and substrings
+  like `ls` in `false` are insufficient. Scan the ends of the reply with
+  bounded substring checks, including enough overlap for the longest tag.
+  A call in the unscanned middle can be missed. Send at most one follow-up
+  per user turn. Count it from the session projection (`alreadyRepaired`),
+  since another assistant reply can drain the follow-up queue again. Skip
+  recovery if the projection is unavailable.
+- **Rejected doubled name.** pi already continues after an unknown tool.
+  `rejectedDouble` requires one call, an adjacent matching error with the
+  same ID and name, and pi's exact unknown-tool message. The name must
+  double an active flat tool and must itself be unregistered. Preserve
+  dotted tools, sibling calls and other errors. `retryContext` omits
+  matching pairs only from the outgoing copy and adds a fixed instruction
+  on the immediate retry. A second consecutive failure stops the run after
+  both errors are recorded. Leave fresh prompts unchanged.
+
+See [the detection cases](../test/tool-call-repair.test.mjs) and
+[extension tests](../test/extension-ux.test.mjs).
+
+### Linux and macOS
+
 - Linux (bwrap) sandbox semantics differ from macOS (Seatbelt) in five ways
   the adversarial suite encodes: assert substance, not phrasing, when
   extending it:
@@ -613,15 +632,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
      commands settle. Clean-up waits for overlapping commands in the same
      session and removes child mounts before parents. The tests look at
      discovery output while a command runs, as well as for leftovers after.
-- npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
-  vendored `node_modules/.bin/pi` shim even though the package installs fine:
-  the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
-  recreates it from the pi package's own `bin` manifest when `.bin/pi` is
-  missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**,
-  so update it on a pi rename/pin bump. The same block also `chmod +x`es
-  `bin/pion`, since zip/tarball extraction strips the execute bit.
 
 ## Pion-owned authorization
+
+### Launcher and project isolation
 
 - **The launcher is `lib/launcher.mjs`**; `bin/pion` is a shell shim that
   checks Node and hands over in the same process (`exec`, so the launcher
@@ -636,7 +650,7 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
   asserts an unapproved model gets zero requests. Patching a class from the
   modular tree only works when pi runs from that same tree.
-- **A repository cannot configure Pion or pi.** The launcher passes
+- **A project can only tighten policy.** The launcher passes
   `--no-approve`, so pi ignores the project's own pi files (`.pi/settings.json`,
   `SYSTEM.md`, skills in `.pi/` and `.agents/`, prompt templates, themes) and
   never shows its "Trust project folder?" question, whose wording promises
@@ -683,6 +697,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   formula is pi's; `test/session-folder.test.mjs` compares the two, and
   `test/launcher-acceptance.mjs` shows with the real pi that a transcript
   stays in the config home. Recheck both on a pi bump.
+
+### Model requests and sandbox startup
+
 - The mandatory `lib/runtime.mjs` preload filters the pinned ModelRuntime and
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;
@@ -707,6 +724,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   only organization domains reach the runtime. `/sandbox-revoke` removes exact
   exceptions and refreshes this session. Persistent grants are not duplicated
   into session allowances.
+
+### Policy and audit logs
+
 - Tool `allowRead` grants are not OS denial exceptions: OS reads already default
   to allowed. `buildRuntimeConfig` passes no grant as a read exception (only the fixed
   `ENV_TEMPLATES` names, which `.env.*` would otherwise hide) and removes write
@@ -756,6 +776,14 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   (`lib/runtime.mjs`): stderr always, stdout whenever pi does not draw its
   screen there, and `console.log` in every case. pi takes these streams over
   after the preload has wrapped them; keep that order.
+
+### File access and display
+
+- Each secret pattern in `lib/guard.mjs` belongs to exactly one list.
+  `DENIED_PATTERNS` blocks access. `ASK_FIRST_PATTERNS` triggers a file-tool
+  prompt by default. Shell commands can read ask-first files in accessible
+  folders. See [secret files](reference.md#secret-files).
+
 - **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
   decision about a file tool call (fixed order: unresolvable, Pion config,
   git, deny list, ask-first secret, grant). A read deny counts for writes too
@@ -867,6 +895,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   header, before the check. `files.ts` passes `argsComplete: false`.
 - `guard.ts` resolves the read tool's path with pi's `resolveReadPath`, which
   also finds other spellings of a name, so check and opening mean one file.
+
+### Network rules
+
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
   Restricted mode offers DDG search; web_fetch requires open mode.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for
@@ -878,6 +909,30 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   exemption, so organization endpoints on private addresses would break.
   The runtime's fixed `NO_PROXY` sends local literals direct, where the OS
   sandbox refuses them: do not prompt for something a grant cannot open.
+- **A host no rule covers is the user's call, at the moment of the
+  connection.** The runtime calls Pion's ask callback for every such host
+  (`decideHost` in `lib/sandbox-state.mjs`, verdicts from `hostVerdict` in
+  `lib/address.mjs`). When the session can ask, `sandboxState.ask`
+  (`extensions/sandbox.ts`) raises the ordinary domain grant while the command
+  waits on its connection, so hosts a command never named (a package install,
+  a git fetch) no longer fail in silence. Rules: one question per host, one
+  at a time; only a person's no is remembered, for the session; never in
+  closed mode, never for link-local and metadata addresses, and without a
+  UI the host is refused as before. The question goes to the context of the
+  latest session event (`live`). pi has no guard against a dialog while a
+  tool runs (its own subagent example asks from inside `execute`); this was
+  not seen in a real terminal. The check of URLs named in the command stays:
+  it asks before anything runs.
+- **Local ports are one explicit grant** (`allowLocalBinding`, macOS only):
+  session (`allowances.localPorts`) or project (the profile outside the
+  repository), never global, never in closed mode, never a default. It opens
+  every local port, including any local proxy, and the prompt must say so.
+  On Linux the runtime ignores the switch; refuse the grant there. A command
+  that names this machine is neither asked about nor refused on Linux
+  (`loopbackNeeds` in `lib/address.mjs`): its sandbox has its own loopback.
+
+### Writable folders and home protection
+
 - **Default write roots are the project and the temp folders** (`ALLOW_WRITE`
   in `lib/profiles.mjs`). Not `~/.cache`: files there run later, outside the
   sandbox (a prompt file the shell sources, `pre-commit` hook environments,
@@ -979,25 +1034,3 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 
   Checked on macOS with real tools (git, node, npm, python, pip, uv, go,
   clang, ruby, pnpm, Poetry): none behaved differently with the setting on.
-- **A host no rule covers is the user's call, at the moment of the
-  connection.** The runtime calls Pion's ask callback for every such host
-  (`decideHost` in `lib/sandbox-state.mjs`, verdicts from `hostVerdict` in
-  `lib/address.mjs`). When the session can ask, `sandboxState.ask`
-  (`extensions/sandbox.ts`) raises the ordinary domain grant while the command
-  waits on its connection, so hosts a command never named (a package install,
-  a git fetch) no longer fail in silence. Rules: one question per host, one
-  at a time; only a person's no is remembered, for the session; never in
-  closed mode, never for link-local and metadata addresses, and without a
-  UI the host is refused as before. The question goes to the context of the
-  latest session event (`live`). pi has no guard against a dialog while a
-  tool runs (its own subagent example asks from inside `execute`); this was
-  not seen in a real terminal. The check of URLs named in the command stays:
-  it asks before anything runs.
-- **Local ports are one explicit grant** (`allowLocalBinding`, macOS only):
-  session (`allowances.localPorts`) or project (the profile outside the
-  repository), never global, never in closed mode, never a default. It opens
-  every local port, including any local proxy, and the prompt must say so.
-  On Linux the runtime ignores the switch; refuse the grant there. A command
-  that names this machine is neither asked about nor refused on Linux
-  (`loopbackNeeds` in `lib/address.mjs`): its sandbox has its own loopback.
-- Release checks: see [Release checks](#release-checks) above.

@@ -1618,9 +1618,9 @@ it leaves other installations alone and removes `~/.pion` only when empty.
 
 ## Developing Pion
 
-Everything for working on Pion itself is in [developing.md](developing.md):
-the commands, the release checks, and the rules to keep with their reasons.
-`CLAUDE.md` is the one-line summary of those rules.
+Start with [Contributing](../CONTRIBUTING.md) to set up a checkout and run
+the tests. The [developer guide](developing.md) explains the design rules,
+their rationale and the release checks.
 
 ## Built on
 

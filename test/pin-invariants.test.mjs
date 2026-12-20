@@ -1,6 +1,5 @@
-// Rules about the shape of the code. CLAUDE.md states them in words; these
-// tests make a second place that does the same thing a decision, not an
-// accident. When one fails, read the rule in docs/developing.md first.
+// Structural checks for the design rules in docs/developing.md. When one
+// fails, read the corresponding rule before changing the test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';

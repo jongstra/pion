@@ -2,10 +2,10 @@
 
 ## 0.4.0 (in preparation)
 
-- **Tool calls.** If the model doubles a tool name such as `bash.bash`, Pion
-  keeps the rejection in the session and asks for a fresh call without
-  replaying the failed pair. A second consecutive rejection stops the run.
-  Pion never guesses a replacement tool or executes the rejected call.
+- **Tool calls.** When pi rejects a single unknown doubled name such as
+  `bash.bash`, Pion keeps the rejection in the session and omits the failed
+  pair from the retry prompt. A second consecutive rejection of this kind
+  stops the run. Pion never renames or executes a rejected call.
 - **Models and sessions.** Exact model IDs take priority over patterns and
   thinking levels. Pion skips embedding and reranking models. LM Studio
   starts only on its own local endpoint. Set `PION_LMS_PROVIDER` if you
@@ -32,15 +32,15 @@
   runtime or purging settings, protects unrelated launchers and checkouts,
   recovers interrupted swaps and rolls back failed activation. Uninstall
   handles help without deleting files and refuses unexpected arguments.
-- **Offline docs.** The installer and `/context` share a catalog. Registry
-  aliases preserve versions and server options.
 - **Dependencies.** Pion and pi share minimatch 11.0.19, verified at startup.
   Sandbox-runtime 0.0.84 needs one fewer local patch and shares Zod 4.6.7
   with the SDKs through its v3 API.
-- **Documentation and licensing.** The README now includes a terminal example
-  and explains the sandbox's limits. Pion is licensed under Apache-2.0. Each
-  install includes the license, corrected third-party attribution and private
-  reporting instructions.
+- **Documentation.** The installer and `/context` share an offline catalog.
+  Registry aliases preserve versions and server options. The README shows
+  a terminal session and explains sandbox limits. New contributors can start
+  with [Contributing](CONTRIBUTING.md).
+- **Licensing.** Pion is licensed under Apache-2.0. Each install includes the
+  license, corrected third-party attribution and private reporting instructions.
 
 ## 0.3.14 (November 2026)
 
