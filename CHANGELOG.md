@@ -1,6 +1,6 @@
 # What changed
 
-## 0.4.0 (in preparation)
+## 0.4.0 (December 2026)
 
 - **Tool calls.** When pi rejects a single unknown doubled name such as
   `bash.bash`, Pion keeps the rejection in the session and omits the failed
