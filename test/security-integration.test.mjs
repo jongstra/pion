@@ -30,7 +30,7 @@ const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile, loadOrgConfig } = await load('lib/profiles.mjs');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
 applyMode(cwd, 'restricted');
-const loaded = await discoverAndLoadExtensions([root, join(root, 'extensions/web.ts')], cwd, agent);
+const loaded = await discoverAndLoadExtensions([root], cwd, agent);
 assert.deepEqual(loaded.errors, []);
 // The real interactive runner supplies this action after extension loading.
 loaded.runtime.getActiveTools = () => ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'];

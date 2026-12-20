@@ -6,6 +6,7 @@ export default function (pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       if (args.trim() && args.trim() !== '--json') { ctx.ui.notify('Usage: /doctor [--json]', 'error'); return; }
       const report = { ...await diagnostics(ctx.cwd, ctx), loadedTools: pi.getActiveTools() };
+      report.webTools = report.webTools.filter(name => report.loadedTools.includes(name));
       ctx.ui.notify(args.trim() ? JSON.stringify(report, null, 2) : formatDiagnostics(report), 'info');
     },
   });

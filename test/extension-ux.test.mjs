@@ -215,6 +215,38 @@ test('/mode reports the policy in force when a policy file changes mid-session',
   } finally { rmSync(policy, { force: true }); applyMode(cwd, 'closed'); }
 });
 
+test('web tools follow the active project on /resume and /tree without changing other tools', async t => {
+  const { applyMode } = await import('../lib/mode.mjs');
+  const other = mkdtempSync(join(tmpdir(), 'pion-web-'));
+  applyMode(cwd, 'closed');
+  t.after(() => rmSync(other, { recursive: true, force: true }));
+  const web = ext('web.ts');
+  let active = ['read', 'subagent', 'web_fetch'];
+  t.mock.method(result.runtime, 'getActiveTools', () => active);
+  t.mock.method(result.runtime, 'getAllTools', () => [...web.tools.keys()].map(name => ({ name })));
+  t.mock.method(result.runtime, 'setActiveTools', tools => { active = tools; });
+  const resume = async (project, ...expected) => {
+    await sessionStart(web, {}, { cwd: project }, 'resume');
+    assert.deepEqual(active, ['read', 'subagent', ...expected]);
+  };
+  mkdirSync(join(other, '.pi'));
+  writeFileSync(join(other, '.pi/pion.json'), '{"mode":"open"}');
+  await resume(other); // a repository cannot choose its mode
+  applyMode(other, 'open');
+  await resume(other, 'web_search', 'web_fetch');
+  await resume(cwd);
+  // /tree can restore an older branch with fewer or more tools.
+  const tree = async project => {
+    for (const handler of web.handlers.get('session_tree')) await handler({ type: 'session_tree' }, { cwd: project });
+  };
+  await tree(other);
+  assert.deepEqual(active, ['read', 'subagent', 'web_search', 'web_fetch']);
+  await tree(cwd);
+  assert.deepEqual(active, ['read', 'subagent']);
+  writeFileSync(join(other, '.pi/policy.json'), '{"allowOpenMode":false}');
+  await resume(other, 'web_search');
+});
+
 test("menu-order: '/' leads with the curated commands, typed queries untouched", async () => {
   let wrap;
   await sessionStart(ext("menu-order.ts"), {

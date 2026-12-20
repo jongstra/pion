@@ -2,10 +2,9 @@ import { parseArgs, type ExtensionAPI, type ExtensionContext } from "@earendil-w
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { audit } from "../lib/audit.mjs";
-import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, searchEnabled } from "../lib/mode.mjs";
+import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
 
-// Changing the web tool set requires a new pi process. Only this launcher
-// receives the restart request, even after /resume switches projects.
+// Only this launcher receives the restart request, even after /resume switches projects.
 
 type Mode = "closed" | "restricted" | "open";
 
@@ -122,17 +121,7 @@ export default function (pi: ExtensionAPI) {
       audit(ctx.cwd, 'mode', { from: current, to: target });
       if (target === 'closed') ctx.ui.notify('Domain exceptions are suspended in closed mode. Saved exceptions resume in restricted/open mode.', 'info');
       setStatus(ctx, target);
-      // Search tools load/unload only when crossing the closed boundary.
-      const searchNote =
-        searchEnabled(target) === searchEnabled(current)
-          ? "adjusting network reach"
-          : searchEnabled(target)
-            ? "loading web search"
-            : "unloading web search";
-      ctx.ui.notify(
-        `Pion mode → ${target}. Restarting pi (${searchNote}). ${restart}`,
-        "info",
-      );
+      ctx.ui.notify(`Pion mode → ${target}. Restarting Pion. ${restart}`, "info");
       process.send?.({ type: "pion:restart", cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
         sessionFile: noSession ? undefined : saved });
       ctx.shutdown();

@@ -286,9 +286,10 @@ session running elsewhere. If the sandbox fails to start, or to restart after
 a change, tools and model requests stay blocked; `/doctor` shows why, and
 `/sandbox-enable` retries once you have repaired the cause.
 
-There is no way to switch the sandbox off: no flag, no command, no hotkey. At
-start Pion also checks that all of its own extensions are present, and refuses
-to run without them.
+Pion has no switch to turn off the sandbox. At startup it checks for
+mandatory extensions, including the file tools and permission guards,
+and refuses to run if one is missing. Optional features can be unavailable
+without preventing startup.
 
 ## Troubleshooting
 
@@ -580,6 +581,13 @@ own mode; the default is `closed`.
 | Commands reach | your organization's hosts only: `restrictedDomains` in `org-config.json`, empty by default | the same, plus a curated set: GitHub, GitLab, PyPI and PyTorch downloads, Hugging Face, Google Drive, DuckDuckGo | every public host |
 | Web tools      | none | `web_search` | `web_search` and `web_fetch` |
 
+- **Resuming a chat.** Use `pion -c` for the latest chat or `pion -r` to
+  choose one. The exit hint for a saved chat uses `pion --session` with
+  the exact file. When you resume a chat from another project, its mode
+  determines which web tools are available. Tool exclusions still apply.
+- **Sharing.** The `/share` command uploads a transcript to GitHub or Radius.
+  Pion allows it only in the active project's open mode and logs the grant
+  against that project. Use `/export` for a local copy.
 - **`/mode`** shows the mode; **`/mode closed|restricted|open`** switches.
   Widening asks for confirmation, with a stronger warning for `open`.
 - **Switching restarts pi** and resumes saved conversations. A session
@@ -1087,11 +1095,11 @@ notice.
 Pion ignores a project's pi settings and extensions. A project can supply
 instructions and tighten [policy](#policy-files).
 
-- **No extensions.** pi starts with `--no-extensions`, so the only code that
-  loads is what the launcher passes: Pion's own package, plus its web
-  extension in restricted and open mode. Packages listed in a `settings.json`
-  (your own included) and extensions in a repository's `.pi/extensions/` are
-  never loaded.
+- **No automatic extension discovery.** The launcher starts pi with
+  `--no-extensions` and explicitly loads Pion’s package. Its web tools
+  follow the active project's mode. Pi skips packages listed in
+  `settings.json` (including your own) and extensions in a project's
+  `.pi/extensions/`.
 - **No pi files.** pi starts with `--no-approve`, so it ignores a
   repository's `.pi/settings.json`, system prompt files (`.pi/SYSTEM.md`,
   `.pi/APPEND_SYSTEM.md`), skills (`.pi/skills`, `.agents/skills`), prompt

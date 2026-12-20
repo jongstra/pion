@@ -16,6 +16,7 @@
       "./extensions/completion-chain.ts",
       "./extensions/context.ts",
       "./extensions/search.ts",
+      "./extensions/web.ts",
       "./extensions/files.ts",
       "./extensions/guard.ts",
       "./extensions/read-guard.ts",
@@ -38,7 +39,7 @@
     "check": "tsc --noEmit",
     "adversarial": "node test/adversarial.mjs && node test/sandbox-acceptance.mjs && node test/launcher-acceptance.mjs",
     "test:release": "export PION_REQUIRE_OS_SANDBOX=1 && npm run check && npm test && npm run test:as-linux && npm run adversarial",
-    "postinstall": "node lib/sandbox-patch.mjs"
+    "postinstall": "node lib/runtime-patches.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.84",

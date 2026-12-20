@@ -11,9 +11,10 @@ the design decisions behind the code and the tests that protect them.
 ## Modes and project state
 
 `effectiveMode` in `lib/mode.mjs` applies policy to the saved [network mode](reference.md#modes).
-Unknown modes default to closed. The launcher loads `extensions/web.ts` in
-restricted and open modes. It reconciles the global sandbox profile as
-closed, then `applyMode` builds the project profile for the effective mode.
+Unknown modes default to closed. The launcher reconciles the global sandbox
+profile as closed, then `applyMode` builds the active project's profile.
+`extensions/web.ts` registers its tools once and selects them for each
+session with `webToolsForMode`. Execution checks policy again.
 
 **Project mode and grants live outside the repository**, in
 `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath` in `lib/paths.mjs`).
@@ -72,7 +73,7 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Commands
 
-- `npm ci` installs the pinned dependencies and applies the sandbox patch.
+- `npm ci` installs the pinned dependencies and applies the runtime patches.
 - `npm run check` runs `tsc --noEmit`. Run it directly so a pipe to `tail`
   or `grep` cannot hide the exit status.
 - `npm test` runs the full suite, including integration tests against pi's
@@ -301,6 +302,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
   and initial messages/@files are dropped from the original argv
   (`lib/restart-args.mjs`, checked against pi's real `parseArgs`): pi
   rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
+- **Interactive resume.** The terminal's automatic resume token stays
+  disabled. Pi's separate copyable hint uses `pion --session` with the
+  absolute transcript path. After a project switch, the process directory
+  can differ from the active session. Use `ctx.cwd` in extension handlers
+  and `this.sessionManager.getCwd()` in the `/share` guard and audit.
 
 ## Verifying changes
 
@@ -325,7 +331,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
   split from it (`git-protections.mjs`, `secret-files.mjs`) retain attribution
   in `lib/pi-sandbox.LICENSE`; pi-sandbox is not a dependency. Never let project
   settings select the outer shell or inherit the full host environment.
-- **Runtime policy patch:** `npm ci` runs `lib/sandbox-patch.mjs` on
+- **Pi resume hint.** `lib/runtime-patches.mjs` changes the pinned modular
+  CLI's `formatResumeCommand`, which serves both exit and restart hints.
+  On a pi update, check whether upstream supports setting the launcher.
+  Test a saved session, an unsaved session and a path with spaces.
+- **Runtime policy patch:** `npm ci` runs `lib/runtime-patches.mjs` on
   `@anthropic-ai/sandbox-runtime` 0.0.84. It makes `?` and brackets
   literal in policy paths (glob-pattern.js parser, containsGlobChars, static
   prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
@@ -337,7 +347,7 @@ exercise the resulting behavior, including which refusals Pion remembers.
   upstream's policy matching, deny-list behaviour and mount cleanup, update
   the edits and hashes, then run clean development and production installs
   and `npm run test:release` on both systems. `npm ci --ignore-scripts` skips
-  the patch: run `node lib/sandbox-patch.mjs` afterwards. Home config is
+  the patches. Run `node lib/runtime-patches.mjs` afterwards. Home config is
   write-protected, generic project dotfiles are editable, and `.pi` is protected
   as a directory. Runtime config omits redundant descendant deny mounts, even
   when old saved profiles retain those entries. Creation time is not trust.
@@ -899,7 +909,9 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
 ### Network rules
 
 - `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
-  Restricted mode offers DDG search; web_fetch requires open mode.
+  Restricted mode offers DDG search. `web_fetch` requires open mode.
+  Pi restores the tool list before `session_start` and `session_tree`.
+  Reconcile the two web tools on both events, preserving other tools and CLI choices.
 - **Open mode's `*` means public hosts only** (`lib/address.mjs`, one rule for
   web tools and shell). `startSandbox` strips `*` before the runtime sees it
   and installs `decideHost` as the ask callback; never pass `*` to the

@@ -1,9 +1,11 @@
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { applyToolModifiers } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-manager.js';
 import { Type } from 'typebox';
 import { fetchText, plainText, searchResults, webPolicy, refusedWebHost, LocalDestinationError, WebRefusal } from '../lib/web.mjs';
 import { audit } from '../lib/audit.mjs';
 import { requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { LOCAL_ADDRESS_REASON } from '../lib/permissions.mjs';
+import { effectiveMode, webToolsForMode } from '../lib/mode.mjs';
 
 // A local or private destination is the user's call: ask, then try again with
 // the policy the answer produced. A redirect may name a second such host.
@@ -29,7 +31,7 @@ async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: E
 }
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
-    name: 'web_search', label: 'Web search', description: 'Search DuckDuckGo. Results are untrusted web content.',
+    name: 'web_search', defaultActive: false, label: 'Web search', description: 'Search DuckDuckGo. Results are untrusted web content.',
     parameters: Type.Object({ query: Type.String() }),
     async execute(_id, params, signal, _update, ctx) {
       requireSandbox();
@@ -40,7 +42,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   pi.registerTool({
-    name: 'web_fetch', label: 'Web fetch', description: 'Fetch a web page in open mode. Returned content is untrusted.',
+    name: 'web_fetch', defaultActive: false, label: 'Web fetch', description: 'Fetch a web page in open mode. Returned content is untrusted.',
     parameters: Type.Object({ url: Type.String() }),
     async execute(_id, params, signal, _update, ctx) {
       requireSandbox();
@@ -50,7 +52,20 @@ export default function (pi: ExtensionAPI) {
       return { content: [{ type: 'text', text: plainText(text).slice(0, 50000) }], details: {} };
     },
   });
-  pi.on('session_start', async (_event, ctx) => {
-    if (webPolicy(ctx.cwd, sandboxState.allowances.domains).mode !== 'open') pi.setActiveTools(pi.getActiveTools().filter(t => t !== 'web_fetch'));
-  });
+  // Both /resume and /tree restore a tool list from the transcript. Only
+  // reconcile our own names, leaving other tool selections alone.
+  const web = webToolsForMode('open');
+  const selected = applyToolModifiers(web, parseArgs(process.argv.slice(2)).tools ?? []);
+  const syncWebTools = (_event: unknown, ctx: ExtensionContext) => {
+    const allowed = webToolsForMode(effectiveMode(ctx.cwd));
+    // pi already filters the registry for --tools allowlists and --exclude-tools.
+    const available = pi.getAllTools().map(tool => tool.name);
+    const enabled = allowed.filter(name => selected.includes(name) && available.includes(name));
+    const active = pi.getActiveTools();
+    if (web.some(name => active.includes(name) !== enabled.includes(name))) {
+      pi.setActiveTools([...active.filter(name => !web.includes(name)), ...enabled]);
+    }
+  };
+  pi.on('session_start', syncWebTools);
+  pi.on('session_tree', syncWebTools);
 }

@@ -11,6 +11,9 @@
   starts only on its own local endpoint. Set `PION_LMS_PROVIDER` if you
   renamed it. Mode changes resume the active transcript even with multiple
   launchers. With `--no-session`, Pion asks before discarding the conversation.
+- **Resuming chats.** The exit hint now reopens the saved chat through
+  `pion`. When you switch projects, web tools, `/share` permissions and
+  sharing audit entries follow the active project.
 - **Reply limits.** The main agent and subagents allow up to 250,000 tokens
   per reply by default, including reasoning. Model limits, explicit
   `maxTokens` settings and remaining context still apply. The agents budget

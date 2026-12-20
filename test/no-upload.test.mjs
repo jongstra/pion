@@ -17,7 +17,9 @@ const { applyMode } = await import('../lib/mode.mjs');
 
 test('/share is refused outside open mode and logged in it, and /bug is off', async () => {
   const sent = [], errors = [];
+  let project = cwd;
   class Interactive {
+    sessionManager = { getCwd: () => project };
     async handleShareCommand() { sent.push('share'); }
     async handleBugCommand() { sent.push('bug'); }
     showError(text) { errors.push(text); }
@@ -33,12 +35,31 @@ test('/share is refused outside open mode and logged in it, and /bug is off', as
   await pi.handleShareCommand();
   await pi.handleBugCommand();
   assert.deepEqual(sent, ['share']);
-  assert.match(readFileSync(join(agent, 'audit.log'), 'utf8'), /"kind":"share"/);
-  // A policy file that forbids open mode takes a saved "open" back.
-  mkdirSync(join(cwd, '.pi'));
-  writeFileSync(join(cwd, '.pi/policy.json'), '{"allowOpenMode":false}');
-  await pi.handleShareCommand();
+  const grants = () => readFileSync(join(agent, 'audit.log'), 'utf8').trim().split('\n')
+    .map(line => JSON.parse(line)).filter(entry => entry.kind === 'share').map(entry => entry.project);
+  assert.deepEqual(grants(), [cwd]);
+  // /resume changes the active project, but the launch directory stays open.
+  project = join(root, 'resumed');
+  mkdirSync(project);
+  for (const mode of ['closed', 'restricted']) {
+    applyMode(project, mode);
+    await pi.handleShareCommand();
+    assert.match(errors.at(-1), new RegExp('off in ' + mode));
+  }
   assert.deepEqual(sent, ['share']);
+  assert.deepEqual(grants(), [cwd]);
+  applyMode(cwd, 'closed');
+  applyMode(project, 'open');
+  await pi.handleShareCommand();
+  assert.deepEqual(sent, ['share', 'share']);
+  assert.deepEqual(grants(), [cwd, project]);
+  // A policy file that forbids open mode takes a saved "open" back.
+  mkdirSync(join(project, '.pi'));
+  writeFileSync(join(project, '.pi/policy.json'), '{"allowOpenMode":false}');
+  await pi.handleShareCommand();
+  assert.match(errors.at(-1), /off in restricted mode/);
+  assert.deepEqual(sent, ['share', 'share']);
+  assert.deepEqual(grants(), [cwd, project]);
 });
 
 test('a pi without these functions does not start', () => {

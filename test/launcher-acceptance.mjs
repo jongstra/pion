@@ -78,11 +78,11 @@ const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(va
 json('models.json', { providers: { audit: { baseUrl } } });
 json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
 /** Run the real launcher once; returns exit code, combined output and new model requests. */
-async function launch(settings, extraArgs = ['--no-session']) {
+async function launch(settings, extraArgs = ['--no-session'], cwd = repo) {
   json('settings.json', settings);
   const before = requests;
   const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', ...extraArgs, 'Reply with the smoke marker'], {
-    cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
+    cwd, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
@@ -218,8 +218,29 @@ try {
   assert.match(saved.stdout, /PION_SMOKE_OK/);
   // The repository's settings file must not decide where the session goes.
   assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
-  assert.ok(readdirSync(join(agent, 'sessions'), { recursive: true }).some(name => String(name).endsWith('.jsonl')),
-    `the transcript is not in Pion's config home:\n${saved.output}`);
+  const sessions = join(agent, 'sessions');
+  const transcript = readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl'));
+  assert.ok(transcript, `the transcript is not in Pion's config home:\n${saved.output}`);
+  // Reopen the same real transcript from a different (closed) project. pi
+  // remembers tool removals, so exercise both directions on that branch.
+  const { projectStatePath } = await import(join(root, 'lib/paths.mjs'));
+  const launchDir = join(fixture, 'launch');
+  mkdirSync(launchDir);
+  const webNames = () => (JSON.parse(lastRequest).tools ?? []).map(t => t.function.name).filter(n => n.startsWith('web_')).sort();
+  assert.deepEqual(webNames(), []);
+  const resume = async (mode, expected, ...args) => {
+    writeFileSync(projectStatePath(repo, 'pion.json', agent), JSON.stringify({ mode }));
+    const run = await launch(settings, ['--session', join(sessions, transcript), ...args], launchDir);
+    assert.equal(run.code, 0, run.output);
+    assert.equal(run.sent, 1, run.output);
+    assert.deepEqual(webNames(), expected, mode + ' ' + args.join(' '));
+  };
+  await resume('restricted', ['web_search']);
+  await resume('restricted', [], '--exclude-tools', 'web_search');
+  await resume('restricted', ['web_search']);
+  await resume('open', ['web_search'], '--tools', '-web_fetch');
+  await resume('open', ['web_fetch', 'web_search']);
+  await resume('closed', []);
 
   // Launch real subagents. The parent already knows the file, the worker doesn't.
   const path = 'example.txt', read = call('read', { path }), other = 'other.txt';

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, realpathSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { checkSandboxPatch, sandboxFiles } from '../lib/sandbox-patch.mjs';
+import { checkRuntimePatches, runtimePatches } from '../lib/runtime-patches.mjs';
 import { wrapCommandWithSandboxLinux, cleanupBwrapMountPoints } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/linux-sandbox-utils.js';
 import { containsGlobChars, expandGlobPattern } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js';
 import { globToRegex } from '../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js';
@@ -34,31 +34,39 @@ test('Linux command generation retains explicit protection without generic dotfi
   }
 });
 
-test('the runtime patch is reproducible, idempotent, and rejects unreviewed source', () => {
-  checkSandboxPatch();
+test('runtime patches are reproducible, idempotent and reject unreviewed sources', () => {
+  checkRuntimePatches();
   const root = mkdtempSync(join(tmpdir(), 'pion-patch-'));
-  const directory = join(root, 'node_modules/@anthropic-ai/sandbox-runtime');
-  mkdirSync(join(directory, 'dist/sandbox'), { recursive: true });
+  const check = () => checkRuntimePatches({ root });
+  const apply = () => checkRuntimePatches({ root, apply: true });
   try {
-    writeFileSync(join(directory, 'package.json'), readFileSync(new URL('../node_modules/@anthropic-ai/sandbox-runtime/package.json', import.meta.url)));
-    for (const patch of sandboxFiles) {
-      const patched = readFileSync(new URL(`../node_modules/@anthropic-ai/sandbox-runtime/${patch.file}`, import.meta.url), 'utf8');
-      // The original whole-file hash anchors this reconstruction to upstream.
-      const original = patch.edits.toReversed().reduce((text, [before, after]) => text.replaceAll(after, () => before), patched);
-      writeFileSync(join(directory, patch.file), original);
+    for (const { name, version, files } of runtimePatches) {
+      const dir = join(root, 'node_modules', name);
+      for (const patch of files) {
+        const patched = readFileSync(new URL(`../node_modules/${name}/${patch.file}`, import.meta.url), 'utf8');
+        // The original whole-file hash anchors this reconstruction to upstream.
+        const original = patch.edits.toReversed().reduce((text, [before, after]) => text.replaceAll(after, () => before), patched);
+        mkdirSync(dirname(join(dir, patch.file)), { recursive: true });
+        writeFileSync(join(dir, patch.file), original);
+      }
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
     }
-    assert.throws(() => checkSandboxPatch({ root }), /patch missing/);
-    checkSandboxPatch({ root, apply: true });
-    checkSandboxPatch({ root, apply: true });
-    checkSandboxPatch({ root });
-    for (const { file } of sandboxFiles) {
-      const path = join(directory, file), before = readFileSync(path, 'utf8');
-      writeFileSync(path, before + '\n// changed upstream\n');
-      assert.throws(() => checkSandboxPatch({ root, apply: true }), /unexpected sandbox source/, file);
-      writeFileSync(path, before);
+    assert.throws(check, /patch missing/);
+    apply();
+    apply();
+    check();
+    for (const { name, version, files } of runtimePatches) {
+      const dir = join(root, 'node_modules', name);
+      for (const { file } of files) {
+        const path = join(dir, file), before = readFileSync(path, 'utf8');
+        writeFileSync(path, before + '\n// changed upstream\n');
+        assert.throws(apply, /unexpected source/, file);
+        writeFileSync(path, before);
+      }
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '0.0.0' }));
+      assert.throws(apply, /runtime pin/);
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
     }
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: '0.0.0' }));
-    assert.throws(() => checkSandboxPatch({ root, apply: true }), /runtime pin/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

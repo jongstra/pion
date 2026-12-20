@@ -130,14 +130,13 @@ test("a settings file is given Pion's request settings at start, once, and the u
   assert.equal(readFileSync(settings, "utf8"), "{ broken");
 });
 
-test("every mode starts pi locked down, with web tools only in restricted and open", () => {
+test("the launcher loads the same guarded extensions before pi selects the session", () => {
   for (const mode of ["closed", "restricted", "open"]) {
     const f = fixture();
     setMode(f, mode);
     const { status, runs } = runLauncher(f, {}, ["--model", "my model"]);
-    const web = mode === "closed" ? "" : ` -e ${join(f.pkg, "extensions/web.ts")}`;
     assert.equal(status, 0, mode);
-    assert.deepEqual(runs, [`--no-extensions -e ${f.pkg}${web} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --no-approve --model my model`], mode);
+    assert.deepEqual(runs, [`--no-extensions -e ${f.pkg} -xt ${EXCLUDED_TOOLS.join(",")} --no-mcp --no-approve --model my model`], mode);
   }
 });
 

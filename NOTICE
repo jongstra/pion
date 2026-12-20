@@ -28,11 +28,12 @@ https://github.com/carderne/pi-sandbox
 Runtime dependencies
 --------------------
 Pion installs Pi from the @earendil-works packages. Their MIT license
-and copyright notice are in lib/pi.LICENSE.
+and copyright notice are in lib/pi.LICENSE. Pion changes Pi's interactive
+resume hint to reopen the saved session through the Pion launcher.
 https://github.com/earendil-works/pi/tree/v1.10.0
 
 Pion modifies @anthropic-ai/sandbox-runtime during installation.
-lib/sandbox-patch.mjs records the changes to path matching, built-in
+lib/runtime-patches.mjs records the changes to path matching, built-in
 denials and macOS isolation. The package includes its Apache-2.0 license.
 https://github.com/anthropics/sandbox-runtime
 

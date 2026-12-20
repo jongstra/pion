@@ -177,6 +177,30 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
   assert.match(files.stdout, /<log x\x1b\]52;/); assert.match(files.stderr, /<error x\x1b\]52;/);
 });
 
+test('interactive quit resumes the exact saved chat through Pion only', () => {
+  // Run the pinned shutdown path in a child because it calls process.exit().
+  const file = join(dir, "user's saved chat.jsonl");
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { SessionManager } from './node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js';
+    import { InteractiveMode, formatResumeCommand } from './node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js';
+    const saved = SessionManager.open(process.argv[1]);
+    saved.appendMessage({ role: 'user', content: 'hello', timestamp: Date.now() });
+    assert.equal(formatResumeCommand(saved), undefined); // piped output
+    process.stdout.isTTY = true;
+    assert.equal(formatResumeCommand(SessionManager.inMemory(process.cwd())), undefined);
+    const unsafe = SessionManager.open(process.argv[1] + '\\nline.jsonl');
+    unsafe.appendMessage({ role: 'user', content: 'hello', timestamp: Date.now() });
+    assert.equal(formatResumeCommand(unsafe), undefined);
+    await InteractiveMode.prototype.shutdown.call({
+      sessionManager: saved, stop() {}, themeController: { disableAutoSync() {} },
+      ui: { terminal: { drainInput() {} } }, runtimeHost: { dispose() {} },
+    });
+  `, file], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim().split('\n').at(-1), "pion --session '" + file.replaceAll("'", "'\\''") + "'");
+});
+
 // The preload is what makes the security extensions mandatory. A manifest that
 // drops one, or loads the sandbox before the mode it reads, must stop pi.
 test('mandatory runtime preload checks extension presence, order and the minimatch pin', async () => {
@@ -208,7 +232,11 @@ test('mandatory runtime preload checks extension presence, order and the minimat
 
   write(listed, { minimatch: '0.0.0' });
   assert.throws(checkExtensionManifest, /pinned minimatch/);
+  // Optional UX extensions do not prevent an otherwise safe startup.
+  write(listed.filter(path => path !== './extensions/menu-order.ts'));
+  checkExtensionManifest();
   write(listed);
+  rmSync(join(pkg, 'extensions/menu-order.ts'));
   checkExtensionManifest();
   rmSync(join(pkg, 'extensions/sandbox.ts'));
   assert.throws(checkExtensionManifest, /mandatory extension sandbox is missing/);
