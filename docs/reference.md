@@ -468,19 +468,19 @@ secret-file guard and the offline docs work the same in all three. The model
 endpoint is not part of this: pi talks to it from outside the sandbox, under
 its own rules.
 
-**How much each mode protects.** Only `closed` keeps the agent on your
-organization's hosts. `restricted` is not leak-proof: anyone can upload to
-GitHub, GitLab, Hugging Face or Google Drive with an account of their own, so
-a misled agent could send project files there. `open` gives the allowlist up:
-every public host is reachable. Use `closed` for sensitive work.
+**What can leave your machine.** In every mode, Pion sends prompts and tool
+results to the configured model. Commands can also upload files to services
+they can reach. For example, `restricted` allows GitHub, where anyone with
+an account can upload. For sensitive work, use `closed` and check the hosts
+in `restrictedDomains`.
 
-**What the agent cannot do, in any mode:**
+**Tasks to run yourself**
 
-- **Push, or log in anywhere.** SSH keys, stored git credentials and the
-  tokens in your environment are closed to commands. Push yourself. For the
-  same reason `gh` has no login inside Pion; on macOS it does not start.
-- **Install system packages** (`apt`, `dnf`, `brew install`): that needs root
-  or writes outside the project.
+- **Push or log in.** Pion blocks `~/.ssh`, common Git credential stores
+  and `~/.config/gh`. Commands inherit a limited set of environment variables.
+  Tokens stored in readable files can still be used.
+- **Install system packages** (`apt`, `dnf`, `brew install`). This usually
+  needs root or writes outside the project.
 
 ### Hosts outside the list
 
@@ -635,9 +635,9 @@ ranges. Loopback, link-local and metadata answers are refused by the sandbox
 runtime for shell traffic; the web tools have no such second check.
 
 Web requests time out, responses are bounded, and every redirect is checked
-against the same rules. Model requests of every kind and model discovery
-reject redirects entirely, so an approved endpoint cannot forward a prompt
-elsewhere.
+against the same rules. Pion refuses HTTP redirects during model requests
+and discovery. Choose an endpoint you trust with your data. The server
+can still forward what it receives.
 
 ### What commands may read
 
@@ -835,8 +835,8 @@ the same three settings:
 | `~/.pion/agent/policy.json` | yours | all your projects |
 | `/etc/pion/policy.json` | the administrator's | every user and project on the machine |
 
-They can only tighten. Open mode is forbidden when one file forbids it, secret
-files are blocked without a prompt when one asks for `"block"`, and home
+They can only tighten. Open mode is forbidden when one file forbids it, file
+tools refuse [ask-first files](#secret-files) when one sets `"secretGuard": "block"`, and home
 content is protected when one asks for it (see
 [What commands may read](#what-commands-may-read)); no file can undo another.
 The agent cannot edit them: an existing `.pi/` folder, Pion's own folder and
@@ -877,24 +877,24 @@ written does not stop a session.
 
 There are two kinds, and the difference matters.
 
-**Denied.** `.env` files, the credential stores, Pion's own config folder and
-every path in a deny list. Neither the file tools nor commands can read or
-change them, and no grant overrides that: what may not be read may not be
-written either. The list is under
-[Known gaps](#known-gaps-and-limitations).
+**Denied.** Pion blocks reads and writes to known credential paths such as
+`~/.ssh`, its own config folder and the project's `.env`. A grant cannot
+override a denial. See [the full list, template exceptions and platform
+limits](#known-gaps-and-limitations).
 
 **Ask first.** Files that builds must read but that may hold a password:
 `~/.npmrc`, `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, pip's
 `pip.conf`, `~/.yarnrc.yml`, `~/.condarc`, bun's `.bunfig.toml`, and key
-files (`*.pem`, `*.key`, `*id_rsa*`, …) outside the denied folders. Commands
-can read them. The file
-tools ask first: an allowance is for one file and one tool, lasts for the
-session and is listed by `/sandbox`. Without a terminal the answer is no. The
-agent can never write a key file.
+files (`*.pem`, `*.key`, `*id_rsa*`, …) outside the denied folders. By default
+the `read` tool asks before opening one. Permission covers one file and one
+tool for the session. `/sandbox` lists those permissions. Without a terminal
+the answer is no. The `write` and `edit` tools refuse key files.
 
-To refuse instead of asking, set `"secretGuard": "block"` in a
+To make file tools refuse instead of asking, set `"secretGuard": "block"` in a
 [policy file](#policy-files) or `"secretGuardMode": "block"` in
 `org-config.json`. A policy file cannot relax the organization's `"block"`.
+**Shell commands can still read these files without asking** in folders
+they can access. Keep live secrets out of working trees.
 
 Searching follows the same rules. `grep` and `find` skip secret and denied
 files, hidden and nested ones included, whatever globs the agent passes. `ls`
@@ -936,9 +936,10 @@ run from a folder whose path contains `?` (`$PION_DIR`, `$PION_DIST_DIR`).
   the next section).
 - **The project's git hooks and git config**: see
   [Known gaps](#known-gaps-and-limitations).
-- **Secret files**, above. When a file was made does not matter: a credential
-  file that appears during a session is covered too, on Linux from the next
-  command on.
+- **Known credential paths** listed under [Secret files](#secret-files).
+  The file tools also refuse writes to key files. On Linux, shell commands
+  can write newly created key files until the next scan. See
+  [platform limits](#known-gaps-and-limitations).
 
 **Linux can leave a trace, rarely.** To block a path that does not exist yet,
 the Linux sandbox puts an empty placeholder there while a command runs. That
@@ -952,9 +953,10 @@ name; do not bulk-delete empty dotfiles. When a placeholder or an unreadable
 folder gets in the way of a search, the search returns what it found, with a
 notice.
 
-### A repository cannot configure Pion
+### A repository cannot relax Pion's rules
 
-Nothing in a repository can add code or settings to a session.
+Pion ignores a project's pi settings and extensions. A project can supply
+instructions and tighten [policy](#policy-files).
 
 - **No extensions.** pi starts with `--no-extensions`, so the only code that
   loads is what the launcher passes: Pion's own package, plus its web
@@ -966,9 +968,10 @@ Nothing in a repository can add code or settings to a session.
   `.pi/APPEND_SYSTEM.md`), skills (`.pi/skills`, `.agents/skills`), prompt
   templates and themes, and never asks whether to trust them. There is no
   switch for it: `pion --approve` is refused.
-- **No mode and no grants.** They are kept outside the repository (see
-  [Permissions](#permissions)), so a clone always starts in closed mode
-  without extra permissions.
+- **Mode and grants stay outside the repository.** Pion remembers them by
+  the project folder's real path. A new path starts in closed mode. If you
+  reuse a path, check `/mode` and `/allow` for [permissions](#permissions)
+  saved for the previous project.
 - **No moved transcripts.** pi reads `sessionDir` from a project's
   `.pi/settings.json` before it applies `--no-approve`, so the launcher
   overrules it. Transcripts stay in the folder you chose (`sessionDir` in
@@ -976,13 +979,6 @@ Nothing in a repository can add code or settings to a session.
   or `--session-dir`), and otherwise in `~/.pion/agent/sessions`. Pion prints
   a note when it does this. In such a repository pi's "resume from any
   project" list shows that project's sessions only.
-
-What a repository can do:
-
-- give the agent instructions in `AGENTS.md`, which is project content like
-  any other file;
-- tighten the rules with `.pi/policy.json` (see
-  [Policy files](#policy-files)).
 
 Pion never writes inside a repository's `.pi/` and never creates one. Skills
 you want everywhere go in `~/.agents/skills`; skills for the whole
@@ -1194,21 +1190,19 @@ and skills written for other harnesses may name tools pi does not have
 
 ## What the sandbox does and does not protect against
 
-**It limits** agent mistakes (deleting, reading or overwriting the wrong
-files), data leaving the machine (the network allowlist) and exposure of
-secrets (`.env` files, keys and credential stores are closed or ask first).
+**Pion limits where commands can read, write and connect.** Its
+[secret-file rules](#secret-files) match paths and filenames. A command
+can read a key stored as `client.pem` in the project without asking.
 
-**Commands and file access run in the sandbox. pi itself does not.** The read,
-write, edit and search tools open files inside the sandbox, after one check in
-front of every file tool. Two exceptions: `.env.example` and its like are
-written, and `AGENTS.md` and `CLAUDE.md` are read at start, outside it, without
-following links. Before a `write`, Pion also compares the file with what the
-model saw, outside it and without showing anything. The model connection and everything else
-in pi run with your rights, like any program you start. Pion's own code guards
-them: pinned versions, and no extensions, MCP servers or repository settings
-from outside. So a bug in pi is not caught by the operating system. Most coding agents work this way, Claude Code and Codex included.
-A sandbox around pi is worth it once pi runs unpinned code, such as MCP
-servers.
+**The operating system sandboxes agent commands and most file operations.**
+Pion checks file tool requests before running them. Pion and pi themselves
+run with your permissions, so the sandbox cannot contain a bug in either.
+Model requests and web tools run outside the sandbox, as do startup reads of
+`AGENTS.md` and `CLAUDE.md` and writes to templates such as `.env.example`.
+Pion checks the targets of project instruction links before sending the
+contents to the model. Template writes refuse links. Before a `write`,
+Pion also checks outside the sandbox whether the file has changed since
+the model saw it. This check sends no file contents to the model.
 
 **A question is yours to trust.** What the model, a project or a command wrote
 cannot move the cursor, erase a line, set your clipboard or draw an image over a
@@ -1279,11 +1273,10 @@ install fetches its code (`~/.npmrc`, pip's `pip.conf`, `~/.yarnrc.yml`,
 `~/.condarc`, bun's `.bunfig.toml`, Maven's `settings.xml`, Gradle's
 `gradle.properties`). `/sandbox` prints the full lists.
 
-Anything not listed, a company-specific credentials folder for example, is
-readable by commands: add it to `denyRead` in `~/.pion/agent/sandbox.json`.
-Key files (`*.pem`, `*.key`, …) are guarded for the file tools only, because
-builds must read their own certificates; a command can read a key file that
-lies outside the denied folders. So keep live secrets out of working trees.
+**Keep live secrets out of working trees.** Commands can read unlisted
+credentials in accessible folders, including `*.pem` and `*.key` files.
+The [ask-first rule](#secret-files) applies only to file tools. Add any
+custom credential paths to `denyRead` in `~/.pion/agent/sandbox.json`.
 
 **No Hugging Face login inside Pion.** The token file is denied, and commands
 are pointed at an empty one (`HF_TOKEN_PATH=/dev/null`), because the library
@@ -1299,11 +1292,6 @@ reading and for writing, on both platforms. That also holds for programs the
 agent starts: an app that loads `apps/web/.env` cannot read it inside the
 sandbox. No read grant is passed to the OS sandbox as an exception, so a
 broad grant cannot reopen one.
-
-On macOS a command cannot move, rename or remove a folder that holds a `.env`
-or key file, or a folder above it: elsewhere the file would be open. With more
-than 300 such folders, or when listing them takes over two seconds, Pion says so
-and closes `.env` files in temporary and other allowed folders instead.
 
 On macOS a folder that holds a `.env` or key file, at any depth, in
 `node_modules` too, cannot be moved, renamed or removed by a command, nor can

@@ -23,20 +23,23 @@ use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
 
 ## How it works
 
-![Pion passes every command and file action of the agent into a sandbox enforced by the operating system. The project folder is open, the system and programs are readable for commands, your own files need your permission, keys and passwords are refused. Only allowed internet hosts are reached, and prompts go only to your approved model.](docs/how-pion-works.svg)
+![Pion runs agent commands in an OS sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.](docs/how-pion-works.svg)
 
-| Files | What the agent can do |
+| Files | Default access |
 |---|---|
-| Your project | read and write |
-| The system and your programs | commands read; file tools ask first |
-| Your other files in the home folder: documents, downloads, other projects | nothing, unless you allow a folder |
-| SSH keys, logins, passwords, the project's `.env` files | nothing: refused in every mode |
+| Ordinary project files | Read and write |
+| System files and programs | Commands can read them. File tools ask first. |
+| Documents, downloads and other projects in your home folder | Generally blocked unless you grant access |
+| Known credential paths such as `~/.ssh` and `~/.aws`, and the project's `.env` | Blocked in every network mode |
 
-There are exceptions, such as cache folders and key files in a project. They
-are on the [overview page](docs/how-pion-works.html), with the modes and what
-Pion does not protect against. How Pion compares with other coding agents is
-on the [comparison page](docs/pion-vs-alternatives.html). Open the HTML files
-from your local checkout in a browser to see the rendered pages.
+**Keep live secrets out of your working tree.** Pion checks paths and filenames.
+By default the `read` tool asks before opening a file like `client.pem` or
+`server.key`. A shell command can read those files without asking in any folder
+it can access. See [sandbox limits and exceptions](docs/reference.md#known-gaps-and-limitations).
+
+Open the [interactive overview](docs/how-pion-works.html) or the
+[comparison with other agents](docs/pion-vs-alternatives.html) in a browser
+from your local checkout.
 
 ## 1. Install the prerequisites
 
@@ -85,22 +88,15 @@ instead: `nvm install 24 && nvm alias default 24`.
 sudo dnf install -y git nodejs npm ripgrep fd-find bubblewrap socat
 ```
 
-To update later: `sudo dnf upgrade -y nodejs npm ripgrep fd-find`. On older
-releases whose Node is below 22.19, use nvm as above. RHEL UBI containers need
-an extra repository for bubblewrap: see
+If your release ships Node below 22.19, use nvm as above. RHEL UBI containers
+need an extra repository for bubblewrap. See
 [platform notes](docs/reference.md#rhel-ubi-containers).
 
-### Check versions and update npm
+### Check versions
 
 ```bash
 node --version    # must be v22.19 or newer
 npm --version
-```
-
-To update npm itself (add `sudo` if Node was installed system-wide with apt/dnf):
-
-```bash
-npm install -g npm@latest
 ```
 
 ## 2. Install Pion
@@ -181,36 +177,34 @@ Useful commands inside Pion:
 | `/revoke` | take one of those back |
 | `/sandbox` | show every rule |
 
-**Modes** control how far the agent can reach on the network. Each project
-remembers its own mode:
+**Network modes** control command traffic and web tools. Pion remembers
+your mode and permissions by project path. If you reuse a folder for a
+different project, check `/mode` and `/allow`.
 
-| Mode | Network access | Web search |
+| Mode | Hosts commands can reach | Web tools |
 |---|---|---|
-| `closed` *(default)* | only hosts you listed yourself | no |
-| `restricted` | + GitHub, GitLab, PyPI, Hugging Face, Google Drive | yes |
-| `open` | any public host | yes, plus page fetching |
+| `closed` *(default)* | only hosts in `restrictedDomains` (empty by default) | none |
+| `restricted` | adds GitHub, GitLab, PyPI, Hugging Face and more | search |
+| `open` | any public host | search and page fetching |
 
 Switch with `/mode restricted` (or `closed` / `open`). Pion restarts in a
 couple of seconds and resumes saved chats. With `--no-session`, Pion asks
-before restarting and discarding an unsaved conversation. The sandbox and
-secret-file protection stay on in every mode. When the agent needs something
-outside the rules, Pion asks you first.
+before restarting and discarding an unsaved conversation. File rules stay
+the same in every mode.
 
-Only `closed` keeps the agent off the internet, apart from hosts you listed
-yourself. Your model still receives what the agent reads. In `restricted` the
-agent can reach services such as GitHub, where anyone can upload with their
-own account, so a misled agent could send files there. Use `restricted` and
-`open` for work you would be comfortable sharing with those services.
+**Choose a model you trust with your code.** Even in `closed` mode, Pion sends
+prompts and tool results to your configured model. A misled agent could also
+upload files to any service its commands can reach. Use `restricted` and
+`open` only for work you would be comfortable sharing with those services.
 
-**A repository cannot configure Pion.** Its own `.pi/` settings, skills and
-prompt templates are ignored, and Pion never creates a `.pi/` folder. The
-project's `AGENTS.md` is still read. Skills of your own go in
-`~/.agents/skills`.
+**A project can only tighten Pion's rules** through `.pi/policy.json`. Pion
+ignores project settings, skills and prompt templates. It still reads project
+instructions such as `AGENTS.md`. Your own skills go in `~/.agents/skills`.
 
-**Commands stay out of your own files.** In your home folder a command reads
-only the project, your tools and the folders you allow. Pion asks when a
-command, or its error, names another folder.
-Details: [what commands may read](docs/reference.md#what-commands-may-read).
+**Home folder protection is on by default.** Commands can read the project's
+git repository, tool folders, many hidden settings and paths you allow.
+They can also read files outside your home folder unless a rule or the
+operating system blocks access. See [what commands may read](docs/reference.md#what-commands-may-read).
 
 ### Delegate a task
 
@@ -300,8 +294,8 @@ Running inside a dev container instead? See
 - **The agent can't `git init`, add a remote or change git config**: that's
   deliberate: git hooks and config run outside the sandbox, so Pion keeps the
   agent away from them. Run those git commands yourself.
-- **`git push` or `gh` fails**: also deliberate: the agent has no access to
-  your SSH keys, git credentials or tokens. Push yourself.
+- **`git push` or `gh` fails**. Pion blocks `~/.ssh`, `~/.config/gh` and
+  common Git credential stores. Push from your own terminal.
 - **A tool fails on its cache folder** (uv, Hugging Face, pre-commit:
   `Operation not permitted` or `Read-only file system` under `~/.cache`):
   commands may write in the project and `/tmp` only. Pion asks whether to

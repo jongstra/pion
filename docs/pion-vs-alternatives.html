@@ -26,6 +26,7 @@ h1{font-size:clamp(32px,4.4vw,52px);line-height:1.05;max-width:22em;text-wrap:ba
 .mx{border-collapse:separate;border-spacing:0;width:100%;min-width:630px;table-layout:fixed;font-size:15px}
 .mx col.l{width:260px}
 .mx th,.mx td{padding:13px 6px;text-align:center;vertical-align:middle;border-bottom:1px solid var(--nline)}
+.mx td{position:relative}
 .mx thead th{vertical-align:bottom;font-weight:600;line-height:1.2;padding-top:16px;padding-bottom:12px}
 .mx thead small{display:block;font-weight:400;font-size:13px;color:var(--nsoft);margin-top:3px}
 .mx .l{text-align:left;position:sticky;left:0;z-index:2;background:var(--nbg);font-weight:400;line-height:1.3;padding-left:0;padding-right:14px}
@@ -94,7 +95,7 @@ footer a{overflow-wrap:anywhere}
 <th scope="col">OpenCode, Goose, Aider<small>open source</small></th>
 </tr></thead>
 <tbody>
-<tr><th class="l" scope="row">What the agent reads goes only to an AI model you host</th>
+<tr><th class="l" scope="row">Model requests go to a local endpoint by default</th>
 <td class="p"><i class="d y"></i><span class="sr">Yes</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d n"></i><span class="sr">No</span></td>
@@ -108,21 +109,21 @@ footer a{overflow-wrap:anywhere}
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d n"></i><span class="sr">No</span></td></tr>
-<tr><th class="l" scope="row">Internet closed until you open it</th>
+<tr><th class="l" scope="row">Command network access starts closed</th>
 <td class="p"><i class="d y"></i><span class="sr">Yes</span></td>
 <td><i class="d y"></i><span class="sr">Yes</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Partly</span></td>
 <td><i class="d n"></i><span class="sr">No</span></td></tr>
-<tr><th class="l" scope="row">Keys, passwords and private files out of reach</th>
+<tr><th class="l" scope="row">Built-in rules for credential paths and personal folders</th>
 <td class="p"><i class="d y"></i><span class="sr">Yes</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Only after setup</span></td>
 <td><i class="d h"></i><span class="sr">Partly</span></td>
 <td><i class="d n"></i><span class="sr">No</span></td></tr>
-<tr><th class="l" scope="row">A downloaded project can't loosen the rules</th>
+<tr><th class="l" scope="row">Project settings cannot loosen the rules</th>
 <td class="p"><i class="d y"></i><span class="sr">Yes</span></td>
 <td><i class="d h"></i><span class="sr">Only if an admin locks it</span></td>
 <td><i class="d h"></i><span class="sr">Only if an admin locks it</span></td>
@@ -145,17 +146,17 @@ footer a{overflow-wrap:anywhere}
 <section class="band">
 <div class="wrap">
 <h2>Each protection closes one way your data could leak</h2>
-<p class="sub">In Pion all five are on from the first minute. Neither the agent nor a downloaded project can switch them off.</p>
+<p class="sub">Pion starts with these five protections. Your model endpoint, network mode and permissions determine what the agent can reach.</p>
 <div class="rows">
-<div class="row"><div><h3><i class="d y"></i>What the agent reads goes only to an AI model you host</h3><p class="why">Everything the agent reads goes to an AI model. If that model runs at an outside company, your code and data leave your organization.</p></div>
-<p>Pion is set up for a model on your own computer, for example in LM Studio, or on your organization's own server. Prompts go to that model and nowhere else.</p></div>
+<div class="row"><div><h3><i class="d y"></i>Model requests go to a local endpoint by default</h3><p class="why">Prompts and tool results can include code and data from your project.</p></div>
+<p>Pion starts with a local LM Studio endpoint. You can configure a different server. Model requests run outside the command sandbox in every network mode.</p></div>
 <div class="row"><div><h3><i class="d y"></i>Commands run in a locked box from the start</h3><p class="why">The agent runs commands on your computer. The box limits what they can touch, but only while it is on.</p></div>
-<p>In Pion the box is always on. Reading and writing files goes through it too, not only commands. If the box can't be set up, Pion refuses to start.</p></div>
-<div class="row"><div><h3><i class="d y"></i>Internet closed until you open it</h3><p class="why">An agent misled by a web page or a file can send data out.</p></div>
-<p>By default the agent reaches only the sites your organization listed. Restricted mode adds web search and a short list of developer services, such as GitHub, PyPI, Hugging Face and Google Drive; open mode allows any public site. Each project keeps its own mode.</p></div>
-<div class="row"><div><h3><i class="d y"></i>Keys, passwords and private files out of reach</h3><p class="why">One command can read a login key or a password file and leak it.</p></div>
-<p>Login keys (SSH keys), saved logins and passwords, and the project's files with passwords and keys (<code>.env</code>) are refused in every mode. Documents, downloads and other projects stay closed unless you allow a folder.</p></div>
-<div class="row"><div><h3><i class="d y"></i>A downloaded project can't loosen the rules</h3><p class="why">A project you download may come from someone else. Its files should not decide what the agent may do.</p></div>
+<p>Pion runs agent commands and most file operations in the operating system sandbox. If its startup check fails, tools and model requests are blocked.</p></div>
+<div class="row"><div><h3><i class="d y"></i>Command network access starts closed</h3><p class="why">An agent misled by a web page or a file can send data out.</p></div>
+<p>Closed mode limits commands to configured hosts, with none listed by default. Restricted mode adds web search and services such as GitHub and PyPI. Open mode allows public hosts. Each project remembers its mode.</p></div>
+<div class="row"><div><h3><i class="d y"></i>Built-in rules for credential paths and personal folders</h3><p class="why">One command can read a login key or a password file and leak it.</p></div>
+<p>Pion blocks paths such as <code>~/.ssh</code>, <code>~/.aws</code> and the project’s <code>.env</code>. Home folder protection is on by default. The <code>read</code> tool normally asks before opening a project’s <code>client.pem</code>. Shell commands can read it without asking.</p></div>
+<div class="row"><div><h3><i class="d y"></i>Project settings cannot loosen the rules</h3><p class="why">A project you download may come from someone else. Its files should not decide what the agent may do.</p></div>
 <p>Pion ignores the agent settings, skills and prompt templates a project brings along. A project can only make the rules stricter, never looser.</p></div>
 </div>
 </div>
@@ -165,10 +166,10 @@ footer a{overflow-wrap:anywhere}
 <div class="wrap">
 <h2>What Pion does not protect against</h2>
 <ul class="limits">
-<li><b>Your model sees what the agent reads.</b> Use a model you host and trust.</li>
-<li><b>Restricted and open modes reach public services</b> such as GitHub, where anyone can upload. A misled agent could send files there, so use those modes only for work you would share with those services.</li>
-<li><b>Pion itself runs outside the box.</b> The agent's commands and file access run inside it, but a flaw in Pion's own code would not be contained.</li>
-<li><b>It relies on the box built into macOS and Linux</b> (on Windows, through WSL). A flaw in that box would affect Pion; a separate virtual machine for each task is a stronger wall.</li>
+<li><b>Keep live secrets out of your working tree.</b> Pion checks paths and filenames. Tool results can expose file contents to your model.</li>
+<li><b>Allowed hosts can receive uploads.</b> A misled agent could send files to services it can reach, including GitHub in restricted mode.</li>
+<li><b>Pion and pi run with your permissions.</b> The command sandbox cannot contain a bug in either program.</li>
+<li><b>Pion relies on the operating system.</b> A flaw in the macOS or Linux sandbox could affect Pion, including when you use Linux through WSL.</li>
 </ul>
 </div>
 </section>
@@ -202,10 +203,10 @@ footer a{overflow-wrap:anywhere}
 <div class="wrap">
 <h2>Also in Pion</h2>
 <div class="grid">
-<div><h3>It asks first</h3><p>When the agent needs something the rules leave to you, such as a folder or a site, Pion asks, and remembers the answer for the session or the project.</p></div>
-<div><h3>A log of every decision</h3><p>What was allowed or refused, and why. Never the content of your files or commands.</p></div>
-<div><h3>Fixed parts, no plug-ins</h3><p>The parts that matter for security are fixed versions that don't change underneath you. Outside add-ons and tool connectors (MCP servers) can't load.</p></div>
-<div><h3>Tested against escapes</h3><p>Before each release, Pion runs attempts to break out of the box on real Mac and Linux machines.</p></div>
+<div><h3>Permission prompts</h3><p>When a rule allows it, Pion can ask you to grant access to a folder or host for the session or the project.</p></div>
+<div><h3>Permission logs</h3><p>Pion logs grants, mode changes and its own refusals. The operating system’s denials inside the sandbox are not logged.</p></div>
+<div><h3>Pinned runtimes</h3><p>Pion pins pi and the sandbox runtime to specific versions and disables external extensions and MCP servers.</p></div>
+<div><h3>Sandbox tests</h3><p>Release checks exercise the operating system sandbox on macOS and Linux.</p></div>
 </div>
 </div>
 </section>
