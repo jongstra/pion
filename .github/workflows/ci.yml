@@ -41,7 +41,17 @@ jobs:
       - name: Install sandbox dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ripgrep bubblewrap socat
+          sudo apt-get install -y --no-install-recommends ripgrep bubblewrap socat apparmor
+      - name: Allow Bubblewrap to create user namespaces on Ubuntu
+        run: |
+          # Keep the runner's system-wide restriction in place. Load a profile
+          # for the packaged binary only, for the lifetime of this runner.
+          sudo apparmor_parser --add <<'PROFILE'
+          abi <abi/4.0>,
+          profile pion-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
       - run: npm ci
       - run: npm run test:release
       - name: Verify the production install

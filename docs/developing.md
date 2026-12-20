@@ -125,8 +125,9 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
 
 - **Linux** runs in [GitHub Actions](../.github/workflows/ci.yml) on Node
   22.19.0 and 24. Each job tests a clean install, then repeats the sandbox,
-  tool and launcher checks with production dependencies. Only the OS package
-  installation uses `sudo`. The runner must allow Bubblewrap user namespaces.
+  tool and launcher checks with production dependencies. Ubuntu restricts
+  user namespaces, so CI loads an AppArmor profile for `/usr/bin/bwrap` on
+  the disposable runner. npm and all checks run as the ordinary runner user.
 - **macOS** is run by hand.
 - The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
   registered tools and also covers project shell settings, inherited
