@@ -771,8 +771,9 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
 
 test("tool-call-repair: only pi's exact unknown doubled-name failure is hidden on retry", () => {
   const hooks = {};
-  const active = ["bash", "read"];
-  const registered = [...active, "foo.bar"];
+  const flat = ["bash", "read"];
+  const registered = [...flat, "foo.bar"];
+  let active = flat;
   let stops = 0;
   const notices = [];
   repairFactory({
@@ -795,6 +796,20 @@ test("tool-call-repair: only pi's exact unknown doubled-name failure is hidden o
   const retry = (...messages) => hooks.context_with_system({ messages }, ctx)?.messages;
   const original = [system, user, ...pair()];
   const saved = structuredClone(original);
+  // A hint on a fresh request can itself trigger a doubled name.
+  for (const id of ["Muse-Glimmer-1.5-30B", "other-model"]) {
+    for (const tools of [flat, ["read"], [...flat, "foo.bar"]]) {
+      active = tools;
+      const messages = [{ ...system, toolsAdded: tools.map(name => ({ name })) }, user];
+      const before = structuredClone(messages);
+      const request = hooks.context_with_system({ messages }, { ...ctx, model: { id } });
+      assert.deepEqual(request?.messages ?? messages, before);
+      assert.deepEqual(messages, before);
+    }
+  }
+  active = ["read"];
+  assert.equal(retry(...original), undefined, "a disabled bash must not trigger a retry hint");
+  active = flat;
   const cleaned = retry(...original);
   assert.deepEqual(original, saved);
   assert.equal(cleaned.length, 2);
