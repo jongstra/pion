@@ -125,7 +125,7 @@ export default function (pi: ExtensionAPI) {
       return notGiven(`Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`, true);
     }
     // A broad human grant never removes a deny; the runtime checks denies first.
-    const value = grantRule(kind, choice.value, ctx.cwd, true);
+    const value = grantRule(kind, choice.value, ctx.cwd);
     if (kind === 'domain' && value === '*' && config.mode !== 'open') {
       return notGiven('Allowing all domains requires /mode open and its confirmation. No exception was added.');
     }

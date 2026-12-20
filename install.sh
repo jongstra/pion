@@ -37,8 +37,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
-
 if ! command -v node >/dev/null 2>&1; then
   echo "ERROR: Node.js not found. Install Node >= 22.19 with npm first." >&2
   exit 1
@@ -55,6 +53,7 @@ fi
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
 node "$PION_DIR/bin/install-docs.mjs" "$DOCS" --check
+. "$PION_DIR/lib/install-paths.sh"
 
 # Older Pion versions installed pi and context as npm globals; pion now runs
 # its own vendored copies and never uses the globals. Mention leftovers once
@@ -74,12 +73,50 @@ fi
 # and the dist path stays stable across updates (materialized sandbox profiles
 # embed its path). Production installs omit dev tools and optional peer packages;
 # all runtime dependencies are declared directly.
-PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
-DIST_NEW="$PION_DIST_DIR.new"
-DIST_OLD="$PION_DIST_DIR.old"
+# A previous process may have stopped between the two renames.
+if [ -d "$DIST_OLD" ]; then
+  if [ -d "$PION_DIST_DIR" ]; then
+    install_error "Found a runtime and a backup. Inspect both, then move $DIST_OLD aside before retrying."
+  fi
+  mv "$DIST_OLD" "$PION_DIST_DIR"
+fi
+
+# Leave our existing links in place across upgrades. Check both destinations
+# before staging, and use non-replacing link creation after the swap.
+check_link() {
+  if [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; then return; fi
+  if [ -L "$1" ] || [ -e "$1" ]; then
+    install_error "$1 already exists and does not belong to this installation. Move it or set PION_BIN_DIR."
+  fi
+}
+PION_TARGET="$PION_DIST_DIR/bin/pion"
+CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
+check_link "$BIN_DIR/pion" "$PION_TARGET"
+check_link "$BIN_DIR/pion-context" "$CONTEXT_BIN"
+
 echo "==> Building Pion runtime at $PION_DIST_DIR"
-rm -rf "$DIST_NEW" "$DIST_OLD"
-mkdir -p "$DIST_NEW"
+mkdir -p "$(dirname "$PION_DIST_DIR")"
+DIST_NEW="$(mktemp -d "$PION_DIST_DIR.new.XXXXXXXX")"
+SWAPPING= CREATED_PION= CREATED_CONTEXT=
+rollback() {
+  trap - 0 HUP INT TERM
+  # A cleanup error must not prevent restoring the previous runtime.
+  set +e
+  if [ -n "$CREATED_PION" ] && [ "$(readlink "$BIN_DIR/pion")" = "$PION_TARGET" ]; then
+    rm -f "$BIN_DIR/pion"
+  fi
+  if [ -n "$CREATED_CONTEXT" ] && [ "$(readlink "$BIN_DIR/pion-context")" = "$CONTEXT_BIN" ]; then
+    rm -f "$BIN_DIR/pion-context"
+  fi
+  if [ -n "$SWAPPING" ]; then
+    # If the staged directory is gone, it has become the active runtime.
+    if [ ! -d "$DIST_NEW" ]; then mv "$PION_DIST_DIR" "$DIST_NEW"; fi
+    if [ ! -d "$PION_DIST_DIR" ] && [ -d "$DIST_OLD" ]; then mv "$DIST_OLD" "$PION_DIST_DIR"; fi
+  fi
+  rm -rf "$DIST_NEW"
+}
+trap rollback 0
+trap 'exit 1' HUP INT TERM
 # uninstall.sh ships in the runtime so uninstalling never needs a checkout —
 # and always matches the layout of the version actually installed.
 for item in bin lib extensions skills prompts templates uninstall.sh \
@@ -130,20 +167,28 @@ node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --vers
 "$DIST_NEW/node_modules/.bin/context" --version
 node "$DIST_NEW/bin/check-runtime.mjs"
 
-[ -d "$PION_DIST_DIR" ] && mv "$PION_DIST_DIR" "$DIST_OLD"
-if ! mv "$DIST_NEW" "$PION_DIST_DIR"; then
-  [ ! -d "$DIST_OLD" ] || mv "$DIST_OLD" "$PION_DIST_DIR"
-  exit 1
-fi
-# Retain .old through final checks so an interrupted install stays recoverable.
+mkdir -p "$BIN_DIR" "$PION_AGENT_DIR"
+# On a first install, these directories now have an on-disk spelling.
+check_install_layout
+SWAPPING=1
+if [ -d "$PION_DIST_DIR" ]; then mv "$PION_DIST_DIR" "$DIST_OLD"; fi
+mv "$DIST_NEW" "$PION_DIST_DIR"
 
 echo "==> Linking pion + pion-context into $BIN_DIR"
-mkdir -p "$BIN_DIR"
-ln -sf "$PION_DIST_DIR/bin/pion" "$BIN_DIR/pion"
-# pion-context = the vendored context CLI for use outside pion sessions
-# (inside them, /context does the same). Namespaced so it can never shadow a
-# personal `context` install.
-ln -sf "$PION_DIST_DIR/node_modules/.bin/context" "$BIN_DIR/pion-context"
+check_link "$BIN_DIR/pion" "$PION_TARGET"
+check_link "$BIN_DIR/pion-context" "$CONTEXT_BIN"
+if [ ! -L "$BIN_DIR/pion" ]; then
+  ln -s "$PION_TARGET" "$BIN_DIR/pion"
+  CREATED_PION=1
+fi
+if [ ! -L "$BIN_DIR/pion-context" ]; then
+  ln -s "$CONTEXT_BIN" "$BIN_DIR/pion-context"
+  CREATED_CONTEXT=1
+fi
+echo "==> Runtime checks"
+node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
+"$CONTEXT_BIN" --version
+PION_DIR= "$BIN_DIR/pion" --version
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "NOTE: $BIN_DIR is not in your PATH — add it to your shell profile." >&2 ;;
@@ -156,12 +201,9 @@ command -v rg >/dev/null 2>&1 || MISSING="$MISSING ripgrep"
 if [ "$(uname -s)" = "Linux" ]; then
   command -v bwrap >/dev/null 2>&1 || MISSING="$MISSING bubblewrap"
   command -v socat >/dev/null 2>&1 || MISSING="$MISSING socat"
-  # bwrap needs working unprivileged user namespaces. The old
-  # kernel.unprivileged_userns_clone sysctl is gone on current kernels (incl.
-  # WSL2) and Ubuntu 24.04 gates userns via AppArmor instead, so test the real
-  # capability rather than a sysctl that may not exist.
-  if command -v unshare >/dev/null 2>&1 && ! unshare -Ur true 2>/dev/null; then
-    echo "WARNING: unprivileged user namespaces are blocked: the bash sandbox will NOT start." >&2
+  # AppArmor can grant namespaces specifically to Bubblewrap.
+  if command -v bwrap >/dev/null 2>&1 && ! bwrap --unshare-user --unshare-net --ro-bind / / -- /bin/true 2>/dev/null; then
+    echo "WARNING: Bubblewrap could not start a test sandbox. Run pion --doctor for details." >&2
     echo "         Run Pion as a regular user on a host that permits Bubblewrap user namespaces." >&2
     echo "         On a managed host, ask IT for the approved sandbox setup; see docs/reference.md, Platform notes." >&2
   fi
@@ -178,9 +220,8 @@ fi
 
 # Pion uses its own isolated config dir (~/.pion/agent), so nothing in the
 # user's ~/.pi is touched or read. Seed the closed sandbox profile there.
-PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
 PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
-mkdir -p "$PION_AGENT_DIR"
+chmod 700 "$PION_AGENT_DIR"
 if [ ! -f "$PION_SANDBOX" ]; then
   echo "==> Writing closed sandbox profile to $PION_SANDBOX"
   PION_DIR="$PION_DIST_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
@@ -228,7 +269,6 @@ node "$PION_DIST_DIR/lib/agent-instructions.mjs" "$PION_AGENT_DIR/AGENTS.md" "$P
 # auth.json holds the real org API key: owner-only, always (a plain cp
 # inherits the umask — 644 on most machines). The dir itself too: session
 # transcripts (everything the model saw) live here.
-chmod 700 "$PION_AGENT_DIR"
 chmod 600 "$PION_AGENT_DIR/auth.json"
 
 # Inside a container, "localhost" is the container itself, so the scaffolded
@@ -281,11 +321,8 @@ if [ -n "$SEEDED_MODELS" ]; then
   fi
 fi
 
-CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
-echo "==> Runtime checks"
-node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
-"$CONTEXT_BIN" --version
-"$BIN_DIR/pion" --version
+# Required checks and config setup succeeded. Optional docs are independent.
+trap - 0 HUP INT TERM
 rm -rf "$DIST_OLD"
 
 echo "==> Pion runtime installed."

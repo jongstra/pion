@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,7 +24,7 @@ function run(f, script, args = [], extra = {}, status = 0, input = '') {
   const env = { ...process.env, HOME: f.home, PION_AGENT_DIR: f.agent, PION_DIST_DIR: f.dist,
     PION_BIN_DIR: f.bin, ...extra };
   delete env.PION_DIR;
-  const result = spawnSync('/bin/sh', [join(root, script), ...args], { cwd: root, env, input, encoding: 'utf8', timeout: 30000 });
+  const result = spawnSync('/bin/sh', [join(root, script), ...args], { cwd: f.dir, env, input, encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, status, result.error?.message || result.stderr || result.stdout);
   return result;
 }
@@ -37,6 +37,7 @@ function stubInstaller(f, terminal = false) {
   // agent. Runtime dependency validation has its own production-layout tests.
   writeFileSync(join(stubs, 'npm'), `#!/bin/sh
 set -eu
+[ -z "$PION_TEST_FAIL_NPM" ] || exit 1
 mkdir -p node_modules/.bin node_modules/@earendil-works/pi-coding-agent/dist
 printf '{"version":"fixture"}\n' > node_modules/@earendil-works/pi-coding-agent/package.json
 printf 'process.exit(0);\n' > node_modules/@earendil-works/pi-coding-agent/dist/cli.js
@@ -50,6 +51,10 @@ exec "$PION_TEST_NODE" "$@"
 `, { mode: 0o700 });
   const context = join(stubs, 'context-fixture');
   writeFileSync(context, `#!/bin/sh
+if [ "$PION_TEST_FAIL_FINAL" = 1 ] && [ "$0" = "$PION_DIST_DIR/node_modules/.bin/context" ]; then
+  echo 'final check failed' >&2
+  exit 1
+fi
 case "$1" in
   --version) exit 0 ;;
   list) printf '%s\n' "$PION_TEST_INSTALLED_DOCS"; exit 0 ;;
@@ -63,7 +68,8 @@ exit 0
   writeFileSync(tty, 'process.stdin.isTTY = true; process.stdout.isTTY = true;');
   return { PATH: `${stubs}:${process.env.PATH}`, PION_TEST_NODE: process.execPath,
     PION_TEST_CONTEXT: context, PION_TEST_DOC_LOG: join(f.dir, 'docs.log'), PION_TEST_INSTALLED_DOCS: '',
-    PION_TEST_FAIL_DOC: '', PION_SKIP_DOC_PACKAGES: '', PION_REFRESH_DOC_PACKAGES: '',
+    PION_TEST_FAIL_DOC: '', PION_TEST_FAIL_NPM: '', PION_TEST_FAIL_FINAL: '',
+    PION_SKIP_DOC_PACKAGES: '', PION_REFRESH_DOC_PACKAGES: '',
     PION_LMSTUDIO_URL: 'http://localhost:1234/v1', CI: '',
     NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''}${terminal ? ` --import=${pathToFileURL(tty).href}` : ''}` };
 }
@@ -197,6 +203,144 @@ test('invalid docs or options fail before changing an existing runtime, and help
   const help = run(f, 'install.sh', ['--help'], extra);
   assert.match(help.stdout, /Usage: sh install.sh/);
   assert.equal(existsSync(join(f.agent, 'auth.json')), false);
+});
+
+test('install refuses conflicting launchers before changing either link or the runtime', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  const pion = join(f.bin, 'pion'), context = join(f.bin, 'pion-context');
+  mkdirSync(f.dist);
+  writeFileSync(join(f.dist, 'keep'), 'old');
+  symlinkSync(join(f.dir, 'other-missing-program'), context);
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /pion-context/);
+  assert.equal(readlinkSync(context), join(f.dir, 'other-missing-program'));
+  assert.throws(() => readlinkSync(pion), { code: 'ENOENT' });
+  writeFileSync(pion, 'my own launcher');
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /bin\/pion\b/);
+  assert.equal(readFileSync(pion, 'utf8'), 'my own launcher');
+  assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
+});
+
+test('install rejects relative runtime paths and invalid config destinations before the swap', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  assert.match(run(f, 'install.sh', [], { ...extra, PION_DIST_DIR: 'relative' }, 1).stderr, /absolute/);
+  assert.equal(existsSync(join(f.dir, 'relative')), false);
+  mkdirSync(f.dist);
+  writeFileSync(join(f.dist, 'keep'), 'old');
+  const invalid = join(f.home, 'not-a-directory');
+  writeFileSync(invalid, 'config');
+  run(f, 'install.sh', [], { ...extra, PION_AGENT_DIR: invalid }, 1);
+  assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
+  assert.equal(readFileSync(invalid, 'utf8'), 'config');
+  assert.throws(() => readlinkSync(join(f.bin, 'pion')), { code: 'ENOENT' });
+});
+
+test('install recovers an interrupted swap even if the new npm install fails', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  mkdirSync(f.dist + '.old');
+  writeFileSync(join(f.dist + '.old', 'keep'), 'recover me');
+  run(f, 'install.sh', [], { ...extra, PION_TEST_FAIL_NPM: '1' }, 1);
+  assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'recover me');
+  assert.equal(existsSync(f.dist + '.old'), false);
+  assert.ok(!readdirSync(f.dir).some(name => name.startsWith('dist.new')));
+});
+
+test('install preserves both candidates when a previous upgrade left its backup in place', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  for (const dir of [f.dist, f.dist + '.old']) {
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'keep'), dir);
+  }
+  assert.match(run(f, 'install.sh', [], { ...extra, PION_TEST_FAIL_FINAL: '1' }, 1).stderr, /backup/);
+  for (const dir of [f.dist, f.dist + '.old']) assert.equal(readFileSync(join(dir, 'keep'), 'utf8'), dir);
+});
+
+test('runtime swaps cannot move the agent directory or launchers into the backup', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  mkdirSync(f.dist);
+  writeFileSync(join(f.dist, 'auth.json'), 'keep');
+  symlinkSync(f.dir, join(f.home, 'alias'));
+  const dirs = [f.dist, join(f.home, 'alias/dist/agent'), f.dist + '.old'];
+  const alias = join(f.dir, 'Dist');
+  if (existsSync(alias)) dirs.push(alias, join(alias, 'nested'));
+  for (const agent of dirs) {
+    for (const script of ['install.sh', 'uninstall.sh']) {
+      run(f, script, [], { ...extra, PION_AGENT_DIR: agent }, 1);
+      assert.equal(readFileSync(join(f.dist, 'auth.json'), 'utf8'), 'keep');
+    }
+  }
+  run(f, 'install.sh', [], { ...extra, PION_BIN_DIR: join(f.dist + '.old', 'bin') }, 1);
+  assert.equal(readFileSync(join(f.dist, 'auth.json'), 'utf8'), 'keep');
+  assert.equal(existsSync(f.dist + '.old'), false);
+  if (existsSync(alias)) {
+    const first = fixture(t);
+    run(first, 'install.sh', [], { ...extra, PION_AGENT_DIR: join(first.dir, 'Dist') }, 1);
+    assert.ok(!existsSync(join(first.dist, 'BUILD_INFO')));
+  }
+});
+
+test('purge refuses symlink and unsafe directory overrides before removing anything', t => {
+  const f = fixture(t);
+  const alias = join(f.dir, 'alias');
+  symlinkSync(f.agent, alias);
+  mkdirSync(f.dist);
+  writeFileSync(join(f.agent, 'auth.json'), 'keep');
+  const link = join(f.bin, 'pion');
+  symlinkSync(join(f.dist, 'bin/pion'), link);
+  for (const agent of [alias + '/', f.agent + '/.', f.agent + '/tmp/..', 'custom agent', f.home]) {
+    run(f, 'uninstall.sh', ['--purge'], { PION_AGENT_DIR: agent }, 1);
+    assert.equal(readFileSync(join(f.agent, 'auth.json'), 'utf8'), 'keep');
+    assert.equal(readlinkSync(link), join(f.dist, 'bin/pion'));
+  }
+  symlinkSync(f.agent, f.dist + '.old');
+  run(f, 'uninstall.sh', [], {}, 1);
+  assert.equal(readlinkSync(f.dist + '.old'), f.agent);
+  assert.equal(readlinkSync(link), join(f.dist, 'bin/pion'));
+});
+
+test('Linux readiness follows Bubblewrap even when unshare has different permissions', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  const stub = (/** @type {string} */ name, /** @type {string} */ body) =>
+    writeFileSync(join(f.dir, 'stubs', name), '#!/bin/sh\n' + body + '\n', { mode: 0o700 });
+  stub('uname', 'echo Linux');
+  stub('unshare', 'exit 1');
+  stub('bwrap', 'exit 0');
+  assert.doesNotMatch(run(f, 'install.sh', [], extra).stderr, /namespaces are blocked|could not start a test sandbox/);
+  stub('unshare', 'exit 0');
+  stub('bwrap', 'exit 1');
+  assert.match(run(f, 'install.sh', [], extra).stderr, /Bubblewrap could not start a test sandbox/);
+});
+
+test('failed final checks restore the runtime and remove only newly created launchers', t => {
+  const f = fixture(t), extra = { ...stubInstaller(f), PION_TEST_FAIL_FINAL: '1' };
+  const pion = join(f.bin, 'pion'), context = join(f.bin, 'pion-context');
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /final check failed/);
+  assert.equal(existsSync(f.dist), false);
+  for (const link of [pion, context]) assert.throws(() => readlinkSync(link), { code: 'ENOENT' });
+  mkdirSync(f.dist);
+  writeFileSync(join(f.dist, 'keep'), 'old');
+  symlinkSync(join(f.dist, 'bin/pion'), pion);
+  writeFileSync(join(f.agent, 'auth.json'), 'keep my config');
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /final check failed/);
+  assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
+  assert.equal(readlinkSync(pion), join(f.dist, 'bin/pion'));
+  assert.throws(() => readlinkSync(context), { code: 'ENOENT' });
+  assert.equal(readFileSync(join(f.agent, 'auth.json'), 'utf8'), 'keep my config');
+});
+
+test('uninstall help and invalid arguments leave runtime, backup, config and launchers alone', t => {
+  const f = fixture(t);
+  const files = [join(f.agent, 'auth.json'), ...['', '.old', '.new'].map(suffix => join(f.dist + suffix, 'keep'))];
+  for (const suffix of ['', '.old', '.new']) mkdirSync(f.dist + suffix);
+  for (const file of files) writeFileSync(file, 'keep');
+  const link = join(f.bin, 'pion');
+  symlinkSync(join(f.dist, 'bin/pion'), link);
+  for (const args of [['--help'], ['-h'], ['--typo'], ['--purge', '--dry-run'], ['--purge', '--purge'], ['--help', '--purge']]) {
+    const help = args.length === 1 && ['--help', '-h'].includes(args[0]);
+    const result = run(f, 'uninstall.sh', args, {}, help ? 0 : 1);
+    for (const file of files) assert.equal(readFileSync(file, 'utf8'), 'keep');
+    assert.equal(readlinkSync(link), join(f.dist, 'bin/pion'));
+    assert.match(help ? result.stdout : result.stderr, /Usage:.*uninstall\.sh/);
+  }
 });
 
 test('custom purge removes only its configured runtime, credentials and launchers', t => {

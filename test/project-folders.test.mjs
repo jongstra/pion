@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
 const { home, cwd, other, docs, agent, sandboxState, runtime, extension, loaded, projectStatePath,
-  ctx, notices, asked, run, saved, skip } = await commandFixture();
+  ctx, notices, asked, run, saved, skip, start: restart } = await commandFixture();
 const { saveGrant } = await import('../lib/exceptions.mjs');
 const { projectFolders, folderNote } = await import('../lib/project-folders.mjs');
 const { buildSystemPrompt, normalizeBuildSystemPromptOptions } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js');
@@ -134,6 +134,34 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   assert.doesNotMatch(await told(), /my docs/);
   assert.match(await run('project-add'), /my docs \(closed by a rule now\)/);
   writeFileSync(file, before);
+  await run('project-remove', docs);
+});
+
+test('/project-add upgrades the saved grant even when this session already allows writes', { skip }, async () => {
+  await run('project-add', `--read ${docs}`);
+  sandboxState.allowances.writePaths.push(docs);
+  await run('sandbox-enable');
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
+  assert.match(await run('project-add', docs), /Added/);
+  assert.equal(asked.length, 1);
+  assert.ok(saved().allowWrite.includes(docs) && !saved().allowRead.includes(docs));
+  sandboxState.allowances.writePaths.length = 0;
+  await restart();
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
+  await run('project-remove', docs);
+});
+
+test('/project-remove prefers the named folder when a link leads to a folder listed first', { skip }, async () => {
+  const replaced = join(home, 'Projects/replaced');
+  mkdirSync(replaced);
+  await run('project-add', docs);
+  await run('project-add', replaced);
+  assert.deepEqual(list().map(folder => folder.path), [docs, replaced]);
+  rmSync(replaced, { recursive: true });
+  symlinkSync(docs, replaced);
+  await run('project-remove', replaced);
+  assert.ok(saved().allowWrite.includes(docs) && !saved().allowWrite.includes(replaced));
+  assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
   await run('project-remove', docs);
 });
 

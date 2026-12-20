@@ -15,12 +15,21 @@
 #             sandbox profile. Irreversible.
 set -eu
 
-BIN_DIR="${PION_BIN_DIR:-$HOME/.local/bin}"
-PION_AGENT_DIR="${PION_AGENT_DIR:-$HOME/.pion/agent}"
-PION_DIST_DIR="${PION_DIST_DIR:-$HOME/.pion/dist}"
+# Parse the whole command before touching any paths. In particular, extra
+# arguments must never turn a request for help or a dry run into a purge.
+usage() {
+  echo 'Usage: sh uninstall.sh [--purge]'
+  echo 'Removes Pion. Add --purge to permanently delete its config, keys and sessions.'
+}
+case "$#:${1:-}" in
+  0:) PURGE=0 ;;
+  1:--purge) PURGE=1 ;;
+  1:-h|1:--help) usage; exit 0 ;;
+  *) usage >&2; exit 1 ;;
+esac
+
+. "$(dirname "$0")/lib/install-paths.sh"
 LINK="$BIN_DIR/pion"
-PURGE=0
-[ "${1:-}" = "--purge" ] && PURGE=1
 
 echo "==> Pion uninstall"
 

@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifyTarget, matchingExceptions } from '../lib/allow-target.mjs';
+import { classifyTarget, matchingExceptions, namedRule } from '../lib/allow-target.mjs';
 import { audit } from '../lib/audit.mjs';
 import { cannotBeShown, shown, visible } from '../lib/display.mjs';
 import { grantRule, removeException, secretParts, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
@@ -26,34 +26,45 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     const added = addedFolders(ctx);
     ctx.ui.notify((added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
   } });
+  async function revoke(exceptions: Exception[], ctx: ExtensionContext, secretFile?: string) {
+    const removed: Exception[] = [];
+    for (const item of exceptions) {
+      if (!removeException(ctx.cwd, allowances, item)) continue;
+      removed.push(item);
+      if (!secretFile) audit(ctx.cwd, 'revoke', { kind: item.kind, target: item.kind === 'local' ? undefined : item.value, scope: item.scope });
+    }
+    if (!removed.length) {
+      ctx.ui.notify('Nothing was removed. /allow lists your exceptions and their scopes.', 'info');
+      return;
+    }
+    if (secretFile) audit(ctx.cwd, 'revoke', { kind: 'secret', target: secretFile, scope: 'session' });
+    if (removed.some(({ scope, kind }) => scope === 'project' && (kind === 'read' || kind === 'write'))) tidyList(ctx.cwd);
+    if (removed.some(({ kind }) => kind !== 'secret')) await refresh(ctx);
+    return removed;
+  }
   pi.registerCommand('sandbox-revoke', { description: 'Remove a session, project or global exception', handler: async (args, ctx) => {
-    const [scope, kind, ...parts] = args.trim().split(/\s+/);
-    const rule = parts.join(' ');
-    if (kind === 'local' && !parts.length) {
+    const [scope, rule = ''] = args.trim().split(/\s+([\s\S]*)/, 2);
+    const { kind, value } = namedRule(rule);
+    if (kind === 'local' && !value) {
       if (scope !== 'session' && scope !== 'project') { ctx.ui.notify('Usage: /sandbox-revoke <session|project> local', 'error'); return; }
-      removeException(ctx.cwd, allowances, { scope, kind: 'local', value: 'local' });
-      audit(ctx.cwd, 'revoke', { kind: 'local', scope });
-      await refresh(ctx);
-      ctx.ui.notify('Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.', 'info'); return;
-    }
-    if (kind === 'secret' && parts.length) {
+    } else if (kind === 'secret' && value) {
       if (scope !== 'session') { ctx.ui.notify('Secret-file allowances exist for the session only: /sandbox-revoke session secret <path>', 'error'); return; }
-      const file = canonicalKey(rule, ctx.cwd);
-      // For every tool that was allowed the file.
-      for (const value of (allowances.secretPaths ?? []).filter(key => secretParts(key).file === file)) removeException(ctx.cwd, allowances, { scope: 'session', kind: 'secret', value });
-      audit(ctx.cwd, 'revoke', { kind: 'secret', target: file, scope: 'session' });
-      ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return;
-    }
-    if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !parts.length) {
+    } else if (!['session', 'project', 'global'].includes(scope) || !['domain', 'read', 'write'].includes(kind) || !value) {
       ctx.ui.notify('Usage: /sandbox-revoke <session|project|global> <domain|read|write> <rule>, /sandbox-revoke session secret <path>, or /sandbox-revoke <session|project> local', 'error'); return;
     }
-    const value = grantRule(kind, rule, ctx.cwd, false);
-    // Keep the original spelling too when removing a saved path.
-    removeException(ctx.cwd, allowances, { scope, kind, value: scope === 'session' || kind === 'domain' ? value : rule } as Exception);
-    if (scope === 'project' && kind !== 'domain') tidyList(ctx.cwd);
-    audit(ctx.cwd, 'revoke', { kind, target: value, scope });
-    await refresh(ctx);
-    ctx.ui.notify('Exception removed. Base policy and other scopes still apply; use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
+    const scoped = userExceptions(ctx.cwd, allowances).filter(item => item.scope === scope && item.kind === kind);
+    const file = kind === 'secret' ? canonicalKey(value, ctx.cwd) : undefined;
+    // The long form takes back a secret file for every tool at once.
+    let found = file ? scoped.filter(item => secretParts(item.value).file === file) : matchingExceptions(scoped, rule, ctx.cwd);
+    // A replacement link can match two grants. Prefer the name the user gave.
+    if ((kind === 'read' || kind === 'write') && found.length > 1) {
+      const path = normalizeToolPath(value, ctx.cwd);
+      found = [found.find(item => item.value === value) ?? found.find(item => normalizeToolPath(item.value, ctx.cwd) === path) ?? found[0]];
+    }
+    if (!await revoke(found, ctx, file)) return;
+    if (file) { ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return; }
+    ctx.ui.notify(kind === 'local' ? 'Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.'
+      : 'Exception removed. Base policy and other scopes still apply. Use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
   } });
   // The short forms: Pion works out what is meant, the questions stay the same.
   const inScope = { session: 'this session', project: 'this project', global: 'all projects' } as const;
@@ -127,16 +138,6 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
       ctx.ui.notify(`If you work in this folder: /project-add ${visible(file)} also tells the agent about it.`, 'info');
     }
   } });
-  async function revoke(exceptions: Exception[], ctx: ExtensionContext) {
-    for (const exception of exceptions) {
-      removeException(ctx.cwd, allowances, exception);
-      audit(ctx.cwd, 'revoke', { kind: exception.kind, target: exception.value, scope: exception.scope });
-    }
-    tidyList(ctx.cwd);
-    await refresh(ctx);
-    ctx.ui.notify(exceptions.map(({ scope, kind, value }) => `Removed ${kind === 'local' ? 'local ports' : `${kind} ${visible(value)}`} (${inScope[scope]}).`).join('\n') +
-      '\nThe standard rules and your other exceptions stay. Restart other sessions to apply this there.', 'info');
-  }
   pi.registerCommand('revoke', { description: 'Take back something you allowed: /revoke [target]',
     getArgumentCompletions: (prefix: string) => [...new Set(userExceptions(getCwd(), allowances).filter(({ kind }) => kind !== 'secret').map(({ value }) => value))]
       .filter(value => value.startsWith(prefix)).map(value => ({ value, label: visible(value) })),
@@ -157,7 +158,9 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
         if (!choice) { unchanged(ctx); return; }
         if (choice !== 'All of them') chosen = [found[options.indexOf(choice)]];
       }
-      await revoke(chosen, ctx);
+      const removed = await revoke(chosen, ctx);
+      if (removed) ctx.ui.notify(removed.map(({ scope, kind, value }) => `Removed ${kind === 'local' ? 'local ports' : `${kind} ${visible(value)}`} (${inScope[scope]}).`).join('\n') +
+        '\nThe standard rules and your other exceptions stay. Restart other sessions to apply this there.', 'info');
     } });
   // A second folder to work in: one grant for this project, and the agent is told.
   const inWords = { read: 'read only', write: 'read and change', gone: 'not there, or a link now', closed: 'closed by a rule now' } as const;
@@ -178,8 +181,8 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     const checked = checkFolder(named, access, ctx.cwd);
     if ('reason' in checked) { ctx.ui.notify(visible(checked.reason), 'warning'); return; }
     const { path } = checked;
-    if (listedFolders(ctx.cwd).includes(path) && folderAccess(path, ctx.cwd, allowances) === access) {
-      ctx.ui.notify(`${visible(path)} is already added (${inWords[access]}).`, 'info'); return;
+    if (listedFolders(ctx.cwd, access).includes(path)) {
+      ctx.ui.notify(`${visible(path)} is already added (${inWords[access]}).${access === 'read' ? stillAllowed(path, 'read', ctx) : ''}`, 'info'); return;
     }
     if (!ctx.hasUI) { noPerson(ctx, 'project-add'); return; }
     const opts = { signal: AbortSignal.timeout(600_000) };
@@ -211,17 +214,17 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     await refresh(ctx); ctx.ui.notify('Sandbox ready: wrapped startup command passed.', 'info');
   } });
   pi.registerCommand('sandbox-allow', { description: 'Grant domain, read or write access', handler: async (args, ctx) => {
-    const [kind, ...parts] = args.trim().split(/\s+/);
-    if (kind === 'local' && !parts.length) {
+    const { kind, value } = namedRule(args);
+    if (kind === 'local' && !value) {
       const failure = await grantLocalPorts(ctx, 'You asked for local ports with /sandbox-allow local.');
       if (failure) ctx.ui.notify(failure.reason, 'warning');
       else if (localPortsAllowed(effectivePolicy(ctx.cwd), allowances)) ctx.ui.notify('Local ports are allowed. See /sandbox.', 'info');
       return;
     }
-    if (!['domain', 'read', 'write'].includes(kind) || !parts.length) {
+    if (!['domain', 'read', 'write'].includes(kind) || !value) {
       ctx.ui.notify('Usage: /sandbox-allow <domain|read|write> <target>, or /sandbox-allow local', 'error'); return;
     }
-    const target = grantRule(kind, parts.join(' '), ctx.cwd, true);
+    const target = grantRule(kind, value, ctx.cwd);
     const failure = await grant(kind as 'domain' | 'read' | 'write', target, ctx, 'Review an additional permission rule. Existing grants remain.');
     if (failure) ctx.ui.notify(failure.reason, 'warning');
   } });

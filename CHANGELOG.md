@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Safer installs and removals.** The installer protects unrelated launchers,
+  recovers an interrupted runtime swap and rolls back failed activation.
+  The uninstaller handles help without deleting files and refuses extra
+  or unknown arguments, including after `--purge`.
+- **Permissions.** Allow and revoke commands preserve spaces in paths and
+  accept quotes. Pion reports when nothing was revoked. `/project-add` now
+  distinguishes saved access from temporary permission.
 - **Tool results.** The main agent and subagents can still see that a tool
   failed when earlier results fill the context budget. When a server omits
   or reuses call IDs, Pion now matches each read to the right file before

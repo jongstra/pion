@@ -62,9 +62,10 @@ namespaces**.
 
 - As root the sandbox can fail with `write /proc/self/uid_map`: its seccomp
   helper cannot map UID 0 after Bubblewrap drops capabilities.
-- `unshare -Ur true` checks basic namespace support, and
-  `npm run test:release` checks the whole sandbox. `bwrap --help` proves
-  neither.
+- The installer asks Bubblewrap to start a test sandbox. Ubuntu can allow
+  namespaces for Bubblewrap even when `unshare` is blocked, or vice versa.
+  Run `pion doctor` for diagnostics or `npm run test:release` in a development
+  checkout for the full suite.
 - WSL2 allows namespaces by default. Locked-down machines may not: Ubuntu
   24.04 with `kernel.apparmor_restrict_unprivileged_userns=1`, or older
   kernels with `kernel.unprivileged_userns_clone=0`.
@@ -118,8 +119,8 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 1. Builds the runtime in `~/.pion/dist`, with Pion's own pinned pi and
    context inside (fetched through `$PION_REGISTRY` when set).
 2. Links `pion` and `pion-context` into `~/.local/bin`.
-3. Writes the closed sandbox profile and the config templates into
-   `~/.pion/agent`, never overwriting a file that is there.
+3. Seeds missing files in `~/.pion/agent`, including a closed sandbox profile.
+   See [Updating](#updating) for changes to older defaults.
 4. Offers the offline docs (below).
 
 Then configure your endpoint and key (see
@@ -142,8 +143,17 @@ Good to know:
 - **`~/.pion/agent` is private.** The launcher keeps it `chmod 700` and the
   agent has no access to it: session transcripts hold everything the model
   saw.
-- **A failed install changes nothing.** The new runtime is built beside the
-  old one and checked before it replaces it.
+- **Use separate, absolute directories** for `PION_DIST_DIR` and
+  `PION_AGENT_DIR`. Neither may be a symlink or contain the other.
+  Keep `PION_BIN_DIR` outside the runtime and its backup. The installer
+  refuses to replace other programs at `pion` or `pion-context`. Choose
+  another command directory if either name is taken.
+- **Recovery.** Pion checks the new runtime before the swap. If a required
+  check or config setup fails after the swap, it restores the prior runtime
+  and removes launchers created by that attempt. Config changes already
+  written can remain. If interrupted between renames, rerun the installer
+  to recover the previous runtime from `.old` before rebuilding. If both
+  directories exist, inspect them and move the backup aside before retrying.
 - `pion --version` shows the versions and the build
   (`~/.pion/dist/BUILD_INFO`).
 - `install.sh` checks the prerequisites again and says what to install.
@@ -201,15 +211,17 @@ to run without them.
 
     cd pion && git pull && sh install.sh
 
-Both steps are needed: the pull updates the checkout, and `install.sh`
-rebuilds what actually runs. No checkout any more? Clone again and run
-`sh install.sh`; your config and sessions in `~/.pion/agent` are not touched.
+The pull updates the checkout. `install.sh` rebuilds what actually runs.
+If you deleted the checkout, clone again and run `sh install.sh`.
 [CHANGELOG.md](../CHANGELOG.md) says what you will notice after an update.
 
-- **`install.sh` can be run any number of times.** It rebuilds `~/.pion/dist`
-  with the pinned dependencies, links the commands again, adds config files
-  you do not have and offers docs you do not have. It never overwrites a
-  config file.
+- **Reinstalling keeps your endpoints, keys and sessions.** Pion adds
+  missing config files and offers missing docs. It updates `AGENTS.md`
+  only if it still matches an earlier shipped default.
+- **Settings migrations.** The installer and launcher apply the
+  [request defaults](#default-model-and-curation-settingsjson) once per
+  migration and report what changed. At startup Pion also widens trailing
+  `provider/*` patterns in `enabledModels` to `provider/**` for namespaced IDs.
 - **Sandbox profiles update themselves.** On every start the launcher brings
   the global profile and the project's profile in line with the current
   organization defaults, and keeps the grants you made.
@@ -217,11 +229,8 @@ rebuilds what actually runs. No checkout any more? Clone again and run
   machines that already have it: a leftover cannot be told from a grant. To
   withdraw a domain everywhere, list it under `retractedDomains` in
   `org-config.json`.
-- **Your config files are never changed for you.** When a new version changes
-  the templates, compare yours with [`templates/agent/`](../templates/agent/)
-  and merge by hand. The one exception is `AGENTS.md`: `install.sh` replaces
-  it when it is still an unchanged older default, and leaves an edited one
-  alone, with a note.
+- Compare other template changes with [`templates/agent/`](../templates/agent/)
+  and merge the ones you want by hand.
 
 ## Configuring your Pion install
 
@@ -423,8 +432,8 @@ the warning goes to standard error so it stays out of the reply. Use
   to a settings file that has not had them: when it starts and when you run
   `install.sh`. It replaces what the file says for these settings, tells you
   what that was, and marks the file with `_pionRequestDefaults`. That happens
-  once: set other values afterwards and they stay. Nothing else in the file
-  is changed or added. `pion doctor` shows the limit and the retries.
+  once. Set other values afterwards and they stay. `pion doctor` shows
+  the limit and the retries.
 
 ## Modes
 
@@ -526,9 +535,10 @@ The long forms name the kind and the scope themselves:
     /sandbox-revoke session write /absolute/path
     /sandbox-revoke session secret ~/.npmrc
 
-Revoking removes that one rule in that scope. Organization rules and grants in
-other scopes still apply, and other running sessions keep the rule until they
-restart.
+Paths can be quoted. Spaces inside a folder name are significant.
+If no matching exception remains in the selected scope, Pion tells you.
+Organization rules and grants in other scopes still apply. Restart other
+running sessions for the change to take effect there.
 
 **Where grants are saved.** "All projects" goes to
 `~/.pion/agent/sandbox.json`, "this project" to a `sandbox.json` in the
@@ -728,8 +738,9 @@ a link, or when it lies inside another one and leads out of it, and Pion says
 so. When that happens to the project folder, commands stop. `/sandbox-allow` saves where your own links
 lead; in a rule you write by hand, name that place, not the link.
 
-**A second project.** `/project-add <folder>` asks once and saves a write
-grant for this project (`--read`: a read grant); `/project-remove` takes it back,
+**A second project.** `/project-add <folder>` asks to save write access
+for this project even if the current session can already write there.
+Use `--read` to save read access only. `/project-remove` takes the grant back,
 and `/project-add` alone lists them. It refuses your home folder, the folders
 around it or around the project, and what a rule denies. The agent is told which folders were added, and to read
 their `AGENTS.md` or `CLAUDE.md` before it works there, for that folder only.
@@ -1464,6 +1475,10 @@ yourself. (Older Pion versions installed pi + context as npm globals; if
 yours came from that era and nothing else needs them:
 `npm rm -g @earendil-works/pi-coding-agent @neuledge/context`.) A Pion
 checkout, if you kept one, you delete by hand.
+
+The current uninstaller accepts `-h` or `--help` alone to show usage.
+Unknown options and extra arguments stop it before anything is removed.
+Older uninstallers ignored unknown options, so use the updated script.
 
 If you installed with custom `PION_DIST_DIR`, `PION_BIN_DIR` or `PION_AGENT_DIR`,
 pass the same values to uninstall. `--purge` removes that configuration directory;

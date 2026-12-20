@@ -1,7 +1,7 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
@@ -18,6 +18,8 @@ ctx.ui.select = async (title, options) => {
   return options.find(option => option === wanted || (wanted instanceof RegExp && wanted.test(option))) ?? wanted;
 };
 const runWith = (picks, name, args) => { answers.length = 0; answers.push(...picks); return run(name, args); };
+const log = join(agent, 'audit.log');
+const revokes = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(entry => entry.event === 'revoke') : [];
 
 afterEach(async () => {
   ctx.hasUI = true;
@@ -104,6 +106,89 @@ test('/allow refuses what /sandbox-allow refuses', { skip }, async () => {
   applyMode(cwd, 'restricted');
   ctx.hasUI = false;
   assert.match(await run('allow', join(home, 'Projects')), /interactive/);
+});
+
+test('the long commands keep repeated spaces and strip matching quotes around a path', { skip }, async () => {
+  const spaced = join(home, 'Projects/my  docs');
+  await runWith(['Allow for this project'], 'sandbox-allow', `read ${docs}`);
+  await runWith(['Allow for this project'], 'sandbox-allow', `read   "${spaced}"`);
+  assert.ok(saved().allowRead.includes(spaced));
+  assert.match(await run('sandbox-revoke', `project read   '${spaced}'`), /Exception removed/);
+  assert.ok(!saved().allowRead.includes(spaced) && saved().allowRead.includes(docs));
+  assert.equal(revokes().at(-1).target, spaced);
+  const before = revokes().length;
+  assert.match(await run('sandbox-revoke', `project read ${spaced}`), /Nothing/);
+  assert.ok(saved().allowRead.includes(docs), 'the single-space neighbor stays');
+  assert.equal(revokes().length, before);
+  await runWith(['Allow for this session'], 'sandbox-allow', `write ${spaced}`);
+  assert.deepEqual(sandboxState.allowances.writePaths, [spaced]);
+  assert.match(await run('revoke', `write "${spaced}"`), /Removed write/);
+  assert.deepEqual(sandboxState.allowances.writePaths, []);
+});
+
+test('/sandbox-revoke reports and audits only removals in the named scope', { skip }, async () => {
+  await runWith(['Allow for all projects'], 'sandbox-allow', 'domain example.org');
+  setLocalPorts(cwd, true);
+  sandboxState.allowances.secretPaths = ['read:/x/a  b.pem', 'write:/x/a  b.pem', 'read:/x/a b.pem'];
+  const before = revokes().length;
+  for (const rule of ['project domain example.org', 'session domain example.org', 'session local', 'session secret /x/missing.pem']) {
+    assert.match(await run('sandbox-revoke', rule), /Nothing/, rule);
+  }
+  assert.equal(revokes().length, before);
+  for (const rule of ['global domain EXAMPLE.org', 'project local', 'session secret "/x/a  b.pem"']) {
+    assert.doesNotMatch(await run('sandbox-revoke', rule), /Nothing/, rule);
+    assert.match(await run('sandbox-revoke', rule), /Nothing/, rule);
+  }
+  assert.deepEqual(sandboxState.allowances.secretPaths, ['read:/x/a b.pem']);
+  assert.equal(saved('network').allowLocalBinding, undefined);
+  assert.deepEqual(revokes().slice(before).map(({ scope, kind }) => [scope, kind]), [['global', 'domain'], ['project', 'local'], ['session', 'secret']]);
+  assert.match(await run('revoke', '"/x/A B.pem"'), /Removed secret/);
+  assert.deepEqual(sandboxState.allowances.secretPaths, []);
+});
+
+test('/revoke cannot claim a grant taken back while the question was open', { skip }, async () => {
+  await runWith(['Allow for this project'], 'allow', 'example.org');
+  const before = revokes().length, select = ctx.ui.select;
+  ctx.ui.select = async (_, options) => {
+    removeException(cwd, sandboxState.allowances, { scope: 'project', kind: 'domain', value: 'example.org' });
+    return options[1];
+  };
+  try { assert.match(await run('revoke'), /Nothing/); }
+  finally { ctx.ui.select = select; }
+  assert.equal(revokes().length, before);
+});
+
+test('revoking a stored name leaves a separate grant where a new link leads', { skip }, async () => {
+  const link = join(home, 'Projects/replaced');
+  for (const path of [link, docs]) await runWith(['Allow for this project'], 'sandbox-allow', `read ${path}`);
+  symlinkSync(docs, link);
+  assert.match(await run('sandbox-revoke', `project read ${link}`), /Exception removed/);
+  assert.ok(!saved().allowRead.includes(link) && saved().allowRead.includes(docs));
+});
+
+test('a saved relative path takes precedence over its link target, even if the entry disappears during selection', { skip }, async () => {
+  const file = projectStatePath(cwd, 'sandbox.json'), config = JSON.parse(readFileSync(file, 'utf8'));
+  const relative = '../alias', absolute = join(cwd, relative);
+  symlinkSync(docs, absolute);
+  const save = (...paths) => writeFileSync(file, JSON.stringify({ ...config, filesystem: {
+    ...config.filesystem, allowRead: [...config.filesystem.allowRead, ...paths],
+  } }));
+  save(docs, absolute, relative);
+  assert.match(await run('sandbox-revoke', `project read ${relative}`), /Exception removed/);
+  assert.ok(!saved().allowRead.includes(relative) && saved().allowRead.includes(absolute) && saved().allowRead.includes(docs));
+  save(docs, relative);
+  assert.match(await run('sandbox-revoke', `project read ${absolute}`), /Exception removed/);
+  assert.ok(!saved().allowRead.includes(relative) && saved().allowRead.includes(docs));
+  save(relative, docs);
+  const before = revokes().length, select = ctx.ui.select;
+  ctx.ui.select = async (_, options) => {
+    save(docs);
+    return options.find(option => option.includes(relative));
+  };
+  try { assert.match(await run('revoke', relative), /Nothing was removed/); }
+  finally { ctx.ui.select = select; }
+  assert.ok(saved().allowRead.includes(docs));
+  assert.equal(revokes().length, before);
 });
 
 test('/revoke takes one exception back, by name or from a list', { skip }, async () => {

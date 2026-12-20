@@ -42,23 +42,25 @@ from your local checkout in a browser to see the rendered pages.
 
 | Needed | Why |
 |---|---|
+| **Git** | clone the repository and pull updates |
 | **Node.js ≥ 22.19** with **npm** | Pion runs on Node; the installer uses npm |
 | **ripgrep** (`rg`) | file search; the sandbox needs it |
 | **fd** (optional) | file-path completion in the editor |
 | **bubblewrap** + **socat** (Linux/WSL only) | the Linux sandbox; macOS has one built in |
 
-Pion refuses to start without the sandbox tools. It never runs unprotected.
+Pion refuses to start without the sandbox tools. Linux and WSL also need
+[user namespaces for Bubblewrap](docs/reference.md#linux-and-wsl-user-namespaces).
 
 ### macOS ([Homebrew](https://brew.sh))
 
 ```bash
-brew install node ripgrep fd
+brew install git node ripgrep fd
 ```
 
 ### Debian / Ubuntu / WSL
 
 ```bash
-sudo apt update && sudo apt install -y ripgrep fd-find bubblewrap socat curl
+sudo apt update && sudo apt install -y git ripgrep fd-find bubblewrap socat curl
 ```
 
 Don't use `apt install nodejs`: Debian and Ubuntu ship a Node that is too old.
@@ -80,7 +82,7 @@ instead: `nvm install 24 && nvm alias default 24`.
 ### Fedora / RHEL
 
 ```bash
-sudo dnf install -y nodejs npm ripgrep fd-find bubblewrap socat
+sudo dnf install -y git nodejs npm ripgrep fd-find bubblewrap socat
 ```
 
 To update later: `sudo dnf upgrade -y nodejs npm ripgrep fd-find`. On older
@@ -104,7 +106,7 @@ npm install -g npm@latest
 ## 2. Install Pion
 
 ```bash
-git clone git@github.com:jongstra/pion.git && cd pion && sh install.sh
+git clone https://github.com/jongstra/pion.git && cd pion && sh install.sh
 ```
 
 The installer builds Pion into `~/.pion/dist` and puts the `pion` command in
@@ -316,9 +318,9 @@ Running inside a dev container instead? See
 cd pion && git pull && sh install.sh
 ```
 
-Both steps are needed: `git pull` only updates the checkout; `install.sh`
-rebuilds what actually runs. Your config and sessions in `~/.pion/agent` are
-kept. [CHANGELOG.md](CHANGELOG.md) says what you will notice after an update.
+`git pull` updates the checkout. `install.sh` rebuilds the runtime and keeps
+your sessions, endpoints and keys. See [what updates can change](docs/reference.md#updating)
+and the [changelog](CHANGELOG.md).
 
 ## Uninstall
 
