@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Tool results.** The main agent and subagents can still see that a tool
+  failed when earlier results fill the context budget. When a server omits
+  or reuses call IDs, Pion now matches each read to the right file before
+  deciding whether to allow an overwrite.
 - **Dependencies.** Pion and pi now share minimatch 11.0.19 for model
   selection. Pion checks this on startup. Sandbox-runtime 0.0.84 needs one
   fewer local patch and shares Zod 4.6.7 with the SDKs via its v3 API.

@@ -995,6 +995,8 @@ The first two are tool-level, adapted from
   safety margin and keeps up to 2,048 additional tokens free for the reply.
   When usage is unknown, tool results can use half the window left after
   the safety margin. Pion trims long text, including single long lines.
+  It reserves space for each pending result. When details no longer fit,
+  the model still sees `[tool failed]` or `[text omitted]`.
 - **Unparseable tool call.** pi ends a run on the first reply that carries no
   tool call, and a small model's call that its server could not parse arrives
   as ordinary text, so the run would stop mid-task and you would have to type

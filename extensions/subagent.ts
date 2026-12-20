@@ -68,7 +68,7 @@ export default function (pi: ExtensionAPI) {
           const results: Message[] = [];
           if (calls.some(call => call.argumentsError || !tools.some(t => t.name === call.name))) return { error: 'Invalid or unavailable tool call.' };
           const { tokens } = estimateContextTokens([...messages, reply]);
-          const budget = outputBudget({ tokens, contextWindow: model.contextWindow }, ctx.ui);
+          const budget = outputBudget({ tokens, contextWindow: model.contextWindow }, ctx.ui, calls.length);
           for (const call of calls) {
             const next = queue.then(() => {
               signal?.throwIfAborted();

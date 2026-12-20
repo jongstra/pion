@@ -52,6 +52,20 @@ test("a refusal carries the version of the file, before anything the model chose
   assert.equal(told([two, ended("a", refusal)], "b"), false);
   assert.equal(told([two, ended("a", refusal), call("c", "write", { path: "/f" })], "c"), true, "in its next message it has read it");
   assert.equal(told([two, ended("a", refusal)], "unknown"), true, "a call the conversation does not hold is in no message");
+  const anonymous = { ...two, content: two.content.map(c => ({ ...c, id: "" })) };
+  assert.equal(told([anonymous, ended("", refusal)], ""), false, "the second anonymous write is still in the same turn");
+  assert.equal(told([anonymous, ended("", refusal), ended("", refusal)], ""), true, "a worker only sees completed turns");
+});
+
+test("reused tool IDs pair results in call order within one assistant turn", () => {
+  for (const id of ["", "repeated"]) {
+    const calls = { role: "assistant", content: ["a", "b"].map(path => ({ type: "toolCall", id, name: "read", arguments: { path } })) };
+    const results = ["A", "B", "orphan"].map(text => ({ role: "toolResult", toolCallId: id, content: [{ type: "text", text }] }));
+    const history = [calls, ...results];
+    assert.deepEqual(writeHistory(history, path => path === "a").contents, ["A"]);
+    assert.deepEqual(writeHistory(history, path => path === "b").contents, ["B"]);
+    assert.deepEqual(writeHistory([calls, { role: "assistant" }, results[0]], () => true).contents, []);
+  }
 });
 
 test("writeHistory: what a full read showed, what a write put there, and that with the model's own edits, newest first", () => {

@@ -365,7 +365,7 @@ test("only tool results share the output budget, fresh on the next turn", async 
   const { message } = await finish(failed);
   assert.equal(message.isError, true);
   assert.match(message.content[0].text, /tool failed, output trimmed/);
-  assert.equal((await finish(read)).message.content[0].text, "");
+  assert.equal((await finish(read)).message.content[0].text, "[text omitted]");
   await start({}, ctx);
   assert.equal(await finish(read), undefined);
 });

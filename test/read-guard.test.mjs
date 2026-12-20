@@ -34,7 +34,7 @@ test('the largest untrimmed result leaves pi room for the reply', () => {
 test('unknown usage shares half the usable window and an unknown window leaves results alone', () => {
   const guard = outputBudget({ tokens: null, contextWindow: 8192 }, ui);
   assert.equal(guard(text('a'.repeat(7168))), undefined);
-  assert.equal(guard(text('b'))?.[0].text, '');
+  assert.equal(guard(text('b'))?.[0].text, '[text omitted]');
   assert.equal(outputBudget({ tokens: 0, contextWindow: 0 }, ui)(text('x'.repeat(50000))), undefined);
   assert.equal(readBudget(1000, 4096), 0);
   assert.equal(readBudget(500, 6096), 1000);
@@ -46,8 +46,21 @@ test('a trimmed result costs only the returned excerpt, including the notice', (
   const lines = guard(text('abc\n'.repeat(4000)));
   assert.equal(lines?.[0].text.split('\n').length, 31);
   assert.equal(guard(text('short')), undefined);
-  for (const remaining of [0, 1, 10, 100, 500]) {
+  for (const remaining of [4, 10, 100, 500]) {
     assert.ok(estimateTextTokens(budgetedExcerpt('x'.repeat(50000), remaining)) <= remaining);
+  }
+});
+
+test('a large result leaves room for later failures, even with no space for their details', () => {
+  const usage = { tokens: 20000, contextWindow: 32768 };
+  const guard = outputBudget(usage, ui, 2);
+  const large = guard(text('x'.repeat(25000)))?.[0].text ?? '';
+  const failed = guard(text('Command exited with code 1'), true)?.[0].text ?? '';
+  assert.equal(failed, '[tool failed]');
+  assert.equal(estimateTextTokens(large) + estimateTextTokens(failed), readBudget(usage.tokens, usage.contextWindow));
+  assert.equal(outputBudget(usage, ui)([], true)?.[0].text, '[tool failed]');
+  for (const remaining of [0, 1, 3]) {
+    assert.equal(budgetedExcerpt('diagnostic', remaining, true), '[tool failed]');
   }
 });
 
@@ -56,5 +69,5 @@ test('images keep their content and still count toward the batch', () => {
   const image = { type: /** @type {const} */ ('image'), mimeType: 'image/png', data: 'test' };
   assert.equal(guard([image]), undefined);
   assert.match(guard(text('a'.repeat(21000)), true)?.[0].text ?? '', /tool failed, output trimmed/);
-  assert.equal(guard(text('next result'))?.[0].text, '');
+  assert.equal(guard(text('next result'))?.[0].text, '[text omitted]');
 });
