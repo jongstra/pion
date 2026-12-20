@@ -79,6 +79,13 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
   const url = 'http://localhost:1234/a&b|$&/v1';
   const extra = { ...stubInstaller(f), PION_LMSTUDIO_URL: url };
   run(f, 'install.sh', [], extra);
+  for (const file of ['LICENSE', 'NOTICE', 'SECURITY.md', 'lib/pi.LICENSE', 'lib/pi-sandbox.LICENSE']) {
+    assert.deepEqual(readFileSync(join(f.dist, file)), readFileSync(join(root, file)), file);
+  }
+  const manifest = JSON.parse(readFileSync(join(f.dist, 'package.json'), 'utf8'));
+  const lock = JSON.parse(readFileSync(join(f.dist, 'package-lock.json'), 'utf8'));
+  assert.equal(manifest.license, 'Apache-2.0');
+  assert.equal(lock.packages[''].license, manifest.license);
   assert.equal(loadEndpoints(f.agent).find(endpoint => endpoint.id === 'lmstudio')?.baseUrl, url);
   const profile = JSON.parse(readFileSync(join(f.agent, 'sandbox.json'), 'utf8'));
   const org = JSON.parse(readFileSync(join(root, 'org-config.json'), 'utf8'));

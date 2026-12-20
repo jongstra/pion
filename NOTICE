@@ -1,0 +1,62 @@
+Pion
+Copyright 2026 Pion contributors
+
+Pion is licensed under the Apache License, Version 2.0 (see LICENSE).
+Third-party components retain their own licenses and notices.
+
+Read and write guards
+---------------------
+Pion adapted the read guard and the overwrite prevention pattern from
+little-coder.
+Pion now budgets tool output across a turn and checks file versions
+and conversation history before allowing a whole-file replacement.
+See extensions/read-guard.ts, extensions/write-guard.ts and their helpers
+in lib/.
+
+Upstream reference at the time of the adaptation (Apache-2.0)
+https://github.com/itayinbarr/little-coder/tree/e2a6af30b3b25c59cfc0a75edb9b892c7d58d357
+The same Apache license applies to these adaptations. The original
+little-coder NOTICE is reproduced below.
+
+Sandbox policy
+--------------
+Parts of lib/sandbox-policy.mjs, lib/git-protections.mjs and
+lib/secret-files.mjs derive from pi-sandbox 0.6.8 by Chris Arderne.
+The MIT license and copyright notice are in lib/pi-sandbox.LICENSE.
+https://github.com/carderne/pi-sandbox
+
+Runtime dependencies
+--------------------
+Pion installs Pi from the @earendil-works packages. Their MIT license
+and copyright notice are in lib/pi.LICENSE.
+https://github.com/earendil-works/pi/tree/v1.10.0
+
+Pion modifies @anthropic-ai/sandbox-runtime during installation.
+lib/sandbox-patch.mjs records the changes to path matching, built-in
+denials and macOS isolation. The package includes its Apache-2.0 license.
+https://github.com/anthropics/sandbox-runtime
+
+Original NOTICE from little-coder
+---------------------------------
+little-coder
+Copyright 2026 Itay Inbar
+
+Licensed under the Apache License, Version 2.0 (the "License"); see the
+accompanying LICENSE file for the full text.
+
+--------------------------------------------------------------------------
+Attribution to upstream project
+--------------------------------------------------------------------------
+
+This product is a derivative work based on CheetahClaws / ClawSpring
+(https://github.com/SafeRL-Lab/clawspring), Copyright SafeRL-Lab,
+licensed under the Apache License, Version 2.0.
+
+The upstream project provided the foundational agent architecture, tool
+system, multi-provider support, and REPL interface. little-coder has
+been substantially modified: skill-augmented tool use, domain-knowledge
+injection, workspace awareness, thinking-budget enforcement with
+reasoning reuse, the Write-vs-Edit tool invariant, a multi-language
+Aider Polyglot benchmark harness, per-model profiles for small local
+LLMs, and a complete UI refresh have been added. Many upstream features
+that did not fit the small-model focus have been removed.

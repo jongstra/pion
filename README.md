@@ -1,10 +1,10 @@
 <h1><img src="docs/brand/banner.png" alt="Pion. The coding agent for sensitive work. Contained. Controlled. Pragmatic." width="100%"></h1>
 
 Pion is a coding agent for sensitive work, built on the open-source
-[Pi](https://pi.dev) coding agent. Every command runs in a **sandbox**, the
-network is **closed by default**, and everything security-relevant is pinned.
-It uses a model you host yourself: locally, for example with LM Studio, or
-behind your own LLM endpoint.
+[Pi](https://pi.dev) coding agent. Agent commands run in a **sandbox**
+with network access **closed by default**. Pion sends prompts and tool
+results to your configured model endpoint outside the command sandbox.
+You can host the model locally with LM Studio or on your own server.
 
 Pion includes [**subagents**](#delegate-a-task) that use your active model
 and follow the same sandbox rules. Ask them to review code in parallel, or
@@ -19,7 +19,7 @@ use plain `pi`, it is not touched. For sensitive work: **use `pion`, not `pi`**.
 [2. Install](#2-install-pion) · [3. Model](#3-set-up-a-model-lm-studio) ·
 [4. Use](#4-use-pion) · [Troubleshooting](#troubleshooting) ·
 [Update](#updating) · [Uninstall](#uninstall) ·
-[Reference docs](docs/reference.md)
+[Security reports](SECURITY.md) · [License](#license) · [Reference docs](docs/reference.md)
 
 ## How it works
 
@@ -329,6 +329,18 @@ and the [changelog](CHANGELOG.md).
 sh ~/.pion/dist/uninstall.sh            # remove Pion, keep config and sessions
 sh ~/.pion/dist/uninstall.sh --purge    # also delete ~/.pion/agent
 ```
+
+## Security reports
+
+If you find a possible vulnerability, please follow the
+[private reporting instructions](SECURITY.md). Keep sensitive details out
+of public issues and pull requests.
+
+## License
+
+Pion is licensed under the [Apache License 2.0](LICENSE).
+See [NOTICE](NOTICE) for third-party attributions, including the origins
+of the read and write guards and the sandbox policy.
 
 ## More documentation
 

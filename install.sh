@@ -119,7 +119,7 @@ trap rollback 0
 trap 'exit 1' HUP INT TERM
 # uninstall.sh ships in the runtime so uninstalling never needs a checkout —
 # and always matches the layout of the version actually installed.
-for item in bin lib extensions skills prompts templates uninstall.sh \
+for item in bin lib extensions skills prompts templates uninstall.sh LICENSE NOTICE SECURITY.md \
             org-config.json package.json package-lock.json tsconfig.json; do
   cp -R "$PION_DIR/$item" "$DIST_NEW/$item"
 done

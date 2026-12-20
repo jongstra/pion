@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Licensing and reporting.** Pion is now licensed under Apache-2.0.
+  Corrected the little-coder attribution and included the license,
+  third-party notices and private reporting instructions in each install.
 - **Sandbox.** Building the policy for large workspaces takes less time.
   The migration notice for old project settings no longer reads those files
   or suggests a network mode from the repository.

@@ -1,3 +1,5 @@
+// Modified by Pion from little-coder's read guard (Apache-2.0, see NOTICE).
+// Charge results at message_end in call order, sharing a budget per turn.
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { outputBudget } from '../lib/read-guard.mjs';
 

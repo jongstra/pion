@@ -987,9 +987,9 @@ organization go in Pion's own `skills/` folder (see
 
 ### Guardrails against agent mistakes
 
-Three guards keep local models from the most common self-inflicted failures.
-The first two are tool-level, adapted from
-[little-coder](https://github.com/itayinbarr/little-coder) (MIT):
+Three guards help prevent common mistakes by local models. Pion adapted
+the first two from [little-coder](https://github.com/itayinbarr/little-coder)
+under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
 
 - **Overwrite guard.** A write that replaces an existing file as a whole goes
   through when the model has seen what is in it now: by a complete, untruncated
@@ -1499,8 +1499,8 @@ the commands, the release checks, and the rules to keep with their reasons.
 
 ## Built on
 
-Pion is a thin layer over these projects: everything security-relevant is
-pinned and reviewed. Follow the links to their upstream docs and source:
+Pion pins its direct runtime dependencies in `package.json`. The table
+lists the main components and their upstream licenses.
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
@@ -1508,7 +1508,8 @@ pinned and reviewed. Follow the links to their upstream docs and source:
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.84  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
 | [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 2.0.4   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
-Pion's own code lives in this repo: the `pion` launcher, provider,
-`/mode` toggle, `/context` doc manager + catalog, secret guard, read/write
-guards, sandbox profiles, completion chaining and slash-menu ordering
-(`extensions/`), and the skill and prompt templates.
+Pion also uses [minimatch](https://github.com/isaacs/minimatch) (BlueOak-1.0.0)
+for model patterns and [TypeBox](https://github.com/sinclairzx81/typebox)
+(MIT) for tool schemas. The installer copies Pion's [Apache-2.0 license](../LICENSE),
+[third-party notices](../NOTICE) and [security reporting instructions](../SECURITY.md)
+into `~/.pion/dist`.

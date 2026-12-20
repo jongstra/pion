@@ -6,7 +6,7 @@
   "keywords": [
     "pi-package"
   ],
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "pi": {
     "extensions": [
       "./extensions/provider.ts",

@@ -117,6 +117,12 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ## Release checks
 
+When the repository becomes public, a maintainer with admin access should
+[enable private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
+in GitHub settings. Check that a visitor without admin access sees
+**Report a vulnerability** on [Pion's advisories page](https://github.com/jongstra/pion/security/advisories).
+Publishing [SECURITY.md](../SECURITY.md) alone leaves that setting unchanged.
+
 `npm run test:release` must pass on **macOS and Linux** before a release: the
 type check, the tests, the as-Linux run (on a Mac) and the real-sandbox
 suites. With `PION_REQUIRE_OS_SANDBOX=1`, which the script sets for every
@@ -246,6 +252,10 @@ skips for where it runs. So run it in a plain terminal, not inside Pion.
   that a command names. Both return a verdict and can be tested without a UI.
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
+  When changing pins, check the upstream licenses and notices, including
+  the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
+  [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [SECURITY.md](../SECURITY.md)
+  with the runtime.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
   runs per keystroke. No subprocess, no network, no slow IO: for example installed
   doc packages are read straight from `~/.context/packages/` filenames

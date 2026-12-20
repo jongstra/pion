@@ -1,3 +1,5 @@
+// Pion adapted little-coder's write guard (Apache-2.0, see NOTICE) to
+// check the active conversation and the file version before overwriting.
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { readRealFile, resolveToolPath, statRealFile, toolPath } from '../lib/paths.mjs';
