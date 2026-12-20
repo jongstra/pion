@@ -82,9 +82,8 @@ By default the `read` tool asks before opening a file like `client.pem` or
 `server.key`. A shell command can read those files without asking in any folder
 it can access. See [sandbox limits and exceptions](docs/reference.md#known-gaps-and-limitations).
 
-Open the [interactive overview](docs/how-pion-works.html) or the
-[comparison with other agents](docs/pion-vs-alternatives.html) in a browser
-from your local checkout.
+For an interactive version of the diagram, open
+[`docs/how-pion-works.html`](docs/how-pion-works.html) locally in your browser.
 
 ## Delegate a task
 
