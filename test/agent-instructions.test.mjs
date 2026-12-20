@@ -33,16 +33,19 @@ test('AGENTS.md is seeded, updated from an unchanged old default, and never over
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Editing the template without recording the outgoing version would strand
-// every existing install on it. Checks the committed version when git is here.
-test('the last committed AGENTS.md default is either current or recorded as a previous default', (t) => {
-  let committed;
-  try {
-    committed = execFileSync('git', ['show', 'HEAD:templates/agent/AGENTS.md'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch { t.skip('no git checkout'); return; }
-  const hash = sha(committed);
-  assert.ok(hash === sha(readFileSync(TEMPLATE)) || PREVIOUS_DEFAULTS.has(hash),
+// Pin the shipped template even in a tarball. With Git history, check every
+// earlier version as well, including edits already committed on this branch.
+test('every shipped AGENTS.md is current or recognized for migration', () => {
+  const current = sha(readFileSync(TEMPLATE));
+  const check = (/** @type {string} */ hash) => assert.ok(hash === current || PREVIOUS_DEFAULTS.has(hash),
     `add ${hash} to PREVIOUS_DEFAULTS in lib/agent-instructions.mjs`);
+  check('c930a139d1eccdb81ebe7328a90f661762a8e46a0977288249dc5af698fc774a');
+  const file = 'templates/agent/AGENTS.md';
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
+  let revisions;
+  try { revisions = git('log', '--diff-filter=AM', '--format=%H', '--', file).toString().trim(); }
+  catch { return; } // Source archive or Git unavailable.
+  for (const id of revisions.split('\n').filter(Boolean)) check(sha(git('show', id + ':' + file)));
 });
 
 // install.sh runs the script by path; started through a symlinked folder

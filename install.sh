@@ -53,6 +53,7 @@ fi
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
 node "$PION_DIR/bin/install-docs.mjs" "$DOCS" --check
+PION_SOURCE=$PION_DIR
 . "$PION_DIR/lib/install-paths.sh"
 
 # Older Pion versions installed pi and context as npm globals; pion now runs
@@ -73,14 +74,6 @@ fi
 # and the dist path stays stable across updates (materialized sandbox profiles
 # embed its path). Production installs omit dev tools and optional peer packages;
 # all runtime dependencies are declared directly.
-# A previous process may have stopped between the two renames.
-if [ -d "$DIST_OLD" ]; then
-  if [ -d "$PION_DIST_DIR" ]; then
-    install_error "Found a runtime and a backup. Inspect both, then move $DIST_OLD aside before retrying."
-  fi
-  mv "$DIST_OLD" "$PION_DIST_DIR"
-fi
-
 # Leave our existing links in place across upgrades. Check both destinations
 # before staging, and use non-replacing link creation after the swap.
 check_link() {
@@ -93,6 +86,18 @@ PION_TARGET="$PION_DIST_DIR/bin/pion"
 CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
 check_link "$BIN_DIR/pion" "$PION_TARGET"
 check_link "$BIN_DIR/pion-context" "$CONTEXT_BIN"
+
+check_destinations() {
+  if [ -d "$DIST_OLD" ] && [ -d "$PION_DIST_DIR" ]; then
+    install_error "Found a runtime and a backup. Inspect both, then move $DIST_OLD aside before retrying."
+  fi
+  check_owned "$PION_DIST_DIR" runtime
+  check_owned "$DIST_OLD" runtime
+  check_owned "$PION_AGENT_DIR" agent
+}
+check_destinations
+# A previous process may have stopped between the two renames.
+if [ -d "$DIST_OLD" ]; then mv "$DIST_OLD" "$PION_DIST_DIR"; fi
 
 echo "==> Building Pion runtime at $PION_DIST_DIR"
 mkdir -p "$(dirname "$PION_DIST_DIR")"
@@ -166,10 +171,13 @@ fi
 node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
 "$DIST_NEW/node_modules/.bin/context" --version
 node "$DIST_NEW/bin/check-runtime.mjs"
+echo pion-runtime-v1 > "$DIST_NEW/.pion-runtime"
 
 mkdir -p "$BIN_DIR" "$PION_AGENT_DIR"
 # On a first install, these directories now have an on-disk spelling.
 check_install_layout
+check_destinations
+if [ -d "$DIST_OLD" ]; then install_error "A backup appeared during installation. Inspect $DIST_OLD."; fi
 SWAPPING=1
 if [ -d "$PION_DIST_DIR" ]; then mv "$PION_DIST_DIR" "$DIST_OLD"; fi
 mv "$DIST_NEW" "$PION_DIST_DIR"
@@ -222,6 +230,9 @@ fi
 # user's ~/.pi is touched or read. Seed the closed sandbox profile there.
 PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
 chmod 700 "$PION_AGENT_DIR"
+if [ ! -e "$PION_AGENT_DIR/.pion-agent" ]; then
+  (set -C; echo pion-agent-v1 > "$PION_AGENT_DIR/.pion-agent")
+fi
 if [ ! -f "$PION_SANDBOX" ]; then
   echo "==> Writing closed sandbox profile to $PION_SANDBOX"
   PION_DIR="$PION_DIST_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '

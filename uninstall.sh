@@ -28,7 +28,13 @@ case "$#:${1:-}" in
   *) usage >&2; exit 1 ;;
 esac
 
-. "$(dirname "$0")/lib/install-paths.sh"
+script_dir=$(dirname "$0")
+# The installed copy can remove its own runtime. A checkout must survive.
+PION_SOURCE=$script_dir
+if [ ! -f "$script_dir/install.sh" ]; then PION_SOURCE=; fi
+. "$script_dir/lib/install-paths.sh"
+for d in "$PION_DIST_DIR" "$PION_DIST_DIR.new" "$DIST_OLD"; do check_owned "$d" runtime; done
+if [ "$PURGE" -eq 1 ]; then check_owned "$PION_AGENT_DIR" agent; fi
 LINK="$BIN_DIR/pion"
 
 echo "==> Pion uninstall"

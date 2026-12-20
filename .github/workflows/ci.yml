@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # check previous AGENTS.md templates on clean checkouts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -54,6 +55,24 @@ jobs:
           PROFILE
       - run: npm ci
       - run: npm run test:release
+      - name: Install, upgrade and uninstall in an isolated home
+        run: |
+          export npm_config_cache="$(npm config get cache)"
+          home=$(mktemp -d)
+          export HOME="$home"
+          sh install.sh --docs none
+          "$HOME/.local/bin/pion" --version
+          node "$HOME/.pion/dist/bin/check-runtime.mjs"
+          settings="$HOME/.pion/agent/settings.json"
+          node -e 'const fs = require("node:fs"), file = process.argv[1]; fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), sentinel: "keep"}))' "$settings"
+          cp "$settings" "$HOME/expected.json"
+          sh install.sh --docs none
+          cmp "$settings" "$HOME/expected.json"
+          sh "$HOME/.pion/dist/uninstall.sh"
+          cmp "$settings" "$HOME/expected.json"
+          test ! -e "$HOME/.pion/dist"
+          test ! -L "$HOME/.local/bin/pion"
+          test ! -L "$HOME/.local/bin/pion-context"
       - name: Verify the production install
         run: |
           npm ci --omit=dev --omit=peer

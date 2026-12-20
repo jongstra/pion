@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, readlinkSync, cpSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,7 +24,7 @@ function run(f, script, args = [], extra = {}, status = 0, input = '') {
   const env = { ...process.env, HOME: f.home, PION_AGENT_DIR: f.agent, PION_DIST_DIR: f.dist,
     PION_BIN_DIR: f.bin, ...extra };
   delete env.PION_DIR;
-  const result = spawnSync('/bin/sh', [join(root, script), ...args], { cwd: f.dir, env, input, encoding: 'utf8', timeout: 30000 });
+  const result = spawnSync('/bin/sh', [resolve(root, script), ...args], { cwd: f.dir, env, input, encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, status, result.error?.message || result.stderr || result.stdout);
   return result;
 }
@@ -99,6 +99,7 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
 
 test('an existing settings file is given Pion\'s request settings at a reinstall, once, and keeps everything else', t => {
   const f = fixture(t), extra = stubInstaller(f);
+  writeFileSync(join(f.agent, '.pion-agent'), 'pion-agent-v1\n');
   const settings = join(f.agent, 'settings.json');
   // What Pion's template said until now.
   writeFileSync(settings, JSON.stringify({ defaultProvider: 'org', enabledModels: ['org/**'], httpIdleTimeoutMs: 3600000,
@@ -243,7 +244,8 @@ test('install rejects relative runtime paths and invalid config destinations bef
 
 test('install recovers an interrupted swap even if the new npm install fails', t => {
   const f = fixture(t), extra = stubInstaller(f);
-  mkdirSync(f.dist + '.old');
+  run(f, 'install.sh', [], extra);
+  renameSync(f.dist, f.dist + '.old');
   writeFileSync(join(f.dist + '.old', 'keep'), 'recover me');
   run(f, 'install.sh', [], { ...extra, PION_TEST_FAIL_NPM: '1' }, 1);
   assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'recover me');
@@ -324,8 +326,10 @@ test('failed final checks restore the runtime and remove only newly created laun
   assert.equal(existsSync(f.dist), false);
   for (const link of [pion, context]) assert.throws(() => readlinkSync(link), { code: 'ENOENT' });
   mkdirSync(f.dist);
+  writeFileSync(join(f.dist, '.pion-runtime'), 'pion-runtime-v1\n');
   writeFileSync(join(f.dist, 'keep'), 'old');
   symlinkSync(join(f.dist, 'bin/pion'), pion);
+  writeFileSync(join(f.agent, '.pion-agent'), 'pion-agent-v1\n');
   writeFileSync(join(f.agent, 'auth.json'), 'keep my config');
   assert.match(run(f, 'install.sh', [], extra, 1).stderr, /final check failed/);
   assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
@@ -355,6 +359,7 @@ test('custom purge removes only its configured runtime, credentials and launcher
   mkdirSync(other, { recursive: true });
   writeFileSync(join(other, 'auth.json'), 'OTHER_INSTALL');
   writeFileSync(join(f.agent, 'auth.json'), 'CUSTOM_INSTALL');
+  writeFileSync(join(f.agent, '.pion-agent'), 'pion-agent-v1\n');
   mkdirSync(f.dist);
   symlinkSync(join(f.dist, 'bin/pion'), join(f.bin, 'pion'));
   const otherContext = join(f.home, '.pion/dist/node_modules/.bin/context');
@@ -372,4 +377,51 @@ test('ordinary uninstall retains custom credentials', t => {
   writeFileSync(join(f.agent, 'auth.json'), 'KEEP_CONFIG');
   run(f, 'uninstall.sh');
   assert.equal(readFileSync(join(f.agent, 'auth.json'), 'utf8'), 'KEEP_CONFIG');
+});
+
+test('install and purge protect the source checkout and its parents through aliases', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  const parent = join(f.dir, 'code'), checkout = join(parent, 'repo');
+  mkdirSync(checkout, { recursive: true });
+  for (const file of ['install.sh', 'uninstall.sh', 'bin', 'lib', 'templates']) {
+    cpSync(join(root, file), join(checkout, file), { recursive: true });
+  }
+  const alias = join(f.dir, 'alias');
+  symlinkSync(f.dir, alias);
+  writeFileSync(join(checkout, 'note'), 'keep');
+  for (const dest of [checkout, parent, join(alias, 'code/repo'), join(alias, 'code')]) {
+    for (const script of ['install.sh', 'uninstall.sh']) {
+      const result = run(f, join(checkout, script), script === 'install.sh' ? [] : ['--purge'],
+        { ...extra, PION_DIST_DIR: dest }, 1);
+      assert.match(result.stderr, /contain the Pion checkout/);
+      assert.equal(readFileSync(join(checkout, 'note'), 'utf8'), 'keep');
+    }
+  }
+});
+
+test('foreign runtime, backup, staging and purge directories survive along with launcher links', t => {
+  for (const suffix of ['', '.old', '.new', 'config']) {
+    const f = fixture(t), extra = stubInstaller(f);
+    const dir = suffix === 'config' ? f.agent : f.dist + suffix;
+    mkdirSync(dir, { recursive: true });
+    const sentinel = join(dir, suffix === 'config' ? 'settings.json' : '.keep');
+    writeFileSync(sentinel, 'mine');
+    const link = join(f.bin, 'pion'), target = join(f.dist, 'bin/pion');
+    symlinkSync(target, link);
+    if (suffix !== '.new') assert.match(run(f, 'install.sh', [], extra, 1).stderr, /Unrecognized/);
+    assert.match(run(f, 'uninstall.sh', ['--purge'], {}, 1).stderr, /Unrecognized/);
+    assert.equal(readFileSync(sentinel, 'utf8'), 'mine');
+    assert.equal(existsSync(join(dir, '.pion-agent')), false);
+    assert.equal(readlinkSync(link), target);
+  }
+});
+
+test('upgrade recognizes a pre-marker installation and the installed uninstaller can purge it', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  run(f, 'install.sh', [], extra);
+  for (const [dir, marker] of [[f.agent, '.pion-agent'], [f.dist, '.pion-runtime']]) rmSync(join(dir, marker));
+  rmSync(join(f.dist, 'lib/launcher.mjs')); // older releases had a shell-only launcher
+  run(f, 'install.sh', [], extra);
+  run(f, join(f.dist, 'uninstall.sh'), ['--purge']);
+  for (const dir of [f.agent, f.dist]) assert.equal(existsSync(dir), false);
 });
