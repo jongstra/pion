@@ -7,6 +7,7 @@ import { selectedModel } from '../lib/provider-models.mjs';
 import { outputBudget } from '../lib/read-guard.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
 import { providerOptions, subagentHistory } from '../lib/subagent.mjs';
+import { looksLikeAttemptedToolCall, repairMessage } from '../lib/tool-call-repair.mjs';
 
 const read = ['read', 'grep', 'find', 'ls'];
 const work = [...read, 'edit', 'write', 'bash'];
@@ -32,6 +33,7 @@ export default function (pi: ExtensionAPI) {
       const active = pi.getActiveTools(), allowed = mode === 'work' ? work : read;
       const tools = ctx.tools.filter(t => active.includes(t.name) && allowed.includes(t.name))
         .map(({ name, description, parameters }) => ({ name, description, parameters }));
+      const toolNames = tools.map(t => t.name);
       const instructions = projectInstructions(ctx.sessionManager.buildSessionProjection().messages);
       const prompt = [
         `You are a Pion subagent. Complete only the assigned task. Use the available tools as needed. Report paths, changes, checks and blockers in at most ${maxReportChars} characters.`,
@@ -45,7 +47,7 @@ export default function (pi: ExtensionAPI) {
           { role: 'system', content: prompt, toolsAdded: tools, timestamp: Date.now() },
           { role: 'user', content: task, timestamp: Date.now() },
         ];
-        let remaining = maxCalls;
+        let remaining = maxCalls, repaired = false;
         for (let turn = 1; turn <= maxTurns; turn++) {
           signal?.throwIfAborted();
           requireSandbox();
@@ -60,13 +62,19 @@ export default function (pi: ExtensionAPI) {
           const calls = reply.content.filter(c => c.type === 'toolCall');
           if (!calls.length) {
             const answer = reply.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+            if (looksLikeAttemptedToolCall(answer, toolNames)) {
+              if (repaired || turn === maxTurns) return { error: 'Worker returned a tool call as plain text.' };
+              repaired = true;
+              messages.push(reply, { role: 'user', content: repairMessage(), timestamp: Date.now() });
+              continue;
+            }
             if (!answer || reply.stopReason !== 'stop') return { error: 'No final report.' };
             return { answer: answer.length > maxReportChars ? answer.slice(0, maxReportChars) + '\n[Report truncated]' : answer };
           }
           if (turn === maxTurns || calls.length > remaining) break;
           remaining -= calls.length;
           const results: Message[] = [];
-          if (calls.some(call => call.argumentsError || !tools.some(t => t.name === call.name))) return { error: 'Invalid or unavailable tool call.' };
+          if (calls.some(call => call.argumentsError || !toolNames.includes(call.name))) return { error: 'Invalid or unavailable tool call.' };
           const { tokens } = estimateContextTokens([...messages, reply]);
           const budget = outputBudget({ tokens, contextWindow: model.contextWindow }, ctx.ui, calls.length);
           for (const call of calls) {
@@ -84,15 +92,18 @@ export default function (pi: ExtensionAPI) {
         }
         return { error: 'Subagent reached its turn or tool limit.' };
       };
-      const reports = await Promise.allSettled(tasks.map(run));
+      const results = await Promise.allSettled(tasks.map(run));
       signal?.throwIfAborted();
-      const isError = reports.every(result => result.status === 'rejected' || result.value.error);
-      const content = reports.map((result, index) => {
-        const report = result.status === 'fulfilled' ? result.value : { error: 'Subagent request failed.' };
+      const reports = results.map(result => result.status === 'fulfilled' ? result.value : { error: 'Subagent request failed.' });
+      const content = reports.map((report, index) => {
         const caution = mode === 'work' ? ' Check for partial changes before retrying.' : '';
         return text(`Task ${index + 1}: ${report.answer ?? 'Failed. ' + report.error + caution}`);
       });
-      return { content, details: {}, isError };
+      // The read guard preserves this first block even when no details fit.
+      if (reports.length > 1) {
+        content.unshift(text(reports.map((r, i) => `Task ${i + 1} ${r.error ? 'failed' : 'OK'}`).join(', ') + '\n'));
+      }
+      return { content, details: {}, isError: reports.some(r => r.error) };
     },
   });
 }

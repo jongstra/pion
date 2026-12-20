@@ -13,10 +13,10 @@ test("launcher resumes its own restart marker via --session-id", () => {
   const f = fixture();
   const flag = join(f.repo, "stub-writes-marker");
   writeFileSync(flag, "");
-  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "sid-123" });
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "sid-1.2_3" });
   assert.equal(status, 0);
   assert.equal(runs.length, 2, "pi must be relaunched exactly once");
-  assert.match(runs[1], /--session-id sid-123/);
+  assert.match(runs[1], /--session-id sid-1\.2_3/);
   assert.ok(!existsSync(markerPath(f)), "marker must be consumed");
 });
 

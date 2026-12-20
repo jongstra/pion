@@ -112,21 +112,83 @@ test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   assert.deepEqual(labels, ["closed", "restricted", "open"]);
 });
 
-test('/mode confirms widening network access and skips confirmation when narrowing it', async () => {
+test('/mode confirms widening network access and resumes a saved chat without asking when narrowing', async () => {
   const { applyMode, getMode } = await import('../lib/mode.mjs');
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const sessionManager = SessionManager.create(cwd, join(agentDir, 'sessions'));
+  sessionManager.appendMessage({ role: 'user', content: 'saved chat', timestamp: Date.now() });
   for (const [from, to, expected] of [
     ['closed', 'restricted', 1], ['closed', 'open', 1], ['restricted', 'open', 1],
     ['open', 'restricted', 0], ['open', 'closed', 0], ['restricted', 'closed', 0],
   ]) {
     applyMode(cwd, from);
     let asked = 0, restarts = 0;
-    const ctx = { cwd, sessionManager: { getSessionId: () => 'mode-ux' }, shutdown: () => { restarts++; }, ui: {
+    const ctx = { cwd, hasUI: true, sessionManager, shutdown: () => { restarts++; }, ui: {
       notify() {}, setStatus() {}, theme: { fg: (_, text) => text }, confirm: async () => { asked++; return true; },
     } };
     await ext('mode.ts').commands.get('mode').handler(to, ctx);
     assert.equal(asked, expected, `${from} → ${to}`);
     assert.equal(getMode(cwd), to);
     assert.equal(restarts, 1);
+  }
+
+  // /resume can open a saved file even when the launcher started with --no-session.
+  applyMode(cwd, 'restricted');
+  const original = process.argv;
+  const prompts = [];
+  try {
+    process.argv = [...original.slice(0, 2), '--no-session'];
+    await ext('mode.ts').commands.get('mode').handler('closed', { cwd, sessionManager, hasUI: true, ui: {
+      confirm: async (_, msg) => { prompts.push(msg); return false; },
+    } });
+  } finally { process.argv = original; }
+  assert.equal(getMode(cwd), 'restricted');
+  assert.match(prompts[0], /--no-session.*saved.*new chat/is);
+  assert.doesNotMatch(prompts[0], /discard|session resumes/i);
+});
+
+test('/mode asks before discarding an in-memory chat, even when narrowing access', async () => {
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const { applyMode, getMode } = await import('../lib/mode.mjs');
+  const { projectStatePath } = await import('../lib/paths.mjs');
+  const marker = projectStatePath(cwd, 'pion-restart');
+  const mode = ext('mode.ts').commands.get('mode').handler;
+  const empty = SessionManager.inMemory(cwd);
+  empty.appendMessage({ role: 'system', content: 'setup', timestamp: Date.now() });
+  applyMode(cwd, 'restricted');
+  await mode('closed', { cwd, sessionManager: empty, hasUI: true, shutdown() {}, ui: {
+    notify() {}, setStatus() {}, theme: { fg: (_, text) => text }, confirm: assert.fail,
+  } });
+  assert.equal(getMode(cwd), 'closed');
+  for (const [from, to] of [['restricted', 'closed'], ['closed', 'open']]) {
+    rmSync(marker, { force: true });
+    applyMode(cwd, from);
+    const sessionManager = SessionManager.inMemory(cwd);
+    sessionManager.appendMessage({ role: 'user', content: 'unsaved chat', timestamp: Date.now() });
+    const prompts = [], notices = [];
+    let restarts = 0, accept = false;
+    const ctx = { cwd, sessionManager, hasUI: false, shutdown: () => restarts++, ui: {
+      notify: msg => notices.push(msg), setStatus() {}, theme: { fg: (_, text) => text },
+      confirm: async (_, msg) => { prompts.push(msg); return accept; },
+    } };
+    await mode(to, ctx);
+    assert.equal(prompts.length, 0);
+    ctx.hasUI = true;
+    await mode(to, ctx);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /discard.*unsaved/i);
+    if (to === 'open') assert.match(prompts[0], /public internet/);
+    assert.equal(getMode(cwd), from);
+    assert.equal(existsSync(marker), false);
+    assert.equal(restarts, 0);
+    accept = true;
+    await mode(to, ctx);
+    assert.equal(prompts.length, 2);
+    assert.equal(getMode(cwd), to);
+    assert.equal(existsSync(marker), true);
+    assert.equal(restarts, 1);
+    assert.equal(sessionManager.getSessionFile(), undefined);
+    assert.doesNotMatch([...prompts, ...notices].join(' '), /session resumes/i);
   }
 });
 
@@ -370,7 +432,7 @@ test("only tool results share the output budget, fresh on the next turn", async 
   assert.equal(await finish(read), undefined);
 });
 
-test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
+async function workerFixture(t) {
   const { sandboxState } = await import("../lib/sandbox-state.mjs");
   const ready = sandboxState.ready;
   t.after(() => { sandboxState.ready = ready; });
@@ -381,24 +443,29 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   const usage = t.mock.method(result.runtime, "appendUsage", () => {});
   const tool = ext("subagent.ts").tools.get("subagent").definition;
   const calls = ["read", "bash"].map(name => ({ type: "toolCall", name, id: name, arguments: {} }));
-  const replies = [
-    { role: "assistant", stopReason: "toolUse", content: calls, usage: { totalTokens: 20000 } },
-    { stopReason: "length" },
-  ];
-  const file = "x".repeat(14000), requests = [];
+  const file = "x".repeat(14000), requests = [], replies = [];
   const ctx = {
     cwd, model: { contextWindow: 32768, maxTokens: 250000 }, tools: calls,
     sessionManager: { buildSessionProjection: () => ({ messages: [] }) },
     getContextUsage: () => ({ tokens: 32768, contextWindow: 32768 }), ui: { notify() {} },
     modelRegistry: { streamSimple(_model, { messages }, options) {
       requests.push({ messages: messages.slice(), options });
-      return { result: () => ({ ...replies.shift(), timestamp: Date.now() }) };
+      return { result: () => ({ role: "assistant", usage: { totalTokens: 20000 }, ...replies.shift(), timestamp: Date.now() }) };
     } },
     async executeTool(toolName) {
       return { result: { content: [{ type: "text", text: file }] }, isError: toolName === "bash" };
     },
   };
-  const run = signal => tool.execute("outer", { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
+  const run = (signal, tasks) => tool.execute("outer", tasks ? { tasks } : { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
+  return { calls, ctx, file, provider, replies, requests, run, usage };
+}
+
+test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
+  const { calls, file, provider, replies, requests, run, usage } = await workerFixture(t);
+  replies.push(
+    { stopReason: "toolUse", content: calls },
+    { stopReason: "length" },
+  );
   const failed = await run();
   assert.equal(failed.isError, true);
   assert.match(failed.content[0].text, /limit/i);
@@ -413,6 +480,46 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   assert.equal(requests.length, 2);
   replies.push({ stopReason: "error" });
   assert.match((await run()).content[0].text, /Model stopped \(error\).*partial changes/);
+});
+
+test("subagent: retry a textual call once per worker, execute only structured calls", async t => {
+  const { calls, ctx, replies, requests, run, usage } = await workerFixture(t);
+  const execute = t.mock.method(ctx, "executeTool");
+  const answer = text => ({ stopReason: "stop", content: [{ type: "text", text }] });
+  const malformed = answer('<tool_call>{"name":"read","arguments":');
+  const read = { stopReason: "toolUse", content: [calls[0]] };
+  replies.push(malformed, read, answer("Finished"));
+  const fixed = await run();
+  assert.equal(fixed.isError, false);
+  assert.match(fixed.content[0].text, /Finished/);
+  assert.equal(execute.mock.callCount(), 1);
+  assert.equal(usage.mock.callCount(), 3);
+  assert.equal(requests[1].messages.at(-2).content, malformed.content);
+  assert.match(requests[1].messages.at(-1).content, /Re-issue/);
+  replies.push(malformed, malformed);
+  const failed = await run();
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /tool call.*partial changes/i);
+  assert.equal(requests.length, 5);
+  assert.equal(execute.mock.callCount(), 1);
+  replies.push(...Array(11).fill(read), malformed);
+  assert.equal((await run()).isError, true);
+  assert.equal(requests.length, 5 + 12, "repair cannot extend the turn limit");
+});
+
+test("subagent: a long success cannot hide another worker's failure when reports are trimmed", async t => {
+  const { ctx, replies, run } = await workerFixture(t);
+  replies.push({ stopReason: "stop", content: [{ type: "text", text: "x".repeat(7990) }] }, { stopReason: "error" });
+  const batch = await run(undefined, ["Long", "Failed"]);
+  assert.equal(batch.isError, true);
+  const handlers = ext("read-guard.ts").handlers;
+  for (const room of [2000, 20, 0]) {
+    ctx.getContextUsage = () => ({ tokens: 26624 - room, contextWindow: 32768 });
+    await handlers.get("turn_start")[0]({}, ctx);
+    const { message } = await handlers.get("message_end")[0]({ message: { ...batch, role: "toolResult", toolName: "subagent" } }, ctx);
+    assert.match(message.content[0].text, /^Task 1 OK.*Task 2 failed/);
+    if (room === 2000) assert.match(message.content[0].text, /Task 1: xxx.*output trimmed/s);
+  }
 });
 
 test("guard: a session allowance covers one tool only, never a second one", async () => {

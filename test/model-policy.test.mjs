@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enforceModelPolicy, loadModelPolicy } from '../lib/model-policy.mjs';
 import { ModelRuntime } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js';
-import { resolveModelScopeWithDiagnostics, findInitialModel } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-resolver.js';
+import { resolveModelScopeFromModels, resolveModelScopeWithDiagnostics, findInitialModel } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-resolver.js';
 const agent = mkdtempSync(join(tmpdir(), 'pion-model-policy-'));
 process.env.PI_CODING_AGENT_DIR = agent;
 writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { local: { baseUrl: 'http://127.0.0.1:1234/v1' } } }));
@@ -52,6 +52,47 @@ test('request authorization checks readiness and final auth-composed endpoint be
   assert.equal(calls, 2);
 });
 
+test('literal model IDs win over patterns and thinking levels across the picker and requests', async () => {
+  const file = join(agent, 'settings.json'), endpoints = join(agent, 'models.json');
+  const baseUrl = 'http://127.0.0.1:1234/v1';
+  const providers = { local: { baseUrl }, other: { baseUrl: 'http://127.0.0.1:8000/v1' } };
+  const catalog = Object.entries(providers).flatMap(([provider, endpoint]) =>
+    ['instruct1', 'instructm', 'instruct', 'instruct[1m]', 'instruct:high'].map(id => ({ provider, id, ...endpoint })));
+  writeFileSync(endpoints, JSON.stringify({ providers }));
+  try {
+    for (const pattern of [
+      'local/instruct[1m]', 'instruct[1m]', 'local/instruct:high', 'instruct:high',
+      'local/instruct:low', 'local/instruct[1m]:high', 'local/instruct?', '*/instruct*:max',
+    ]) {
+      writeFileSync(file, JSON.stringify({ enabledModels: [pattern] }));
+      class Runtime {
+        getModels() { return catalog; }
+        getAvailableSnapshot() { return this.available; }
+        async getAvailable() { return this.available; }
+        getModel(provider, id) { return catalog.find(m => m.id === id && m.provider === provider); }
+        async prepareRequest(model) { return { model }; }
+      }
+      enforceModelPolicy(Runtime, loadModelPolicy(), () => {});
+      const runtime = new Runtime();
+      const expected = resolveModelScopeFromModels([pattern], catalog).scopedModels.map(s => s.model);
+      assert.deepEqual(runtime.getModels(), expected, pattern);
+      // An availability check may see only a subset. That must never reinterpret the pattern.
+      runtime.available = catalog.filter(m => !expected.includes(m));
+      assert.deepEqual(runtime.getAvailableSnapshot(), []);
+      assert.deepEqual(await runtime.getAvailable('local'), []);
+      for (const model of catalog) {
+        const allowed = expected.includes(model);
+        assert.equal(runtime.getModel(model.provider, model.id), allowed ? model : undefined, pattern);
+        if (allowed) assert.equal((await runtime.prepareRequest({ ...model })).model.id, model.id);
+        else await assert.rejects(() => runtime.prepareRequest(model), /not approved/);
+      }
+    }
+  } finally {
+    writeFileSync(endpoints, JSON.stringify({ providers: { local: { baseUrl } } }));
+    writeFileSync(file, JSON.stringify({ enabledModels: ['local/**'] }));
+  }
+});
+
 test('both actual stream entry points enforce policy before any provider transport', async () => {
   const runtime = await ModelRuntime.create({ authPath: join(agent, 'auth.json'), modelsPath: null, allowModelNetwork: false });
   const foreign = runtime.models.getModels('google')[0];
@@ -74,11 +115,26 @@ test('both actual stream entry points enforce policy before any provider transpo
 // its model after the first one.
 test('a model id that borrows the name of another provider is not approved', () => {
   const path = join(agent, 'models.json'), settings = join(agent, 'settings.json');
-  writeFileSync(path, JSON.stringify({ providers: { org: { baseUrl: 'http://127.0.0.1:1/v1' }, lab: { baseUrl: 'http://127.0.0.1:2/v1' } } }));
+  const org = 'http://127.0.0.1:1/v1', lab = 'http://127.0.0.1:2/v1';
+  writeFileSync(path, JSON.stringify({ providers: {
+    org: { baseUrl: org }, lab: { baseUrl: lab }, 'org[1m]': { baseUrl: org },
+    team: { baseUrl: lab }, 'team/org': { baseUrl: org },
+  } }));
   try {
-    writeFileSync(settings, JSON.stringify({ enabledModels: ['org/**', 'google/gemma-*', 'tiny', 'ORG/x:high'] }));
-    const check = loadModelPolicy();
-    const org = 'http://127.0.0.1:1/v1', lab = 'http://127.0.0.1:2/v1';
+    const team = { provider: 'team', id: 'org/x', baseUrl: lab };
+    const nested = { provider: 'team/org', id: 'other', baseUrl: org };
+    const catalog = [team, nested, { provider: 'org', id: 'big', baseUrl: org },
+      ...['org/x', 'org[1m]/x', 'team/org/x'].map(id => ({ provider: 'lab', id, baseUrl: lab }))];
+    const policy = (...enabledModels) => {
+      writeFileSync(settings, JSON.stringify({ enabledModels }));
+      return loadModelPolicy()(catalog);
+    };
+    for (const pattern of [' org/x ', 'ORG[1m]/x', 'team/org/x', 'org/bi']) {
+      assert.deepEqual(catalog.filter(policy(pattern)), [], pattern);
+    }
+    assert.deepEqual(catalog.filter(policy('team/**')), [team]);
+    assert.deepEqual(catalog.filter(policy('team/org/**')), [nested]);
+    const check = policy('org/**', 'google/gemma-*', 'tiny', 'ORG/x:high');
     assert.equal(check({ provider: 'org', id: 'big', baseUrl: org }), true);
     assert.equal(check({ provider: 'org', id: 'vendor/big', baseUrl: org }), true);
     for (const id of ['org/big', 'org/vendor/big', 'ORG/big', 'Org/x']) assert.equal(check({ provider: 'lab', id, baseUrl: lab }), false, `lab/${id}`);
@@ -88,15 +144,13 @@ test('a model id that borrows the name of another provider is not approved', () 
     assert.equal(check({ provider: 'lab', id: 'google/gemma-4-12b', baseUrl: lab }), true);
     assert.equal(check({ provider: 'org', id: 'google/gemma-4-12b', baseUrl: org }), true);
     // A pattern that covers several of our providers is not about bare ids either.
-    writeFileSync(settings, JSON.stringify({ enabledModels: ['o*/**', '{org,other}/x'] }));
-    assert.equal(loadModelPolicy()({ provider: 'lab', id: 'org/big', baseUrl: lab }), false, 'o*/** names org');
-    assert.equal(loadModelPolicy()({ provider: 'lab', id: 'org/x', baseUrl: lab }), false, '{org,other}/x names org');
-    assert.equal(loadModelPolicy()({ provider: 'org', id: 'big', baseUrl: org }), true);
+    const match = policy('o*/**', '{org,other}/x');
+    assert.equal(match({ provider: 'lab', id: 'org/big', baseUrl: lab }), false, 'o*/** names org');
+    assert.equal(match({ provider: 'lab', id: 'org/x', baseUrl: lab }), false, '{org,other}/x names org');
+    assert.equal(match({ provider: 'org', id: 'big', baseUrl: org }), true);
     // A pattern for every provider stays one.
-    writeFileSync(settings, JSON.stringify({ enabledModels: ['**'] }));
-    assert.equal(loadModelPolicy()({ provider: 'lab', id: 'org/big', baseUrl: lab }), true);
-    writeFileSync(settings, JSON.stringify({ enabledModels: ['lab/org/**'] }));
-    assert.equal(loadModelPolicy()({ provider: 'lab', id: 'org/big', baseUrl: lab }), true, 'named with its own provider');
+    assert.equal(policy('**')({ provider: 'lab', id: 'org/big', baseUrl: lab }), true);
+    assert.equal(policy('lab/org/**')({ provider: 'lab', id: 'org/big', baseUrl: lab }), true, 'named with its own provider');
   } finally {
     writeFileSync(path, JSON.stringify({ providers: { local: { baseUrl: 'http://127.0.0.1:1234/v1' } } }));
     writeFileSync(settings, JSON.stringify({ enabledModels: ['local/**'] }));

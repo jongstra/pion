@@ -32,6 +32,7 @@ writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
 let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
+let alternatives = [];
 let respond = () => 'PION_SMOKE_OK';
 const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
@@ -39,7 +40,7 @@ const server = createServer((req, res) => {
   req.on('data', chunk => { body += chunk; });
   if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ data: [model] }));
+    res.end(JSON.stringify({ data: [model, ...alternatives] }));
   } else if (req.url === '/v1/chat/completions') {
     req.on('end', () => {
       requests++;
@@ -101,6 +102,16 @@ try {
   // Check the tool list in the prompt itself, separate from the callable schema.
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);
+
+  alternatives = ['instruct', 'instruct1', 'instructm'].map(id => ({ id }));
+  for (const id of ['instruct[1m]', 'instruct:high']) {
+    model = { id };
+    const literal = await launch({ ...settings, defaultModel: id, enabledModels: ['audit/' + id] });
+    assert.equal(literal.code, 0, literal.output);
+    assert.equal(literal.sent, 1, literal.output);
+    assert.equal(JSON.parse(lastRequest).model, id);
+  }
+  alternatives = [];
 
   // With only one turn there is nothing to compact. A length stop below the
   // configured ceiling must still deliver partial text and fail the script.
@@ -253,9 +264,27 @@ try {
   assert.ok(!existsSync(join(repo, 'forbidden')));
   assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: Failed.*Task 3: Failed/s);
 
+  // The transport drops isError. Check what actually reaches the parent.
+  model = { id: 'fixture', context_length: 32768 };
+  promptTokens = 24619;
+  let attempts = 0;
+  respond = request => {
+    const last = request.messages.at(-1);
+    if (names(request).includes('subagent')) return last.role === 'tool'
+      ? 'DONE' : [call('subagent', { tasks: ['Long report', 'Malformed call'] })];
+    if (last.content === 'Long report') return 'x'.repeat(7990);
+    attempts++;
+    return '<tool_call>{"name":"read","arguments":';
+  };
+  const mixed = await launch({ ...settings, compaction: { enabled: false } });
+  assert.equal(mixed.code, 0, mixed.output);
+  assert.equal(attempts, 2);
+  const parent = JSON.parse(lastRequest);
+  assert.match(parent.messages.at(-1).content, /^Task 1 OK, Task 2 failed.*Task 1: xxx.*output trimmed/s);
+  assert.ok(parent.max_completion_tokens >= 2048);
+
   // With 20,000 tokens used, both agents should have 6,624 tokens for
   // tool results and 2,048 for their next reply, even without compaction.
-  model = { id: 'fixture', context_length: 32768 };
   promptTokens = 19995; // plus the fixture's five output tokens
   writeFileSync(join(repo, 'large.txt'), 'x'.repeat(14000));
   // The two reads would exhaust the budget. The model still needs the failure status.

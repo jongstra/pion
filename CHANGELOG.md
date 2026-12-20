@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Models.** Exact model IDs such as `instruct[1m]` and `instruct:high`
+  take priority over patterns and thinking levels. LM Studio starts only
+  on its own local endpoint. Set `PION_LMS_PROVIDER` if you renamed it.
+- **Sessions.** With `--no-session`, `/mode` asks before restarting and
+  discarding a conversation.
+- **Subagents.** Parallel reports show each task's status before the details.
+  Workers retry a tool call returned as plain text once within the turn limit.
 - **Safer installs and removals.** The installer protects unrelated launchers,
   recovers an interrupted runtime swap and rolls back failed activation.
   The uninstaller handles help without deleting files and refuses extra

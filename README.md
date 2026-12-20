@@ -135,8 +135,8 @@ Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
    Loading**. LM Studio then loads the model automatically when Pion asks for
    it, so you don't have to load it by hand.
 4. **Start the server**: in **Model Server**, switch the server on (status
-   *Running*). If you have LM Studio's `lms` command, `pion` starts the server
-   for you.
+   *Running*). If you have LM Studio's `lms` command, `pion` starts the local
+   server for the `lmstudio` provider automatically.
 
 New installs default to `sharp-spark-x2.6-4b`. Updates keep your saved choice.
 If it's unavailable, Pion warns you and names the model it picked for this
@@ -191,7 +191,8 @@ remembers its own mode:
 | `open` | any public host | yes, plus page fetching |
 
 Switch with `/mode restricted` (or `closed` / `open`). Pion restarts in a
-couple of seconds and continues the same conversation. The sandbox and
+couple of seconds and resumes saved chats. With `--no-session`, Pion asks
+before restarting and discarding an unsaved conversation. The sandbox and
 secret-file protection stay on in every mode. When the agent needs something
 outside the rules, Pion asks you first.
 

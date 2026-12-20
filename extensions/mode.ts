@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { parseArgs, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { audit } from "../lib/audit.mjs";
 import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
 
@@ -85,26 +85,39 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(`Already in ${current} mode`, "info");
         return;
       }
-      // Confirm when opening the network up (closed suspends domain exceptions).
+      // A session id alone cannot restore an in-memory conversation.
+      const saved = !!ctx.sessionManager.getSessionFile();
+      // Include other branches, but ignore setup entries like the system prompt.
+      const dropsChat = !saved && ctx.sessionManager.getEntries().some(entry =>
+        entry.type === "message" && entry.message.role !== "system");
+      // /resume can open a saved file, but the launcher still keeps --no-session.
+      const noSession = parseArgs(process.argv.slice(2)).noSession;
+      const restart = saved && !noSession ? "Pion will try to resume your saved chat." : "A new chat starts.";
+      const warnings = [];
       if (target === "restricted" && current === "closed") {
-        const ok = await ctx.ui.confirm(
-          "Switch this repo to restricted mode?",
+        warnings.push(
           "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +
             "dev/data domains (GitHub, GitLab, PyPI, Hugging Face, Google Drive, …).\n" +
-            "Saved domain exceptions also apply. New domains require permission.\n" +
-            "Quick pi restart; your session resumes. Persists for this repo.",
+            "Saved domain exceptions also apply. New domains require permission.",
         );
-        if (!ok) return;
       } else if (target === "open") {
-        const ok = await ctx.ui.confirm(
-          "Switch this repo to OPEN mode?",
+        warnings.push(
           "The agent can reach the public internet. An injected page could trick it\n" +
             "into sending project data to another site. Private hosts still need\n" +
             "explicit permission. Denials and secret guards stay active.\n" +
-            "Quick pi restart; your session resumes. Persists for this repo until\n" +
-            "you run /mode closed or /mode restricted.",
+            "Run /mode closed or /mode restricted to limit access again.",
         );
-        if (!ok) return;
+      }
+      if (dropsChat) warnings.push("Restarting will discard this unsaved conversation.");
+      if (saved && noSession) warnings.push("With --no-session, this saved chat won't reopen automatically.");
+      if (warnings.length) {
+        if (!ctx.hasUI) {
+          ctx.ui.notify("Mode unchanged. Switching requires confirmation.\n" + warnings.join("\n"), "warning");
+          return;
+        }
+        warnings.push(`This setting persists for this repo. Pion will restart. ${restart}`);
+        const label = target === "open" ? "OPEN" : target;
+        if (!await ctx.ui.confirm(`Switch this repo to ${label} mode?`, warnings.join("\n"))) return;
       }
 
       applyModeReporting(ctx, target);
@@ -119,7 +132,7 @@ export default function (pi: ExtensionAPI) {
             ? "loading web search"
             : "unloading web search";
       ctx.ui.notify(
-        `Pion mode → ${target}. Restarting pi (${searchNote}); the session resumes automatically…`,
+        `Pion mode → ${target}. Restarting pi (${searchNote}). ${restart}`,
         "info",
       );
       // Pass the session id so the launcher resumes THIS session (or starts

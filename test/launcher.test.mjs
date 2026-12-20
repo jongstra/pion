@@ -19,6 +19,28 @@ const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 /** @param {string} file */
 const mode = (file) => statSync(file).mode & 0o777;
 
+test("LM Studio only starts for its own loopback endpoint, regardless of provider order", () => {
+  const f = fixture();
+  mkdirSync(f.agentHome);
+  const log = join(f.repo, 'lms.log');
+  writeFileSync(join(f.pkg, 'lms'), '#!/bin/sh\necho "$*" >> "$LMS_LOG"\n', { mode: 0o700 });
+  const starts = (/** @type {Record<string, object>} */ providers, provider = '', enabled = '1') => {
+    writeFileSync(log, '');
+    writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers }));
+    const result = runLauncher(f, { PATH: f.pkg + ':' + process.env.PATH, LMS_LOG: log,
+      PION_AUTOSTART_LMS: enabled, PION_LMS_PROVIDER: provider });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(log, 'utf8').trim();
+  };
+  const omlx = { baseUrl: 'http://127.0.0.1:8000/v1' }, lmstudio = { baseUrl: 'http://localhost:4321/v1' };
+  assert.equal(starts({ omlx, lmstudio }), 'server start --port 4321');
+  assert.equal(starts({ lmstudio, omlx }), 'server start --port 4321');
+  assert.equal(starts({ omlx }), '');
+  assert.equal(starts({ omlx, custom: lmstudio }, 'custom'), 'server start --port 4321');
+  assert.equal(starts({ lmstudio }, '', '0'), '');
+  assert.equal(starts({ lmstudio: { baseUrl: 'https://models.example/v1' } }), '');
+});
+
 test("first launch seeds the config home; later launches never overwrite it", () => {
   const f = fixture();
   assert.equal(runLauncher(f).status, 0);

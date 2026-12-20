@@ -294,10 +294,11 @@ uses what the server offers. Unlike plain pi, you do **not** list models.
   stay unavailable.
 - Add, rename or delete providers freely. `pion --list-models` shows what each
   one serves.
-- With LM Studio's `lms` command installed, the launcher starts its server
-  when an endpoint is on `localhost` (switch that off with
-  `PION_AUTOSTART_LMS=0`). It does not load a model: load one in LM Studio, or
-  turn on its just-in-time loading.
+- With LM Studio's `lms` command installed, Pion starts the server on the
+  `lmstudio` provider's port if its host is `localhost` or `127.0.0.1`.
+  If you renamed that provider, set `PION_LMS_PROVIDER` to its new name.
+  Set `PION_AUTOSTART_LMS=0` to disable startup. Load a model in LM Studio
+  or turn on just-in-time loading.
 
 **Configure local or organization-internal endpoints only.** Everything the
 agent works with (prompts, file contents, diffs) goes to the endpoint that
@@ -398,9 +399,10 @@ the warning goes to standard error so it stays out of the reply. Use
   as `pion --list-models` shows it. For LM Studio that is the model's **API
   Model Identifier** (in its server panel, or `lms ps`). The server must
   be running with the model loaded or available on demand.
-- **`enabledModels`** lists, as patterns, the models sessions may use. A
-  pattern is matched without regard to case against `provider/id` and against
-  the bare id. A pattern that begins with one of your providers (`org/**`)
+- **`enabledModels`** lists the models sessions may use. Pion checks for an
+  exact ID before treating brackets as a wildcard or a suffix such as
+  `:high` as a thinking level. Matching ignores case and accepts both
+  `provider/id` and the bare ID. A pattern that begins with one of your providers (`org/**`)
   is about that provider only: a model that another endpoint calls `org/x`
   is not covered by it. Write `provider/**`, not `provider/*`: a single `*` stops at a
   `/`, so `lmstudio/*` leaves out ids such as `lmstudio/google/gemma-4-12b`,
@@ -447,9 +449,11 @@ own mode; the default is `closed`.
 
 - **`/mode`** shows the mode; **`/mode closed|restricted|open`** switches.
   Widening asks for confirmation, with a stronger warning for `open`.
-  Narrowing does not ask.
-- **Switching restarts pi** and resumes the same conversation; it takes a
-  couple of seconds. A session without messages starts fresh.
+- **Switching restarts pi** and resumes saved conversations. A session
+  without messages starts fresh. With `--no-session`, Pion asks before
+  discarding a conversation, even when narrowing access. Cancelling keeps
+  the chat and current mode unchanged. If you used `/resume` after launching
+  with `--no-session`, the chat stays on disk and a restart starts a new chat.
 - **A policy file can forbid open mode** with `{"allowOpenMode": false}` (see
   [Policy files](#policy-files)). The project then stays in restricted mode.
 - **The curated set** is `openModeExtraDomains` in `org-config.json`: edit it
@@ -1040,8 +1044,11 @@ there if you cancel or the task fails.
 Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
 main agent, reduced to fit its own remaining context. The parent receives
 up to 8,000 characters of each final report. Each worker can make up to
-12 model requests and 32 tool calls. These count towards usage, and a local
-model server may queue parallel requests. Start with
+12 model requests and 32 tool calls. If the server returns a tool call as
+plain text, the worker can retry once within that limit. Pion never runs the
+text as a command. For parallel tasks, the parent sees each task's status
+even when the reports are trimmed. These requests count towards usage,
+and a local model server may queue them. Start with
 `pion --exclude-tools subagent` to disable delegation.
 
 ## Offline documentation lookup
