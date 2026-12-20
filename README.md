@@ -118,6 +118,8 @@ protecting newly created files.
 
 ## Project
 
+Built by [Thomas Jongstra](https://mindmatter.nl/about/) · [Pion website](https://mindmatter.nl/pion/)
+
 Pion is independent of the pi developers. See the [developer guide](docs/developing.md)
 and [third-party notices](NOTICE). Pion uses the [Apache License 2.0](LICENSE).
 Please [report security issues privately](SECURITY.md).
