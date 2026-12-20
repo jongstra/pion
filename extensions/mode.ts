@@ -1,14 +1,11 @@
 import { parseArgs, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { audit } from "../lib/audit.mjs";
-import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart, searchEnabled } from "../lib/mode.mjs";
+import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, searchEnabled } from "../lib/mode.mjs";
 
-// Web tools (extensions/web.ts) is loaded by the LAUNCHER, not here: lib/launcher.mjs
-// starts pi with --no-extensions and passes -e flags for Pion plus — in
-// restricted and open modes (not closed) — the bundled websearch package. A
-// running pi cannot change its -e set, so switching mode writes
-// a restart marker and shuts pi down; the launcher recomputes the set and
-// resumes the exact session with --session-id <id> (--continue only as
-// fallback when the marker has no id).
+// Changing the web tool set requires a new pi process. Only this launcher
+// receives the restart request, even after /resume switches projects.
 
 type Mode = "closed" | "restricted" | "open";
 
@@ -86,7 +83,8 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       // A session id alone cannot restore an in-memory conversation.
-      const saved = !!ctx.sessionManager.getSessionFile();
+      const file = ctx.sessionManager.getSessionFile();
+      const saved = file && existsSync(file) ? resolve(file) : undefined;
       // Include other branches, but ignore setup entries like the system prompt.
       const dropsChat = !saved && ctx.sessionManager.getEntries().some(entry =>
         entry.type === "message" && entry.message.role !== "system");
@@ -135,9 +133,8 @@ export default function (pi: ExtensionAPI) {
         `Pion mode → ${target}. Restarting pi (${searchNote}). ${restart}`,
         "info",
       );
-      // Pass the session id so the launcher resumes THIS session (or starts
-      // fresh if it was never persisted) — never some older session.
-      requestRestart(ctx.cwd, ctx.sessionManager.getSessionId());
+      process.send?.({ type: "pion:restart", cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
+        sessionFile: noSession ? undefined : saved });
       ctx.shutdown();
     },
   });

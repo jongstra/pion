@@ -151,7 +151,6 @@ test("pi starts with Pion's config, vendored tools and mandatory preload", () =>
   assert.ok(env.NODE_OPTIONS.includes(`--import=${pathToFileURL(join(f.pkg, "lib", "runtime.mjs")).href}`));
   assert.ok(env.NODE_OPTIONS.includes("--max-old-space-size=512"), "the user's own Node options are kept");
   assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
-  assert.match(env.PION_LAUNCHER_PID, /^\d+$/);
 });
 
 test("pi's update check can be switched back on with an empty value", () => {
@@ -167,7 +166,7 @@ test("pi's update check can be switched back on with an empty value", () => {
 // start pi outside this launcher, so NODE_OPTIONS would not carry the
 // lib/runtime.mjs preload: no model authorization, no terminal output filter,
 // no refusal of an @file link out of the project, no block on /share and
-// /bug, no pinned session folder and no restart marker. The extensions and
+// /bug, no pinned session folder and no restart channel. The extensions and
 // the OS sandbox would still load, so the loss is the preload layer, not all
 // of it -- but a repository-adjacent path around Pion's own rules is exactly
 // what Pion exists to prevent, so the token does not reach pi. pi already

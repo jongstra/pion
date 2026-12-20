@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isContextOverflow } from "@earendil-works/pi-ai";
 import { shown } from "../lib/display.mjs";
 import { providerState } from "../lib/provider-state.mjs";
 import { readJson } from "../lib/settings.mjs";
@@ -83,7 +84,11 @@ async function discoverModels(baseUrl: string, key: string | undefined) {
     nativeUrl ? fetchModels(nativeUrl, key) : null,
   ]);
   // The optional metadata route must not hide the primary discovery outcome.
-  return { ...v1, models: mergeModelLimits(v1.models, native?.models ?? []) };
+  const models = mergeModelLimits(v1.models, native?.models ?? []);
+  if (v1.models.length && !models.length) return {
+    models, status: 'no chat models returned', action: 'Load a chat model on this server, then restart Pion.',
+  };
+  return { ...v1, models };
 }
 
 function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel>>,
@@ -96,17 +101,17 @@ function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel
 }
 
 export default async function (pi: ExtensionAPI) {
-  // pi 1.10 omits a truncated reply before trying to compact and retry.
+  // pi 1.10 omits length stops and context errors before a recovery attempt.
   // When there is nothing to compact, print mode sees no reply and exits 0.
   // Only restore an omission still at the end after all retries. Keep the
-  // original length stop so pi prints the partial text and exits with an error.
+  // original stop reason so pi reports the failure and exits nonzero.
   pi.on("agent_before_settle", ({ context, entries }, { mode }) => {
     if (mode !== "print") return;
     const edit = context.contextEntries.at(-1)?.sourceEntry;
     if (edit?.type !== "context_edit" || edit.replacement !== null) return;
     const reply = context.contextEntries.at(-2)?.sourceEntry;
-    if (reply?.type !== "message" || reply.id !== edit.targetId ||
-        reply.message.role !== "assistant" || reply.message.stopReason !== "length") return;
+    if (reply?.type !== "message" || reply.id !== edit.targetId || reply.message.role !== "assistant") return;
+    if (reply.message.stopReason !== "length" && !isContextOverflow(reply.message)) return;
     const content = reply.message.content.filter(block => block.type === "text");
     return { entries: [...entries, { type: "context_edit", targetId: reply.id, replacement: { content } }] };
   });

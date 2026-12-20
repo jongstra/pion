@@ -1,4 +1,4 @@
-// restartArgIndices must agree with the pinned pi parser: on resume, every
+// restartArgs must agree with the pinned pi parser: on resume, every
 // option the user passed survives unchanged, while session selectors and the
 // initial prompt (messages + @files) are gone. Comparing against the real
 // parseArgs catches a pi bump that adds or changes a value-taking flag.
@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { restartArgIndices } from "../lib/restart-args.mjs";
+import { restartArgs } from "../lib/restart-args.mjs";
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { parseArgs } = await import(
@@ -14,8 +14,6 @@ const { parseArgs } = await import(
 );
 
 const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
-/** @param {string[]} argv */
-const filtered = (argv) => restartArgIndices(argv).map((i) => argv[i]);
 /** @param {{ unknownFlags: Map<string, unknown> } & Record<string, unknown>} parsed */
 function withoutPrompt(parsed) {
   /** @type {Record<string, unknown>} */
@@ -52,7 +50,7 @@ const CASES = [
 
 for (const argv of CASES) {
   test(`restart args: ${JSON.stringify(argv)}`, () => {
-    const kept = filtered(argv);
+    const kept = restartArgs(argv);
     const after = parseArgs(kept);
     assert.deepEqual(withoutPrompt(after), withoutPrompt(parseArgs(argv)), "options must survive unchanged");
     assert.deepEqual(after.messages, [], "no initial message on resume");
@@ -60,3 +58,12 @@ for (const argv of CASES) {
     for (const key of SESSION_KEYS) assert.equal(after[key], undefined, `${key} must be dropped`);
   });
 }
+
+test('cross-project restart preserves the origin of path options and leaves package references alone', () => {
+  const values = ['--model', 'alpha', '-e', 'npm:extra', '--theme', '~/night', '--prompt-template', '/fixed'];
+  assert.deepEqual(restartArgs(['--skill', './my skill', '--session-dir', 'out', ...values], '/original'),
+    ['--skill', '/original/my skill', '--session-dir', '/original/out', ...values]);
+  const prompt = ['--system-prompt', 'Explain your changes.'];
+  assert.deepEqual(restartArgs(['--agent-dir', './profile', '--append-system-prompt', './README.md', ...prompt], CHECKOUT),
+    ['--agent-dir', join(CHECKOUT, 'profile'), '--append-system-prompt', join(CHECKOUT, 'README.md'), ...prompt]);
+});

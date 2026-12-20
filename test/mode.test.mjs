@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
-import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice, requestRestart } from "../lib/mode.mjs";
+import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { projectStatePath } from "../lib/paths.mjs";
 import { writeJson } from "../lib/settings.mjs";
@@ -112,27 +112,6 @@ test("applyMode repairs damaged deny lists on reconcile", () => {
   assert.ok(readPi(cwd, "sandbox.json").filesystem.denyWrite.includes(".env"));
 });
 
-test("requestRestart writes the session id and owning launcher pid into the marker", () => {
-  const cwd = repo();
-  process.env.PION_LAUNCHER_PID = "12345";
-  try {
-    requestRestart(cwd, "0199c3a7-1111-2222-3333-444455556666");
-  } finally {
-    delete process.env.PION_LAUNCHER_PID;
-  }
-  assert.ok(existsSync(projectStatePath(cwd, "pion-restart")));
-  assert.equal(
-    readFileSync(projectStatePath(cwd, "pion-restart"), "utf8"),
-    "0199c3a7-1111-2222-3333-444455556666\n12345\n",
-  );
-});
-
-test("requestRestart outside a pion launcher writes an unowned marker", () => {
-  const cwd = repo();
-  requestRestart(cwd);
-  assert.equal(readFileSync(projectStatePath(cwd, "pion-restart"), "utf8"), "\n\n");
-});
-
 // A corrupt saved sandbox.json is indistinguishable from an absent one to
 // readJson, so applyMode rewrites it from scratch and the user's own entries
 // vanish. Materializing a valid profile is the right self-heal — doing it
@@ -197,6 +176,5 @@ test("two checkouts with the same folder name keep separate state", () => {
 test("Pion creates nothing inside the project", () => {
   const cwd = repo();
   applyMode(cwd, "restricted", org);
-  requestRestart(cwd, "sid-1");
   assert.deepEqual(readdirSync(cwd), []);
 });

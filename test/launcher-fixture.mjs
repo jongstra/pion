@@ -11,8 +11,7 @@ export const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const LAUNCHER = join(CHECKOUT, "bin", "pion");
 
 // The stub logs its argv to $PI_LOG and can, on request:
-//   PI_STUB_FLAG     write a restart marker once, the way extensions/mode.ts
-//                    would (inheriting $PION_LAUNCHER_PID)
+//   PI_STUB_FLAG     request one restart from the parent launcher
 //   PI_STUB_ENV      dump the environment it was started with, as JSON
 //   PI_STUB_EXIT     exit with this code
 //   PI_STUB_WAIT     stay alive until SIGINT, then exit 7 (pi owns Ctrl+C)
@@ -20,12 +19,13 @@ const STUB = `const fs = require("node:fs");
 fs.appendFileSync(process.env.PI_LOG, process.argv.slice(2).join(" ") + "\\n");
 if (process.env.PI_STUB_ENV) fs.writeFileSync(process.env.PI_STUB_ENV, JSON.stringify(process.env));
 const flag = process.env.PI_STUB_FLAG;
-const marker = process.env.PI_STUB_MARKER;
-if (flag && fs.existsSync(flag) && !fs.existsSync(marker)) {
+if (flag && fs.existsSync(flag)) {
   fs.rmSync(flag);
-  fs.mkdirSync(require("node:path").dirname(marker), { recursive: true });
-  fs.writeFileSync(marker, process.env.PI_STUB_SESSION + "\\n" + (process.env.PI_STUB_OWNER || process.env.PION_LAUNCHER_PID) + "\\n");
-}
+  if (process.env.PI_STUB_OWNER) {
+    fs.writeFileSync(process.env.PI_STUB_MARKER, "foreign-session\\n" + process.env.PI_STUB_OWNER + "\\n");
+  } else process.send({ type: "pion:restart", cwd: process.env.PI_STUB_CWD || process.cwd(),
+    sessionId: process.env.PI_STUB_SESSION, sessionFile: process.env.PI_STUB_FILE });
+} else if (process.env.PI_STUB_LOG_CWD) fs.writeFileSync(process.env.PI_STUB_LOG_CWD, process.cwd());
 if (process.env.PI_STUB_WAIT) {
   process.on("SIGINT", () => { fs.appendFileSync(process.env.PI_LOG, "stub got SIGINT\\n"); process.exit(7); });
   setInterval(() => {}, 1000);
@@ -52,7 +52,7 @@ export function fixture() {
   return { pkg, repo, log, agentHome: join(pkg, "agent-home") };
 }
 
-// The restart marker, like the mode, lives in Pion's config folder.
+// The shared marker used by older launchers must never trigger a restart.
 /** @param {ReturnType<typeof fixture>} f */
 export function markerPath(f) {
   const file = projectStatePath(f.repo, "pion-restart", f.agentHome);

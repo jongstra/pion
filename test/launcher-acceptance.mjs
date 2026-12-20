@@ -33,6 +33,7 @@ let far = '';
 let requests = 0, lastRequest = '';
 let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let alternatives = [];
+let overflow = false;
 let respond = () => 'PION_SMOKE_OK';
 const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
@@ -41,14 +42,19 @@ const server = createServer((req, res) => {
   if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [model, ...alternatives] }));
+  } else if (req.url === '/api/v0/models' && model.id === 'vectors') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ data: [{ id: 'vectors', type: 'embeddings' }, { id: 'fixture', type: 'llm' }] }));
   } else if (req.url === '/v1/chat/completions') {
     req.on('end', () => {
       requests++;
       lastRequest = body;
       const request = JSON.parse(body);
-      if (request.max_completion_tokens > model.top_provider?.max_completion_tokens) {
+      if (overflow || request.max_completion_tokens > model.top_provider?.max_completion_tokens) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: 'Output limit exceeded' } }));
+        const message = overflow ? "Input length (4200) exceeds model's maximum context length (4096)" : 'Output limit exceeded';
+        overflow = false;
+        res.end(JSON.stringify({ error: { message } }));
         return;
       }
       const answer = respond(request);
@@ -103,6 +109,12 @@ try {
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);
 
+  model = { id: 'vectors' };
+  alternatives = [{ id: 'fixture' }];
+  const fallback = await launch({ ...settings, defaultModel: 'missing' });
+  assert.equal(fallback.code, 0, fallback.output);
+  assert.equal(fallback.sent, 1);
+  assert.equal(JSON.parse(lastRequest).model, 'fixture');
   alternatives = ['instruct', 'instruct1', 'instructm'].map(id => ({ id }));
   for (const id of ['instruct[1m]', 'instruct:high']) {
     model = { id };
@@ -123,6 +135,21 @@ try {
   assert.equal(partial.stdout.trim(), 'PION_SMOKE_OK');
   assert.match(partial.stderr, /truncated/i);
   truncate = false;
+  overflow = true;
+  const tooLong = await launch(settings);
+  assert.equal(tooLong.code, 1, tooLong.output);
+  assert.equal(tooLong.sent, 1);
+  assert.equal(tooLong.stdout, '');
+  assert.match(tooLong.stderr, /maximum context length/);
+  overflow = true;
+  let replies = 0;
+  respond = () => ++replies === 1 ? 'Fixture summary' : 'RETRY_OK';
+  const recovered = await launch({ ...settings, compaction: { keepRecentTokens: 1 } });
+  assert.equal(recovered.code, 0, recovered.output);
+  assert.equal(recovered.sent, 3, recovered.output);
+  assert.equal(recovered.stdout.trim(), 'RETRY_OK');
+  assert.doesNotMatch(recovered.stderr, /maximum context length/);
+  respond = () => 'PION_SMOKE_OK';
 
   // A large context does not mean the server accepts an equally large reply.
   model = { id: 'fixture', context_length: 262144, top_provider: { max_completion_tokens: 65536 } };

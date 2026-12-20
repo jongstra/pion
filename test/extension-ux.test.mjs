@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { copyFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { noLocalServer } from "./home-fixture.mjs";
 
@@ -112,10 +112,14 @@ test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   assert.deepEqual(labels, ["closed", "restricted", "open"]);
 });
 
-test('/mode confirms widening network access and resumes a saved chat without asking when narrowing', async () => {
+test('/mode confirms widening network access and resumes a saved chat without asking when narrowing', async t => {
+  const send = process.send;
+  t.after(() => { process.send = send; });
+  let request;
+  process.send = message => { request = message; };
   const { applyMode, getMode } = await import('../lib/mode.mjs');
   const { SessionManager } = await piImport('dist/core/session-manager.js');
-  const sessionManager = SessionManager.create(cwd, join(agentDir, 'sessions'));
+  const sessionManager = SessionManager.create(cwd, relative(process.cwd(), join(agentDir, 'sessions')));
   sessionManager.appendMessage({ role: 'user', content: 'saved chat', timestamp: Date.now() });
   for (const [from, to, expected] of [
     ['closed', 'restricted', 1], ['closed', 'open', 1], ['restricted', 'open', 1],
@@ -127,6 +131,7 @@ test('/mode confirms widening network access and resumes a saved chat without as
       notify() {}, setStatus() {}, theme: { fg: (_, text) => text }, confirm: async () => { asked++; return true; },
     } };
     await ext('mode.ts').commands.get('mode').handler(to, ctx);
+    assert.equal(request.sessionFile, resolve(sessionManager.getSessionFile()));
     assert.equal(asked, expected, `${from} → ${to}`);
     assert.equal(getMode(cwd), to);
     assert.equal(restarts, 1);
@@ -147,11 +152,13 @@ test('/mode confirms widening network access and resumes a saved chat without as
   assert.doesNotMatch(prompts[0], /discard|session resumes/i);
 });
 
-test('/mode asks before discarding an in-memory chat, even when narrowing access', async () => {
+test('/mode asks before discarding an in-memory chat, even when narrowing access', async t => {
   const { SessionManager } = await piImport('dist/core/session-manager.js');
   const { applyMode, getMode } = await import('../lib/mode.mjs');
-  const { projectStatePath } = await import('../lib/paths.mjs');
-  const marker = projectStatePath(cwd, 'pion-restart');
+  const restartsSent = [];
+  const send = process.send;
+  t.after(() => { process.send = send; });
+  process.send = message => restartsSent.push(message);
   const mode = ext('mode.ts').commands.get('mode').handler;
   const empty = SessionManager.inMemory(cwd);
   empty.appendMessage({ role: 'system', content: 'setup', timestamp: Date.now() });
@@ -161,7 +168,7 @@ test('/mode asks before discarding an in-memory chat, even when narrowing access
   } });
   assert.equal(getMode(cwd), 'closed');
   for (const [from, to] of [['restricted', 'closed'], ['closed', 'open']]) {
-    rmSync(marker, { force: true });
+    restartsSent.length = 0;
     applyMode(cwd, from);
     const sessionManager = SessionManager.inMemory(cwd);
     sessionManager.appendMessage({ role: 'user', content: 'unsaved chat', timestamp: Date.now() });
@@ -179,13 +186,13 @@ test('/mode asks before discarding an in-memory chat, even when narrowing access
     assert.match(prompts[0], /discard.*unsaved/i);
     if (to === 'open') assert.match(prompts[0], /public internet/);
     assert.equal(getMode(cwd), from);
-    assert.equal(existsSync(marker), false);
+    assert.equal(restartsSent.length, 0);
     assert.equal(restarts, 0);
     accept = true;
     await mode(to, ctx);
     assert.equal(prompts.length, 2);
     assert.equal(getMode(cwd), to);
-    assert.equal(existsSync(marker), true);
+    assert.deepEqual(restartsSent, [{ type: 'pion:restart', cwd, sessionId: sessionManager.getSessionId(), sessionFile: undefined }]);
     assert.equal(restarts, 1);
     assert.equal(sessionManager.getSessionFile(), undefined);
     assert.doesNotMatch([...prompts, ...notices].join(' '), /session resumes/i);
@@ -641,7 +648,7 @@ async function modelServer(t, respond) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test("a failed length recovery restores only visible text and leaves a successful retry alone", async () => {
+test("print recovery restores only terminal overflows or length stops and leaves successful retries alone", async () => {
   const [settle] = ext("provider.ts").handlers.get("agent_before_settle");
   const text = { type: "text", text: "partial" };
   const reply = { type: "message", id: "a", message: { role: "assistant", stopReason: "length",
@@ -655,6 +662,9 @@ test("a failed length recovery restores only visible text and leaves a successfu
   assert.equal(await finish("print", reply, omission, { type: "message", id: "b" }), undefined);
   assert.equal(await finish("print", reply, { ...omission, targetId: "other" }), undefined);
   assert.equal(await finish("print", { ...reply, message: { ...reply.message, stopReason: "error" } }, omission), undefined);
+  const overflow = { ...reply, message: { ...reply.message, stopReason: "error", errorMessage: "maximum context length exceeded" } };
+  assert.deepEqual(await finish("print", overflow, omission), { entries: [{ ...omission, replacement: { content: [text] } }] });
+  assert.equal(await finish("print", overflow, omission, { ...reply, id: "b" }), undefined);
 });
 
 // Registration has broken silently on pi upgrades. Check what actually
@@ -698,6 +708,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     const provider = url.split('/')[1];
     if (url.includes('/api/')) { res.writeHead(401); res.end('optional metadata unavailable'); }
     else if (provider === 'unauthorized' || provider === 'forbidden') { res.writeHead(provider === 'unauthorized' ? 401 : 403); res.end('RESPONSE_SECRET'); }
+    else if (provider === 'embeddings') res.end(JSON.stringify({ data: [{ id: 'vectors', type: 'embeddings' }] }));
     else if (provider === 'invalid') res.end('RESPONSE_SECRET');
     else if (provider === 'wrongshape') res.end('{"unexpected":true}');
     else if (provider === 'failed') { res.writeHead(503); res.end('{}'); }
@@ -705,7 +716,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     else res.end(JSON.stringify({ data: provider === 'available' ? [{ id: 'model' }] : [] }));
   });
   const expected = {
-    available: 'available', empty: 'no models returned', unauthorized: 'authentication rejected (HTTP 401)',
+    available: 'available', empty: 'no models returned', embeddings: 'no chat models returned', unauthorized: 'authentication rejected (HTTP 401)',
     forbidden: 'authentication rejected (HTTP 403)', invalid: 'invalid model list', wrongshape: 'invalid model list',
     failed: 'discovery failed (HTTP 503)', timeout: 'discovery timed out', unreachable: 'endpoint unreachable',
   };

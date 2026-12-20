@@ -1,15 +1,12 @@
-// End-to-end tests for bin/pion's restart-marker protocol, using a stub pi.
-// The launcher must: consume only markers its own session wrote (ownership =
-// line 2 pid), leave a live concurrent launcher's marker alone, clean up dead
-// owners' leftovers, and never resume a mangled session id.
+// End-to-end tests for the launcher's private restart channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, markerPath, runLauncher, setMode } from "./launcher-fixture.mjs";
 
-test("launcher resumes its own restart marker via --session-id", () => {
+test("launcher resumes an unsaved session via --session-id", () => {
   const f = fixture();
   const flag = join(f.repo, "stub-writes-marker");
   writeFileSync(flag, "");
@@ -32,26 +29,44 @@ test("launcher leaves a live concurrent launcher's marker alone", () => {
   assert.equal(readFileSync(marker, "utf8"), `sid-999\n${process.pid}\n`, "marker left intact");
 });
 
-test("launcher cleans up a dead launcher's stale marker without resuming it", () => {
-  const f = fixture();
-  const dead = spawnSync("true").pid; // exited by the time spawnSync returns
-  writeFileSync(markerPath(f), `sid-000\n${dead}\n`);
-  const { status, runs } = runLauncher(f);
-  assert.equal(status, 0);
-  assert.equal(runs.length, 1, "a stale marker must not trigger a relaunch");
-  assert.ok(!runs[0].includes("--session"));
-  assert.ok(!existsSync(markerPath(f)), "stale marker cleaned up");
-});
-
-test("launcher falls back to --continue on a corrupt session id (never a mangled one)", () => {
+test("a dead launcher's marker arriving during this run cannot resume a foreign chat", () => {
   const f = fixture();
   const flag = join(f.repo, "stub-writes-marker");
   writeFileSync(flag, "");
-  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "bad!id" });
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_OWNER: String(spawnSync("true").pid) });
+  assert.equal(status, 0);
+  assert.equal(runs.length, 1);
+  assert.match(readFileSync(markerPath(f), "utf8"), /foreign-session/);
+});
+
+test("restart uses the active project and the exact saved transcript, including an explicit path", () => {
+  const f = fixture();
+  const other = join(f.repo, "other");
+  mkdirSync(other);
+  setMode({ ...f, repo: other }, "restricted");
+  const file = join(f.agentHome, "saved elsewhere.jsonl");
+  const flag = join(f.repo, "switch"), log = join(f.repo, "cwd");
+  writeFileSync(file, "saved");
+  writeFileSync(flag, "");
+  const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "saved",
+    PI_STUB_CWD: other, PI_STUB_FILE: file, PI_STUB_LOG_CWD: log }, ["--session", "/old/session.jsonl", "--session-dir", "saved", "--skill", "./skill"]);
   assert.equal(status, 0);
   assert.equal(runs.length, 2);
-  assert.match(runs[1], /--continue/);
-  assert.ok(!runs[1].includes("--session"), "a mangled id must never be resumed");
+  assert.ok(!runs[0].includes("web.ts") && runs[1].includes("web.ts"));
+  const original = realpathSync(f.repo);
+  assert.ok(runs[1].endsWith("--session " + file + " --session-dir " + join(original, 'saved') + " --skill " + join(original, 'skill')), runs[1]);
+  assert.ok(!runs[1].includes("/old/session.jsonl"));
+  assert.equal(readFileSync(log, "utf8"), realpathSync(other));
+});
+
+test("launcher refuses a corrupt restart instead of opening the most recent chat", () => {
+  const f = fixture();
+  const flag = join(f.repo, "stub-writes-marker");
+  writeFileSync(flag, "");
+  const { status, runs, stderr } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "bad!id" });
+  assert.equal(status, 1);
+  assert.equal(runs.length, 1);
+  assert.match(stderr, /could not resume/);
 });
 
 test("launcher forbids open (policy) and falls back to restricted", () => {

@@ -2,6 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeModelLimits, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
+test("either listing can exclude an embedding or reranking model, unknown types remain usable", () => {
+  const models = parseModelList({ data: [
+    { id: 'vectors', type: 'embedding' }, { id: 'scores', type: 'reranker' }, { id: 'native' },
+    { id: 'chat', type: 'llm' }, { id: 'custom', type: 'new-type' },
+  ] });
+  const native = parseModelList({ data: [{ id: 'native', type: 'embeddings' }, { id: 'vectors', type: 'llm' }] });
+  assert.deepEqual(mergeModelLimits(models, native), [{ id: 'chat' }, { id: 'custom' }]);
+  assert.deepEqual(mergeModelLimits(models, []), [{ id: 'native' }, { id: 'chat' }, { id: 'custom' }]);
+});
+
 test("parses OpenAI-style /v1/models response", () => {
   const body = { object: "list", data: [{ id: "qwen2.5-coder" }, { id: "llama-3.3-70b" }] };
   assert.deepEqual(parseModelList(body), [{ id: "qwen2.5-coder" }, { id: "llama-3.3-70b" }]);

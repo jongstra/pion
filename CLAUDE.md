@@ -15,7 +15,7 @@ Each rule below is one line. **Its reason and details are in
   `effectiveMode`, never the saved mode: a forbidden open is restricted.
 - **Project state lives outside the repository**, in
   `~/.pion/agent/projects/<name>-<hash>/` (`projectStatePath`): mode, grants,
-  added folders, restart marker. Never read `pion.json` or `sandbox.json` from a project;
+  added folders. Never read `pion.json` or `sandbox.json` from a project;
   nothing in a repository may widen what the agent can do.
 - **Policy files only tighten:** a project's `.pi/policy.json`, the user's
   `~/.pion/agent/policy.json` and `/etc/pion/policy.json` (`readPolicy`); the
@@ -165,8 +165,8 @@ Sandbox runtime
   (`resolveProfileSymlinks`). Assert host bytes, not exit codes or phrasing.
 
 Other
-- Restart marker: session id plus launcher pid; resume with `--session-id`,
-  not `--session` and not `--continue`.
+- Restart via the launcher’s private IPC channel. Resume a saved transcript
+  by its path, an unsaved chat by ID. Never guess with `--continue`.
 - A repository's `sessionDir` is overruled by the launcher
   (`lib/session-folder.mjs`): pi reads it before its trust check.
 - Audit log (`lib/audit.mjs`): targets and Pion's own reasons, never command
