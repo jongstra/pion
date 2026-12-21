@@ -1145,6 +1145,11 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   compaction summed it up. Creating new files is always allowed. This guards
   against a mistake, not against a model that insists: what it then replaces
   is gone unless it is in git.
+- **Tool feedback.** After a successful edit, Pion tells the model the first
+  changed line when available. It collapses repeated percentage bars in shell
+  output to their final frame. When pi truncates a failed command, Pion can
+  include up to 4 KB from the start if the usual tail still fits. In a batch,
+  only the last result gets this extra space.
 - **Output budget.** The main agent and each worker budget tool results
   against their own conversation. Results from one turn share the available
   space, even when tools run in parallel. Pion allows for pi's 4,096-token

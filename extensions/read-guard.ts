@@ -14,11 +14,7 @@ export default function (pi: ExtensionAPI) {
     if (message.role === 'assistant') calls = message.content.filter(c => c.type === 'toolCall').length;
     if (message.role !== 'toolResult') return;
     budget ??= outputBudget(ctx.getContextUsage(), ctx.ui, calls);
-    // A worker batch starts with one short status block for all its tasks.
-    const first = message.content[0];
-    const status = message.toolName === 'subagent' && message.content.length > 1 && first.type === 'text'
-      ? first.text : undefined;
-    const content = budget(message.content, message.isError, status);
+    const content = budget(message.content, message.isError, message.toolName, message.details);
     if (content) return { message: { ...message, content } };
   });
 }

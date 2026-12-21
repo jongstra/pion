@@ -165,6 +165,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
   diagnostics and before pi saves what the model sees. Nested tool calls
   do not emit those messages. Each worker uses the same budget function
   on its own results, including pending results from that turn.
+  Capture the beginning of a failed command from the sandboxed stream.
+  Never reopen its log on the host. Pass the prefix through non-enumerable
+  tool details so the budget can omit it without storing a second copy.
+  Compact progress bars only after permission handlers see the original
+  diagnostics. Keep file reads and Pion’s permission notes intact.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.

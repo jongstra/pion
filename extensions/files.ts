@@ -16,21 +16,41 @@ export default function (pi: ExtensionAPI) {
     const refused = sandboxState.refusedContext?.splice(0) ?? [];
     for (const { path, target } of refused) ctx.ui.notify(visible(`Pion did not load ${path}${target && target !== path ? `: it is a link to ${target}` : ''}, which the agent may not read.`).replace(/\n/g, ' '), 'warning');
   });
-  pi.registerTool({ ...createReadToolDefinition(cwd), async execute(id, params, signal, update, ctx) {
-    requireSandbox();
-    // Pi hands its own read tool this setting; a replacement has to ask for it.
-    const autoResizeImages = readJson(join(agentDirectory(), 'settings.json'), {})?.images?.autoResize !== false;
-    return createReadToolDefinition(ctx.cwd, { autoResizeImages, operations: readOperations(ctx.cwd, signal) }).execute(id, params, signal, update, ctx);
-  } });
+  pi.registerTool({
+    ...createReadToolDefinition(cwd),
+    description: 'Read text or images. Page through long files with offset and limit (up to 2000 lines or 50 KB per read).',
+    async execute(id, params, signal, update, ctx) {
+      requireSandbox();
+      // Pi hands its own read tool this setting; a replacement has to ask for it.
+      const autoResizeImages = readJson(join(agentDirectory(), 'settings.json'), {})?.images?.autoResize !== false;
+      return createReadToolDefinition(ctx.cwd, { autoResizeImages, operations: readOperations(ctx.cwd, signal) }).execute(id, params, signal, update, ctx);
+    },
+  });
   // pi's preview of an edit reads the file outside the sandbox, before anyone
   // checked the path. The result shows the same difference.
   const edit = createEditToolDefinition(cwd);
-  pi.registerTool({ ...edit, renderCall: (args, theme, context) => edit.renderCall!(args, theme, { ...context, argsComplete: false }), async execute(id, params, signal, update, ctx) {
-    requireSandbox();
-    return createEditToolDefinition(ctx.cwd, { operations: editOperations(ctx.cwd, signal) }).execute(id, params, signal, update, ctx);
-  } });
-  pi.registerTool({ ...createWriteToolDefinition(cwd), async execute(id, params, signal, update, ctx) {
-    requireSandbox();
-    return createWriteToolDefinition(ctx.cwd, { operations: writeOperations(ctx.cwd) }).execute(id, params, signal, update, ctx);
-  } });
+  pi.registerTool({
+    ...edit,
+    description: 'Replace unique, non-overlapping text in one file. Match each oldText against the original.',
+    promptSnippet: 'Replace exact text in a file',
+    promptGuidelines: ['Batch edits per file. Keep matches short and unique. Merge nearby changes.'],
+    renderCall: (args, theme, context) => edit.renderCall!(args, theme, { ...context, argsComplete: false }),
+    async execute(id, params, signal, update, ctx) {
+      requireSandbox();
+      const tool = createEditToolDefinition(ctx.cwd, { operations: editOperations(ctx.cwd, signal) });
+      const result = await tool.execute(id, params, signal, update, ctx);
+      // Give the model the location without exposing surrounding lines from the UI diff.
+      const line = result.details?.firstChangedLine;
+      if (result.isError || !line) return result;
+      return { ...result, content: [...result.content, { type: 'text' as const, text: 'First changed line: ' + line + '.' }] };
+    },
+  });
+  pi.registerTool({
+    ...createWriteToolDefinition(cwd),
+    description: 'Create or replace a whole file, creating parent directories as needed.',
+    async execute(id, params, signal, update, ctx) {
+      requireSandbox();
+      return createWriteToolDefinition(ctx.cwd, { operations: writeOperations(ctx.cwd) }).execute(id, params, signal, update, ctx);
+    },
+  });
 }

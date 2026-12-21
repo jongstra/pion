@@ -76,8 +76,42 @@ export default function (pi: ExtensionAPI) {
     for (const message of said) ctx.ui.notify(message, 'warning');
     return said;
   };
-  const bash = createBashToolDefinition(process.cwd(), { operations: { exec: runSandboxed }, shellPath: '/bin/bash' });
-  pi.registerTool({ ...bash, execute(...args) { requireSandbox(); return bash.execute(...args); } });
+  const bash = (exec = runSandboxed) => createBashToolDefinition(process.cwd(), {
+    operations: { exec }, shellPath: '/bin/bash', exposeSessionEnvironment: false,
+  });
+  pi.registerTool({
+    ...bash(),
+    description: 'Run bash in the working directory. Returns stdout and stderr, keeping the last 2000 lines or 50 KB and saving longer output to a temporary file.',
+    promptSnippet: 'Run shell commands',
+    execute(...args) {
+      requireSandbox();
+      // Keep the first bytes from this sandboxed command. Never reopen the
+      // output file or use structuredContent.output, which pi may read from it.
+      const start = Buffer.alloc(4000);
+      let used = 0;
+      const tool = bash((command, cwd, options) => runSandboxed(command, cwd, {
+        ...options,
+        onData(chunk) {
+          if (used < start.length) used += chunk.copy(start, used);
+          options.onData(chunk);
+        },
+      }));
+      return tool.execute(...args).then(result => {
+        const info = result.details?.truncation;
+        if (result.isError && info?.truncated) {
+          // Pi can count a final newline in totalBytes but omit it from the tail.
+          const omitted = Math.max(0, info.totalBytes - info.outputBytes - 1);
+          const prefix = new TextDecoder().decode(start.subarray(0, Math.min(used, omitted)), { stream: true });
+          // Byte offsets are unreliable after a decoding error. Only save
+          // clean text, and let the shared budget decide whether it fits.
+          if (prefix && !prefix.includes('\uFFFD')) {
+            Object.defineProperty(result.details, 'commandStart', { value: prefix });
+          }
+        }
+        return result;
+      });
+    },
+  });
   pi.on('session_start', async (_event, ctx) => {
     live = ctx;
     refusedCaches.clear();

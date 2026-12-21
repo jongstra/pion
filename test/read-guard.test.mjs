@@ -71,3 +71,27 @@ test('images keep their content and still count toward the batch', () => {
   assert.match(guard(text('a'.repeat(21000)), true)?.[0].text ?? '', /tool failed, output trimmed/);
   assert.equal(guard(text('next result'))?.[0].text, '[text omitted]');
 });
+
+test('only repeated shell progress bars collapse before budgeting, preserving warnings and Pion notes', () => {
+  const bar = Array.from({ length: 101 }, (_, n) => 'Build [===] ' + n + '%').join('\r');
+  const warning = '\r\nwarning: file missing\rchecking\n';
+  const notice = text('[Pion: access denied]');
+  const content = [...text(bar + warning), ...notice];
+  const budget = outputBudget({ contextWindow: 8192, tokens: 2972 }, ui); // 100 tokens
+  assert.deepEqual(budget(content, true, 'bash'), [...text('Build [===] 100%' + warning), ...notice]);
+  const keep = outputBudget(undefined, ui);
+  assert.equal(keep(content, false, 'read'), undefined);
+  for (const other of ['\rError: stopped', '\rLink [===] 100%', '\rBuild [===] 0%']) {
+    assert.equal(keep(text(bar + other), false, 'bash'), undefined);
+  }
+});
+
+test('a command prefix never displaces the original tail or a later result', () => {
+  const usage = { contextWindow: 8192, tokens: 2972 }; // 100 tokens
+  const details = { commandStart: 'x'.repeat(200) };
+  const last = text('x'.repeat(180) + ' LAST FAILURE');
+  assert.equal(outputBudget(usage, ui)(last, true, 'bash', details), undefined);
+  const batch = outputBudget(usage, ui, 2);
+  assert.equal(batch(text('end'), true, 'bash', details), undefined);
+  assert.equal(batch(last, true, 'bash'), undefined);
+});

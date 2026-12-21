@@ -108,6 +108,7 @@ try {
   // Check the tool list in the prompt itself, separate from the callable schema.
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);
+  assert.doesNotMatch(prompt(), /inspect PI_\*/, 'Pion strips session variables from the command environment');
 
   model = { id: 'vectors' };
   alternatives = [{ id: 'fixture' }];
@@ -211,7 +212,17 @@ try {
     assert.equal(run.code, 0, run.output);
     assert.equal(run.output.includes('Default model audit/retired is unavailable'), warns, run.output);
   }
+  // Just over pi's line cap, with a final newline. The optional prefix
+  // must not duplicate even the first character of the retained tail.
+  writeFileSync(join(repo, 'build.log'), 'START_MARKER\n' + 'OK\n'.repeat(2000));
+  const smoke = respond;
+  const logs = [[call('bash', { command: 'cat build.log' })], [call('bash', { command: 'cat build.log; exit 1' })]];
+  respond = request => logs.shift() ?? smoke(request);
   const saved = await launch(stale, []);
+  respond = smoke;
+  const logResults = JSON.parse(lastRequest).messages.filter(m => m.role === 'tool');
+  assert.doesNotMatch(logResults[0].content, /START_MARKER/, 'successful commands retain pi’s tail alone');
+  assert.match(logResults[1].content, /^START_MARKER\n+\[End of command prefix\./);
   assert.equal(saved.code, 0, saved.output);
   assert.match(saved.stderr, /Default model audit\/retired is unavailable\. Using audit\/fixture/);
   assert.doesNotMatch(saved.stdout, /Default model/);
@@ -221,6 +232,9 @@ try {
   const sessions = join(agent, 'sessions');
   const transcript = readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl'));
   assert.ok(transcript, `the transcript is not in Pion's config home:\n${saved.output}`);
+  const history = readFileSync(join(sessions, transcript), 'utf8');
+  assert.equal(history.match(/START_MARKER/g)?.length, 1);
+  assert.doesNotMatch(history, /commandStart/);
   // Reopen the same real transcript from a different (closed) project. pi
   // remembers tool removals, so exercise both directions on that branch.
   const { projectStatePath } = await import(join(root, 'lib/paths.mjs'));
@@ -248,6 +262,7 @@ try {
   writeFileSync(join(repo, other), 'Other');
   const sameTurn = 'same-turn.txt';
   writeFileSync(join(repo, sameTurn), 'Unread');
+  writeFileSync(join(repo, 'test.log'), 'FIRST FAILURE\n' + 'OK\n'.repeat(3000) + 'LAST FAILURE\n');
   const script = [
     [read],
     // Some model servers omit the call ID. The worker must still have its own history.
@@ -257,7 +272,7 @@ try {
     // The first write is now allowed by the refusal, the second by the worker's read.
     [call('write', { path, content: 'Updated' }), call('write', { path: other, content: 'Also updated' })],
     [call('edit', { path, edits: [{ oldText: 'Updated', newText: 'Changed' }] })],
-    [call('bash', { command: 'cat example.txt' }), call('read', { path: secret })],
+    [call('read', { path: secret }), call('bash', { command: 'cat example.txt test.log; exit 1' })],
     'WORK_COMPLETE',
     'DONE',
   ];
@@ -283,7 +298,8 @@ try {
   assert.match(parentOnlyWrite.content, /already exists/, 'a parent read cannot authorize a worker write');
   assert.equal(readFileSync(join(repo, path), 'utf8'), 'Changed');
   assert.equal(readFileSync(join(repo, other), 'utf8'), 'Also updated');
-  assert.match(turns[6].messages.at(-2).content, /Changed/);
+  assert.match(turns[5].messages.at(-1).content, /First changed line: 1\./);
+  assert.match(turns[6].messages.at(-1).content, /^ChangedFIRST FAILURE.*LAST FAILURE.*Full output:.*Command exited with code 1/s);
   assert.doesNotMatch(JSON.stringify(turns), /LINKED_CANARY/);
   assert.match(turns[7].messages.at(-1).content, /WORK_COMPLETE/);
 

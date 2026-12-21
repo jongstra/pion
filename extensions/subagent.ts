@@ -84,7 +84,7 @@ export default function (pi: ExtensionAPI) {
             });
             queue = next.then(() => {}, () => {});
             const { result, isError } = await next;
-            const content = budget(result.content, isError) ?? result.content;
+            const content = budget(result.content, isError, call.name, result.details) ?? result.content;
             results.push({ role: 'toolResult', toolCallId: call.id, toolName: call.name, content, isError, timestamp: Date.now() });
           }
           // No read or refusal in this batch was visible when the model issued its writes.
