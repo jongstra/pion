@@ -14,10 +14,12 @@ command sandbox, even in closed mode. Choose a model you trust with your code.
 
 ## Example workflows
 
-You start Pion in a shop’s project folder. It can read the checkout code
-without asking. It asks before opening `../api/db.ts` in a separate repository.
+Pion works in the folder where you start it. Its file tools ask before
+accessing other repositories unless permission is already granted. Use
+[`/project-add`](#work-in-several-folders) to grant read-only or read/write
+access to additional folders.
 
-![After you approve, Pion traces orders to the shop.orders table. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.](docs/workflows.svg)
+![Pion asks to read ../api/db.ts in another repository, then finds the shop.orders table after approval. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.](docs/workflows.svg)
 
 ## Quick start
 
@@ -62,7 +64,8 @@ and active model. In `/model`, press **Enter** to switch for this session or
 
 [View the detailed diagram (SVG)](docs/how-pion-works.svg)
 
-- **Files.** Pion can read and edit ordinary project files without asking.
+- **Files.** By default, Pion can read and edit ordinary files in the folder
+  where you start it.
   Outside the project, file tools ask before reading a file unless a rule
   already allows it. Commands can also write to temporary folders and
   [read tools, settings and files outside your home folder](docs/reference.md#what-commands-may-read).

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" role="img" aria-label="After you approve, Pion traces orders to the shop.orders table. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" role="img" aria-label="Pion asks to read ../api/db.ts in another repository, then finds the shop.orders table after approval. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.">
 <style>
   svg { fill: none; stroke: #828991; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
   .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
