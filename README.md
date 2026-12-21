@@ -8,20 +8,16 @@ Agent commands run in an **OS sandbox** on macOS, Linux and WSL, with
 Pion sends prompts and tool results to your configured model outside the
 command sandbox, even in closed mode. Choose a model you trust with your code.
 
-[Quick start](#quick-start) · [How it works](#how-it-works) ·
+[Quick start](#quick-start) · [Workflows](#example-workflows) · [How it works](#how-it-works) ·
 [Subagents](#delegate-a-task) · [Troubleshooting](docs/reference.md#troubleshooting) ·
 [Reference](docs/reference.md) · [Changelog](CHANGELOG.md)
 
-## A review in Pion
+## Example workflows
 
-Two subagents check the shipping rule and its tests. They spot an untested
-case for orders of exactly $50. Pion asks before reading the policy outside
-the project.
+You start Pion in a shop’s project folder. It can read the checkout code
+without asking. It asks before opening `../api/db.ts` in a separate repository.
 
-![Pion shows two completed subagent tasks and asks whether to allow reading policy.md for this session. The sandbox is on and the network mode is closed.](docs/brand/pion-session.png)
-
-*Captured in a sample project with scripted model replies. The tool calls
-and permission prompt are real.*
+![After you approve, Pion traces orders to the shop.orders table. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.](docs/workflows.svg)
 
 ## Quick start
 
@@ -62,12 +58,16 @@ and active model. In `/model`, press **Enter** to switch for this session or
 
 ## How it works
 
-![Pion runs agent commands in an OS sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.](docs/how-pion-works.svg)
+![Pion and its subagents use the same model and session permissions. Prompts and tool results go to the model outside the sandbox. The OS sandbox runs agent commands with internet access closed by default.](docs/overview.svg)
 
-- **Files.** Pion can read and write ordinary project files. Commands can
-  also write to temporary folders and [read tools, settings and files outside
-  your home folder](docs/reference.md#what-commands-may-read). Pion blocks
-  known credential paths such as `~/.ssh`, `~/.aws` and the project's `.env`.
+[View the detailed diagram (SVG)](docs/how-pion-works.svg)
+
+- **Files.** Pion can read and edit ordinary project files without asking.
+  Outside the project, file tools ask before reading a file unless a rule
+  already allows it. Commands can also write to temporary folders and
+  [read tools, settings and files outside your home folder](docs/reference.md#what-commands-may-read).
+  Pion blocks known credential paths such as `~/.ssh`, `~/.aws` and the
+  project's `.env`.
 - **Network.** In `closed` mode commands can reach only hosts on your
   organization's list, which starts empty.
   `restricted` adds web search and services such as GitHub and PyPI.

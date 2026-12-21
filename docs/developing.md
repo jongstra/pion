@@ -64,9 +64,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   does not fix; pauses of 20 and 40 seconds give a restarting server time.
   pi's other retry (`retry.provider`, before a response starts) shows nothing
   on screen and multiplies with this one: it stays off.
-- **The overview drawing exists twice:** `docs/how-pion-works.svg` (shown in the
-  README) and inside `docs/how-pion-works.html`, where it is interactive. Change
-  both, and the version at the bottom of the page. Both load nothing from elsewhere.
+- **Diagrams.** The README uses `docs/workflows.svg` and `docs/overview.svg`.
+  The reference shows `docs/how-pion-works.svg`. Keep that detailed diagram
+  in sync with both layouts in `docs/how-pion-works.html` and its version
+  footer. Keep all diagrams self-contained.
 - **Banner and logo** are in `docs/brand/`. `banner.png` is `banner.svg` rendered at
   2560×800 on a Mac (it uses the system font). `logo-p` is a spare: a P of code
   lines, for a logo that stands alone.

@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" role="img" aria-label="After you approve, Pion traces orders to the shop.orders table. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.">
+<style>
+  svg { fill: none; stroke: #828991; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
+  .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
+  .blue { stroke: #3276bd } .sky { fill: #e5f1ff } .amber { stroke: #ac630a } .sand { fill: #fff2dd }
+  .cursor { fill: #d9850b }
+  text { stroke: none; fill: #1d232a; font: 600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; letter-spacing: -.3px; text-anchor: middle }
+  .sub { font-size: 17px; font-weight: 400; letter-spacing: 0; fill: #444e59 }
+  .compact { display: none }
+  @media (max-width: 610px) {
+    text { display: none }
+    .compact, .compact text { display: inline }
+    .compact text { font-size: 32px; font-weight: 500 }
+  }
+  @media (prefers-color-scheme: dark) {
+    svg { stroke: #96a0ac } .face { fill: #0d1117 } .side { fill: #202833 } .rule { stroke: #46505c } .ink { stroke: #f0f3f6 }
+    .blue { stroke: #80bbff } .sky { fill: #142a42 } .amber { stroke: #f5b04c } .sand { fill: #382919 }
+    .cursor { fill: #f5b04c }
+    text { fill: #f0f3f6 } .sub { fill: #bec7d1 }
+  }
+</style>
+<defs>
+  <marker id="arrow" orient="auto-start-reverse" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" refX="10" refY="6">
+    <path d="M1 1L10 6 1 11"/>
+  </marker>
+  <g id="plane">
+    <path d="M0 64h96l2 3H2z M96 0l2 3v64l-2-3z" class="side"/>
+    <path d="M0 0h96v64H0z" class="face"/>
+  </g>
+  <g id="console">
+    <use href="#plane"/>
+    <path d="M0 13H96" class="rule"/>
+    <path d="M7 6.5h1m5 0h1m5 0h1" stroke-width="3.5"/>
+    <path d="M11 25l8 6-8 6" class="ink" stroke-width="3"/>
+    <path d="M26 27H65M26 36H53" class="rule" stroke-width="3"/>
+    <rect x="11" y="45" width="6" height="10" class="cursor" stroke="none"/>
+  </g>
+  <use id="ask" href="#console" transform="translate(78 8) scale(.96) matrix(1 .25 -.55 .68 38 12)"/>
+  <g id="file" transform="matrix(1 .25 -.55 .68 38 12)">
+    <path d="M0 0H31L39 8H96V64H0Z" class="side"/>
+    <path d="M0 19H96V64H0Z" class="face"/>
+    <path d="M43 40V35a7 7 0 0 1 14 0V40" class="amber" stroke-width="2.5"/>
+    <rect x="38" y="39" width="24" height="17" rx="3" class="sand amber" stroke-width="1.7"/>
+    <path d="M50 46v4" class="amber" stroke-width="3"/>
+  </g>
+  <g id="table" transform="matrix(1 .25 -.55 .68 38 12)">
+    <use href="#plane"/>
+    <path d="M8 8H88V21H8Z" class="sky" stroke="none"/>
+    <path d="M8 8H88V56H8Z M8 21H88M8 33H88M8 45H88M29 8V56M56 8V56" class="rule"/>
+    <path d="M13 14H23M34 14H49M61 14H81" class="blue" stroke-width="2.2"/>
+    <path d="M14 27H21M14 39H21M14 51H21M34 27H46M34 39H49M34 51H44M63 27H74" stroke-width="1.7"/>
+    <circle cx="69" cy="41" r="13" class="face blue" stroke-width="2.5"/>
+    <path d="M79 51L89 61" class="blue" stroke-width="4"/>
+    <path d="M62 38H75M62 44H70" class="blue" stroke-width="2"/>
+  </g>
+  <g id="edit" transform="matrix(1 .25 -.55 .68 38 12)">
+    <use href="#plane"/>
+    <path d="M9 9H34M9 56H59" class="rule" stroke-width="3"/>
+    <path d="M6 17H90V31H6Z" class="sand" stroke="none"/>
+    <path d="M6 34H90V48H6Z" class="sky" stroke="none"/>
+    <path d="M12 24H19M28 24H60" class="amber" stroke-width="2.5"/>
+    <path d="M12 41H19M15.5 37.5V44.5M28 41H73" class="blue" stroke-width="2.5"/>
+  </g>
+  <g id="code" transform="matrix(1 .25 -.55 .68 38 12)">
+    <use href="#plane"/>
+    <path d="M0 13H96" class="rule"/>
+    <path d="M8 6H29" class="blue" stroke-width="3"/>
+    <path d="M33 26L21 37 33 49M63 26L75 37 63 49M53 22L43 53" class="blue" stroke-width="4"/>
+  </g>
+  <g id="tests" transform="matrix(1 .25 -.55 .68 38 12)">
+    <use href="#plane"/>
+    <path d="M12 14l4 4 8-8M12 32l4 4 8-8" class="amber" stroke-width="3.6"/>
+    <path d="M34 14H82M34 32H68M34 50H75" class="rule" stroke-width="4"/>
+    <path d="M12 45H23V56H12Z" class="amber" stroke-width="2.2" stroke-dasharray="3 3"/>
+  </g>
+  <g id="run" transform="matrix(1 .25 -.55 .68 38 12)">
+    <use href="#plane"/>
+    <path d="M0 13H96" class="rule"/>
+    <path d="M7 6.5h1m5 0h1m5 0h1" stroke-width="3.5"/>
+    <path d="M11 23l6 4-6 4" class="ink" stroke-width="2.6"/>
+    <path d="M25 27H54M11 40H45M11 49H35" class="rule" stroke-width="3"/>
+    <circle cx="73" cy="40" r="15" class="sky blue"/>
+    <path d="M65 40l6 6 10-13" class="blue" stroke-width="3"/>
+  </g>
+  <g id="sandbox">
+    <g transform="matrix(1 .25 -.55 .68 38 22)">
+      <use href="#plane"/>
+      <path d="M4 4H92V60H4Z" class="sky blue" stroke-dasharray="4 4"/>
+    </g>
+    <g transform="matrix(.68 .17 -.374 .462 49 10)">
+      <use href="#plane"/>
+      <path d="M0 13H96" class="rule"/>
+      <path d="M18 25L31 36 18 47M40 47H62" class="blue" stroke-width="4"/>
+    </g>
+    <path d="M95 50L111 56V67Q111 78 95 86Q79 78 79 67V56Z" class="face blue" stroke-width="1.7"/>
+    <path d="M87 66l6 6 10-12" class="blue" stroke-width="2.5"/>
+  </g>
+  <path id="forward" d="M225 55H370" marker-end="url(#arrow)"/>
+</defs>
+<rect class="face" width="100%" height="100%" rx="16" stroke="none"/>
+
+<!-- Explore a repository -->
+<use href="#ask"/>
+<use href="#forward"/>
+<use href="#file" transform="translate(384 8) scale(.96)"/>
+<use href="#forward" x="305"/>
+<use href="#table" transform="translate(690 8) scale(.96)"/>
+<text x="144" y="126">Explore your project</text>
+<text x="144" y="151" class="sub">“Where are orders stored?”</text>
+<text x="450" y="126">Outside your project</text>
+<text x="450" y="151" class="sub">Pion asks to read ../api/db.ts</text>
+<text x="756" y="126">After you approve</text>
+<text x="756" y="151" class="sub">Pion finds the shop.orders table</text>
+
+<path class="rule" d="M8 175H892 M8 350H892" stroke-width="1"/>
+
+<!-- Add a feature -->
+<g transform="translate(0 175)">
+  <use href="#ask"/>
+  <use href="#forward"/>
+  <use href="#edit" transform="translate(384 8) scale(.96)"/>
+  <use href="#forward" x="305"/>
+  <use href="#sandbox" transform="translate(690 6) scale(.96)"/>
+  <text x="144" y="126">Add a feature</text>
+  <text x="144" y="151" class="sub">“Add CSV export for orders”</text>
+  <text x="450" y="126">Pion edits the page</text>
+  <text x="450" y="151" class="sub">Adds an Export button</text>
+  <text x="756" y="126">Sandboxed test</text>
+  <text x="756" y="151" class="sub">The CSV matches the order list</text>
+</g>
+
+<!-- Fix a bug -->
+<g transform="translate(0 352)">
+  <use href="#ask"/>
+  <g marker-end="url(#arrow)">
+    <path d="M225 55C305 55 314 28 394 28"/>
+    <path d="M225 55C305 55 314 82 394 82"/>
+    <path d="M506 28C586 28 595 55 675 55"/>
+    <path d="M506 82C586 82 595 55 675 55"/>
+  </g>
+  <use href="#code" transform="translate(406 -3) scale(.64)"/>
+  <use href="#tests" transform="translate(406 51) scale(.64)"/>
+  <use href="#run" transform="translate(690 8) scale(.96)"/>
+  <text x="144" y="126">Fix a bug</text>
+  <text x="144" y="151" class="sub">“Fix duplicate orders”</text>
+  <text x="450" y="126">Read-only subagents</text>
+  <text x="450" y="151" class="sub">Check code and tests in parallel</text>
+  <text x="756" y="126">Pion fixes checkout</text>
+  <text x="756" y="151" class="sub">A double-click places one order</text>
+</g>
+
+<g class="compact">
+  <text x="144" y="121">Where are<tspan x="144" dy="35">orders stored?</tspan></text>
+  <text x="450" y="121">Allow reading<tspan x="450" dy="35">../api/db.ts?</tspan></text>
+  <text x="756" y="121">Pion finds<tspan x="756" dy="35">shop.orders</tspan></text>
+
+  <text x="144" y="296">Add CSV<tspan x="144" dy="35">export</tspan></text>
+  <text x="450" y="296">Pion adds<tspan x="450" dy="35">a button</tspan></text>
+  <text x="756" y="296">Sandboxed<tspan x="756" dy="35">test passes</tspan></text>
+
+  <text x="144" y="479">Fix duplicate<tspan x="144" dy="35">orders</tspan></text>
+  <text x="450" y="479">Subagents<tspan x="450" dy="35">trace the bug</tspan></text>
+  <text x="756" y="479">Two clicks,<tspan x="756" dy="35">one order</tspan></text>
+</g>
+</svg>

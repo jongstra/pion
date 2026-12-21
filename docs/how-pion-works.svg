@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="680" viewBox="-20 -20 1160 680" role="img" aria-label="Pion runs agent commands in an OS sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 1160 680" role="img" aria-label="Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
 <style>
   svg { --bg: #fff; --band: #f5f5f7; --card: #fff; --ink: #1d1d1f; --soft: #67676c; --line: #d2d2d7; --blue: #0066cc; --blue-tint: #e9f2fd; --green: #1d7a34; --green-tint: #e7f5ea; --red: #c9252d; --red-tint: #fdecec; --amber: #95570a; --amber-tint: #fdf3e0 }
   @media (prefers-color-scheme: dark) { svg { --bg: #000; --band: #161617; --card: #232325; --ink: #f5f5f7; --soft: #a1a1a6; --line: #424245; --blue: #4aa8ff; --blue-tint: #0c2238; --green: #45d16b; --green-tint: #10291a; --red: #ff7a76; --red-tint: #331516; --amber: #f5b04c; --amber-tint: #30230c } }
@@ -21,7 +21,7 @@
       <g><rect class="card" x="44" y="90" width="190" height="130" rx="22"/><text class="t" x="66" y="134">You</text><text class="s" x="66" y="162">give tasks,</text><text class="s" x="66" y="184">give permission</text></g>
       <g><path class="edge" d="M242 155 H371" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="140" text-anchor="middle">task, yes or no</text></g>
 
-      <g><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and the pi agent</text><text class="s" x="402" y="138">Pinned versions, running with your rights</text>
+      <g><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and its subagents</text><text class="s" x="402" y="138">The pinned pi runtime runs with your permissions</text>
         <rect class="pill" x="400" y="162" width="104" height="48" rx="14"/><text class="chip" x="452" y="191" text-anchor="middle">File check</text>
         <rect class="pill" x="514" y="162" width="114" height="48" rx="14"/><text class="chip" x="571" y="191" text-anchor="middle">Model check</text>
         <rect class="pill" x="638" y="162" width="118" height="48" rx="14"/><text class="chip" x="697" y="191" text-anchor="middle">Permissions</text></g>

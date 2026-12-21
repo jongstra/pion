@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="294" viewBox="0 0 900 294" role="img" aria-label="Pion and its subagents use the same model and session permissions. Prompts and tool results go to the model outside the sandbox. The OS sandbox runs agent commands with internet access closed by default.">
+<style>
+  svg { fill: none; stroke: #828991; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
+  .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
+  .blue { stroke: #3276bd } .sky { fill: #e5f1ff } .amber { stroke: #ac630a } .sand { fill: #fff2dd }
+  .dots { fill: #3276bd } .cursor { fill: #d9850b }
+  text { stroke: none; fill: #1d232a; font: 600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; letter-spacing: -.3px; text-anchor: middle }
+  .sub { font-size: 17px; font-weight: 400; letter-spacing: 0; fill: #444e59 }
+  .compact { display: none }
+  @media (max-width: 610px) {
+    text { display: none }
+    .compact, .compact text { display: inline }
+    .compact text { font-size: 32px; font-weight: 500 }
+  }
+  @media (prefers-color-scheme: dark) {
+    svg { stroke: #96a0ac } .face { fill: #0d1117 } .side { fill: #202833 } .rule { stroke: #46505c } .ink { stroke: #f0f3f6 }
+    .blue { stroke: #80bbff } .sky { fill: #142a42 } .amber { stroke: #f5b04c } .sand { fill: #382919 }
+    .dots { fill: #80bbff } .cursor { fill: #f5b04c }
+    text { fill: #f0f3f6 } .sub { fill: #bec7d1 }
+  }
+</style>
+<defs>
+  <marker id="arrow" orient="auto-start-reverse" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" refX="10" refY="6">
+    <path d="M1 1L10 6 1 11"/>
+  </marker>
+  <g id="plane">
+    <path d="M0 64h96l2 3H2z M96 0l2 3v64l-2-3z" class="side"/>
+    <path d="M0 0h96v64H0z" class="face"/>
+  </g>
+  <g id="console">
+    <use href="#plane"/>
+    <path d="M0 13H96" class="rule"/>
+    <path d="M7 6.5h1m5 0h1m5 0h1" stroke-width="3.5"/>
+    <path d="M11 25l8 6-8 6" class="ink" stroke-width="3"/>
+    <path d="M26 27H65M26 36H53" class="rule" stroke-width="3"/>
+    <rect x="11" y="45" width="6" height="10" class="cursor" stroke="none"/>
+  </g>
+  <g id="agents">
+    <g transform="matrix(.82 .205 -.451 .558 50 0)"><use href="#console"/></g>
+    <path d="M75 53V64H34V72M75 64H109V72" stroke-width="1.3"/>
+    <g transform="matrix(.45 .1125 -.2475 .306 21 70)"><use href="#plane"/><path d="M11 19l11 9-11 9M33 32H68M11 49H43" class="blue" stroke-width="6"/></g>
+    <g transform="matrix(.45 .1125 -.2475 .306 96 70)"><use href="#plane"/><path d="M11 19l11 9-11 9M33 32H68M11 49H43" class="amber" stroke-width="6"/></g>
+  </g>
+  <g id="model" transform="matrix(1 .25 -.55 .68 43 9)">
+    <path d="M5 5H86V78H5Z" class="side"/>
+    <path d="M14 13H77V70H14Z" class="face"/>
+    <path d="M20 5V-2M33 5V-2M46 5V-2M59 5V-2M72 5V-2M20 78V85M33 78V85M46 78V85M59 78V85M72 78V85M-3 15H5M-3 28H5M-3 41H5M-3 54H5M-3 67H5M86 15H94M86 28H94M86 41H94M86 54H94M86 67H94" stroke-width="2"/>
+    <path d="M28 29L46 24 64 41 46 58 28 53 46 41 28 29 46 58M46 24L28 53M46 41H64" class="blue" stroke-width="1.3"/>
+    <g class="dots" stroke="none"><circle cx="28" cy="29" r="3.3"/><circle cx="28" cy="53" r="3.3"/><circle cx="46" cy="24" r="3.3"/><circle cx="46" cy="41" r="3.3"/><circle cx="46" cy="58" r="3.3"/><circle cx="64" cy="41" r="3.3"/></g>
+  </g>
+  <g id="sandbox">
+    <g transform="matrix(1 .25 -.55 .68 38 22)">
+      <use href="#plane"/>
+      <path d="M4 4H92V60H4Z" class="sky blue" stroke-dasharray="4 4"/>
+    </g>
+    <g transform="matrix(.68 .17 -.374 .462 49 10)">
+      <use href="#plane"/>
+      <path d="M0 13H96" class="rule"/>
+      <path d="M18 25L31 36 18 47M40 47H62" class="blue" stroke-width="4"/>
+    </g>
+    <path d="M95 50L111 56V67Q111 78 95 86Q79 78 79 67V56Z" class="face blue" stroke-width="1.7"/>
+    <path d="M87 66l6 6 10-12" class="blue" stroke-width="2.5"/>
+  </g>
+</defs>
+<rect class="face" width="100%" height="100%" rx="16" stroke="none"/>
+
+<use href="#agents" transform="translate(49 48) scale(1.34)"/>
+<text x="146" y="217">Pion and its subagents</text>
+<text x="146" y="243" class="sub">Use the same model</text>
+<text x="146" y="265" class="sub">and session permissions</text>
+
+<g marker-start="url(#arrow)" marker-end="url(#arrow)">
+  <path d="M253 111C303 111 320 58 371 58"/>
+  <path d="M253 130C303 130 320 184 371 184"/>
+</g>
+
+<use href="#model" transform="translate(385 4) scale(1.06)"/>
+<g transform="translate(557 43)">
+  <text style="text-anchor:start">Your model</text>
+  <text style="text-anchor:start" y="26" class="sub">Receives prompts and tool results</text>
+  <text style="text-anchor:start" y="48" class="sub">outside the command sandbox</text>
+</g>
+
+<use href="#sandbox" transform="translate(378 127) scale(1.05)"/>
+<text x="450" y="252">OS sandbox</text>
+<text x="450" y="277" class="sub">Runs agent commands</text>
+
+<path d="M537 184H595M645 184H703" stroke-dasharray="4 6"/>
+<g class="amber" stroke-width="2.1">
+  <path d="M612 181V174a8 8 0 0 1 16 0V181"/>
+  <rect x="607" y="180" width="26" height="19" rx="4" class="sand"/>
+  <path d="M620 187v5" stroke-width="3"/>
+</g>
+
+<g transform="translate(763 184)">
+  <circle r="43" class="side" cy="3"/>
+  <circle r="43" class="face"/>
+  <g class="rule">
+    <ellipse rx="21" ry="43"/>
+    <path d="M0 -43V43M-43 0H43M-37 -22Q0 -11 37 -22M-37 22Q0 11 37 22"/>
+  </g>
+  <path class="blue" d="M-31 -20Q10 -38 28 0L-14 17Q-36 17 -31 -20" stroke-width="1.7"/>
+  <g class="dots" stroke="none"><circle cx="-31" cy="-20" r="4"/><circle cx="28" r="4"/><circle cx="-14" cy="17" r="4"/></g>
+</g>
+<text x="763" y="252">Internet</text>
+<text x="763" y="277" class="sub">Closed by default for commands</text>
+
+<g class="compact">
+  <text x="146" y="228">Pion and<tspan x="146" dy="35">subagents</tspan></text>
+  <text x="706" y="48">Your model<tspan x="706" dy="35">outside the sandbox</tspan></text>
+  <text x="450" y="252">Sandboxed<tspan x="450" dy="35">commands</tspan></text>
+  <text x="763" y="252">Internet<tspan x="763" dy="35">off by default</tspan></text>
+</g>
+</svg>

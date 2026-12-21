@@ -778,9 +778,13 @@ can still forward what it receives.
 
 ### What commands may read
 
-The file tools ask before they read outside the project. A shell command
-cannot ask while it runs, so Pion decides before it starts. **Protect home
-content** is on by default. A command then reads in your home folder only:
+Outside the project, file tools ask before reading ordinary files unless
+a rule already allows access. For example, Pion allows reads in `~/.cache`
+and `/tmp` by default. [Secret-file rules](#secret-files) still apply.
+
+A shell command cannot ask while it runs, so Pion decides before it starts.
+**Protect home content** is on by default. A command then reads in your
+home folder only:
 
 - the project, and the rest of its git repository;
 - your tools: hidden folders such as `~/.cargo` and `~/.config` (the
@@ -1324,6 +1328,8 @@ and skills written for other harnesses may name tools pi does not have
 (subagents, plugin commands), while plain instruction skills port cleanly.
 
 ## What the sandbox does and does not protect against
+
+![Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.](how-pion-works.svg)
 
 **Pion limits where commands can read, write and connect.** Its
 [secret-file rules](#secret-files) match paths and filenames. A command

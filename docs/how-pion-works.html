@@ -150,7 +150,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
   </div>
 
   <figure class="figure" id="figure">
-    <svg class="wide" viewBox="0 0 1120 640" role="img" aria-label="Pion runs agent commands in an OS sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+    <svg class="wide" viewBox="0 0 1120 640" role="img" aria-label="Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
       <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
       <rect class="room" x="8" y="8" width="800" height="624" rx="34"/>
       <text class="where" x="44" y="50">Your computer</text>
@@ -159,7 +159,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
       <g data-s="run net key"><rect class="card" x="44" y="90" width="190" height="130" rx="22"/><text class="t" x="66" y="134">You</text><text class="s" x="66" y="162">give tasks,</text><text class="s" x="66" y="184">give permission</text></g>
       <g data-s="run net key"><path class="edge" d="M242 155 H371" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="140" text-anchor="middle">task, yes or no</text></g>
 
-      <g data-s="run net key repo"><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and the pi agent</text><text class="s" x="402" y="138">Pinned versions, running with your rights</text>
+      <g data-s="run net key repo"><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and its subagents</text><text class="s" x="402" y="138">The pinned pi runtime runs with your permissions</text>
         <rect class="pill" x="400" y="162" width="104" height="48" rx="14"/><text class="chip" x="452" y="191" text-anchor="middle">File check</text>
         <rect class="pill" x="514" y="162" width="114" height="48" rx="14"/><text class="chip" x="571" y="191" text-anchor="middle">Model check</text>
         <rect class="pill" x="638" y="162" width="118" height="48" rx="14"/><text class="chip" x="697" y="191" text-anchor="middle">Permissions</text></g>
@@ -188,13 +188,13 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
         <text class="chip" x="902" y="544">Open</text><text class="s" x="902" y="565">any public host</text></g>
     </svg>
 
-    <svg class="small" viewBox="0 0 380 1040" role="img" aria-label="Pion runs agent commands in an OS sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+    <svg class="small" viewBox="0 0 380 1040" role="img" aria-label="Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
       <rect class="room" x="2" y="4" width="376" height="850" rx="28"/>
       <text class="where" x="26" y="36">Your computer</text>
       <g data-s="run net key"><rect class="card" x="50" y="54" width="280" height="72" rx="18"/><text class="t" x="70" y="85">You</text><text class="s" x="70" y="108">give tasks, decide</text></g>
       <g data-s="run net key"><path class="edge" d="M190 133 V171" marker-start="url(#a2)" marker-end="url(#a2)"/><text class="l" x="204" y="157">task, yes or no</text></g>
       <defs><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
-      <g data-s="run net key repo"><rect class="card" x="50" y="180" width="280" height="146" rx="18"/><text class="t" x="70" y="213">Pion and the pi agent</text><text class="s" x="70" y="236">Pinned, running with your rights</text>
+      <g data-s="run net key repo"><rect class="card" x="50" y="180" width="280" height="146" rx="18"/><text class="t" x="70" y="213">Pion and its subagents</text><text class="s" x="70" y="236">pi runs with your permissions</text>
         <rect class="pill" x="66" y="256" width="78" height="50" rx="12"/><text class="chip" x="105" y="278" text-anchor="middle">File</text><text class="chip" x="105" y="295" text-anchor="middle">check</text>
         <rect class="pill" x="151" y="256" width="78" height="50" rx="12"/><text class="chip" x="190" y="278" text-anchor="middle">Model</text><text class="chip" x="190" y="295" text-anchor="middle">check</text>
         <rect class="pill" x="236" y="256" width="78" height="50" rx="12"/><text class="chip" x="275" y="278" text-anchor="middle">Asks</text><text class="chip" x="275" y="295" text-anchor="middle">you</text></g>
