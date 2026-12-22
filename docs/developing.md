@@ -67,8 +67,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **`pion setup` (`lib/setup.mjs`) is for the user, on the host.** It may
   change `enabledModels`, because choosing a server there is the user's
   approval; nothing else in Pion may. It installs and downloads nothing.
-  Save only after the last question, and add to what the user has: only
-  settings that still equal the templates are replaced. Recognize a server
+  Save only after the last question, and add to what the user has. The
+  template's server is replaced only on an install nobody has used
+  (`untouched`): someone can work with the template's LM Studio for months
+  without changing a file, so a saved chat counts as use. Recognize a server
   through a route that needs no key before asking for one, since ports 8000
   and 8888 are common. The tool call it tries goes through the same model
   entry and pi client as a session. `MODELS` holds the suggestions. Say it

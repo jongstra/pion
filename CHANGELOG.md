@@ -8,6 +8,10 @@
   model that fits your memory. Macs with 16 GB up to 32 GB get an 8-bit Sharp
   Spark X2.6 4B. Existing settings stay as they are until you
   run it.
+- **Installation.** If your shell can't find `pion` yet, or a package is
+  missing, the installer now ends with the line to add or the command to run.
+- **API keys.** A key with a character that can't be sent, such as "…", is now
+  reported as that, not as a server that is down.
 - **Unsloth Studio.** Pion now tells Unsloth to leave its own web, Python and
   terminal tools off. They run outside Pion's sandbox, and `unsloth run` could
   use them for requests without tools, such as the summary of a long chat.

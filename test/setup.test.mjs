@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { loadEndpoints } from "../lib/endpoints.mjs";
@@ -41,8 +41,9 @@ function script(answers) {
 /** @typedef {{ url: string, key?: string, body?: any }} Seen */
 /** A stand-in for a model server.
  * @param {import("node:test").TestContext} t
- * @param {{ probe?: Record<string, unknown>, key?: string, models?: object[], reply?: object[] }} options `probe`: answers by path */
-async function modelServer(t, { probe = {}, key, models = [], reply = CALL }) {
+ * @param {{ probe?: Record<string, unknown>, key?: string, openList?: boolean, models?: object[], reply?: object[] }} options
+ *   `probe`: answers by path. `openList`: the models are listed without the key */
+async function modelServer(t, { probe = {}, key, openList = false, models = [], reply = CALL }) {
   /** @type {Seen[]} */ const seen = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -52,7 +53,7 @@ async function modelServer(t, { probe = {}, key, models = [], reply = CALL }) {
       seen.push({ url, key: req.headers.authorization, ...(body && { body: JSON.parse(body) }) });
       res.setHeader("content-type", "application/json");
       if (url in probe) return res.end(JSON.stringify(probe[url]));
-      if (key && req.headers.authorization !== `Bearer ${key}`) { res.statusCode = 401; return res.end("{}"); }
+      if (key && !(openList && url === "/v1/models") && req.headers.authorization !== `Bearer ${key}`) { res.statusCode = 401; return res.end("{}"); }
       if (url === "/v1/models") return res.end(JSON.stringify({ data: models }));
       if (url !== "/v1/chat/completions") { res.statusCode = 404; return res.end("{}"); }
       res.setHeader("content-type", "text/event-stream");
@@ -155,6 +156,59 @@ test("a later setup keeps the user's other servers, comments, keys and model lis
   assert.deepEqual(json(dir, "settings.json").enabledModels, ["omlx/org/New-Model"]);
 });
 
+test("the template's LM Studio stays for someone who uses it", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { probe: OMLX, models: [{ id: "m" }] });
+  /** @type {Record<string, (dir: string) => void>} */
+  const uses = {
+    "a saved chat": dir => { mkdirSync(join(dir, "sessions/--work--"), { recursive: true }); writeFileSync(join(dir, "sessions/--work--/1.jsonl"), "{}\n"); },
+    "another default model": dir => writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...json(dir, "settings.json"), defaultModel: "mine" })),
+    "a key": dir => writeFileSync(join(dir, "auth.json"), JSON.stringify({ lmstudio: { type: "api_key", key: "mine" } })),
+  };
+  const after = async (/** @type {(dir: string) => void} */ prepare) => {
+    const dir = agentFolder();
+    prepare(dir);
+    await setup({ agentDir: dir, templates, io: script(["1", "1"]).io, machine: MAC, servers: only("omlx", baseUrl) });
+    return [loadEndpoints(dir).map(({ id }) => id).sort(), json(dir, "settings.json").enabledModels];
+  };
+  for (const [name, use] of Object.entries(uses)) assert.deepEqual(await after(use), [["lmstudio", "omlx"], ["lmstudio/**", "omlx/**"]], name);
+  assert.deepEqual(await after(dir => mkdirSync(join(dir, "sessions/--work--"), { recursive: true })), [["omlx"], ["omlx/**"]], "an empty folder is no chat");
+});
+
+test("a missing, malformed or late key can still be entered", { skip }, async t => {
+  // This server lists its models to everyone and wants the key for the chat.
+  const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key: "right", openList: true, models: [{ id: "m" }] });
+  const dir = agentFolder(), servers = only("omlx", baseUrl);
+  const late = script(["1", "1", "1", "sk-abc…def", "wrong", "1", "right"]);
+  await setup({ agentDir: dir, templates, io: late.io, machine: MAC, servers });
+  assert.equal(storedApiKey(dir, "omlx"), "right");
+  assert.match(late.text(), /The request failed: 401[^]*What now\?\n +1\. Enter an API key\n +2\. Choose again/);
+  assert.match(late.text(), /has a character that an API key cannot have/);
+  assert.doesNotMatch(late.text(), /needs a model that calls tools/, "the model is not to blame");
+  assert.deepEqual(seen.filter(({ body }) => body).map(({ key }) => key), ["Bearer unused", "Bearer wrong", "Bearer right"]);
+  // A saved key that cannot be sent is named, not reported as a server that is down.
+  writeFileSync(join(dir, "auth.json"), JSON.stringify({ omlx: { type: "api_key", key: "sk-…" } }));
+  const saved = script(["1", "right", "1"]);
+  await setup({ agentDir: dir, templates, io: saved.io, machine: MAC, servers });
+  assert.match(saved.text(), /The saved key has a character/);
+  assert.equal(storedApiKey(dir, "omlx"), "right");
+  // Without a key yet, setup says where to find it.
+  const locked = await modelServer(t, { probe: OMLX, key: "right", models: [{ id: "m" }] });
+  const first = script(["1"]);
+  await assert.rejects(setup({ agentDir: agentFolder(), templates, io: first.io, machine: MAC, servers: only("omlx", locked.baseUrl) }), SetupStopped);
+  assert.match(first.text(), /The server asks for an API key\. You created it when you set up oMLX/);
+});
+
+test("oMLX is offered only where it can run or already does", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { probe: OMLX });
+  const offered = async (/** @type {typeof MAC} */ machine, /** @type {string} */ url) => {
+    const run = script([]);
+    await assert.rejects(setup({ agentDir: agentFolder(), templates, io: run.io, machine, servers: only("omlx", url) }), SetupStopped);
+    return /\d\. oMLX/.test(run.text());
+  };
+  const off = "http://127.0.0.1:1/v1";
+  assert.deepEqual([await offered(MAC, off), await offered(LINUX, off), await offered(LINUX, baseUrl)], [true, false, true]);
+});
+
 test("another program on the port gets no key, and stopping at any question saves nothing", { skip }, async t => {
   const other = await modelServer(t, { probe: { "/health": { status: "ok" } }, key: "k" });
   const real = await modelServer(t, { probe: OMLX, key: "k", models: [{ id: "m" }] });
@@ -171,8 +225,9 @@ test("another program on the port gets no key, and stopping at any question save
   assert.deepEqual(other.seen.map(({ url, key }) => [url, key]), [["/health", undefined], ["/health", undefined]]);
   for (const answers of [[], ["q"], ["1"], ["1", "k"], ["1", "k", "q"], ["1", "a", "b", "c"]]) await stops(real.baseUrl, answers);
   // Not running yet: the steps name the suggestion, and Unsloth's own tools are off in the command.
-  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*jongstra\/Muse-Glimmer[^\n]*uncensored: [^]*Or: Shiftedx\/[^\n]*regular[^]*Still no answer/);
-  assert.match(await stops("http://127.0.0.1:1/v1", ["2", "q"]), /unsloth run --model peculiar-ragdoll\/Sharp-Spark-X2\.6-4B-GGUF:Q6_K_XL --disable-tools/);
+  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*create an API key[^]*Models > Downloader[^\n]*\n +jongstra\/Muse-Glimmer[^\n]*uncensored: [^]*Or: Shiftedx\/[^\n]*regular[^]*Still no answer/);
+  // Nor may a second Unsloth take the next port, where Pion does not look.
+  assert.match(await stops("http://127.0.0.1:1/v1", ["2", "q"]), /answer n when it asks to start[^]*unsloth run --model peculiar-ragdoll\/Sharp-Spark-X2\.6-4B-GGUF:Q6_K_XL --disable-tools\n[^\n]*unsloth studio stop/);
   writeFileSync(join(dir, "settings.json"), "{ broken");
   before[2] = "{ broken";
   assert.equal(await stops(real.baseUrl, ["1", "k", "1"]), "", "a broken file is reported before the first question");
@@ -192,9 +247,11 @@ test("a model that does not call the tool is not saved unless the user insists",
     return checkToolCall({ id: "s", baseUrl: server.baseUrl }, { id: "m" }, "k");
   };
   assert.equal(await outcome(CALL), null);
-  assert.match(await outcome(call("read_file.read_file")) ?? "", /cannot use \(read_file\.read_file\)/);
-  assert.match(await outcome(call("read_file", "{}")) ?? "", /cannot use/);
-  assert.match(await checkToolCall({ id: "s", baseUrl: "http://127.0.0.1:1/v1" }, { id: "m" }, "k") ?? "", /The request failed/);
+  assert.match((await outcome(call("read_file.read_file")))?.text ?? "", /cannot use \(read_file\.read_file\)/);
+  assert.match((await outcome(call("read_file", "{}")))?.text ?? "", /cannot use/);
+  const down = await checkToolCall({ id: "s", baseUrl: "http://127.0.0.1:1/v1" }, { id: "m" }, "k");
+  assert.equal(down?.kind, "request");
+  assert.match(down?.text ?? "", /The request failed/);
 });
 
 test("another address gets a name of its own, or the one it already has", { skip }, async t => {

@@ -177,6 +177,9 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 4. Offers the offline docs (below).
 5. On a first install in a terminal, offers to [set up a model](#use-pion-setup).
 
+If `pion` can't start yet, because of your `PATH` or a missing package, the
+last lines say what to do.
+
 Then start `pion` in your project.
 
 | Location | Default | Override |
@@ -255,13 +258,15 @@ Run `pion setup` in a terminal. A first install offers it as its last step. It
 asks which server and model to use, and saves them after a test.
 
 1. **Choose a server.** Setup checks which of the three is running at its usual
-   address, or at the one in your settings. If the one you want isn't running,
-   it shows how to install it and which model to download, and waits. It
-   installs and downloads nothing itself. For a server elsewhere, choose
-   *Another address*.
+   address, or at the one in your settings. It leaves out oMLX on a machine
+   that can't run it. If the one you want isn't running, it shows how to
+   install it and which model to download, and waits. It installs and
+   downloads nothing itself. For a server elsewhere, choose *Another address*.
 2. **Enter the API key** if the server asks for one. It stays hidden and goes
    to that server only. Setup first checks that the program on that port
-   really is oMLX, Unsloth Studio or LM Studio.
+   really is oMLX, Unsloth Studio or LM Studio. Some servers list their
+   models without a key and ask for it at the first chat: you can enter it
+   then too.
 3. **Choose a model.** Pion asks it for one tool call. If that fails, choose
    another model or save it anyway.
 
@@ -279,7 +284,8 @@ offers the
 (18.7 GB). Pion's sandbox and permission questions are the same for both.
 
 On a new install your choice replaces the LM Studio entry from Pion's
-templates. Later it is added to what you already have. Choosing a server allows
+templates. Once you have a saved chat, or have changed the server, the model
+or the key yourself, it is added to what you already have. Choosing a server allows
 all its models, unless `enabledModels` already covers the one you picked: then
 that list stays as it is. Stopping setup saves nothing. In a container or
 without a terminal, the installer doesn't offer it.
@@ -304,7 +310,8 @@ recognizes Unsloth from its model list, or from a provider name that contains
 ### Set up oMLX or Unsloth Studio by hand
 
 1. **Install the server and download a model** that supports tool calls.
-   oMLX asks for both on first start. In Unsloth Studio, load the model
+   When you first open oMLX, it has you create an API key. Then download a
+   model in its web dashboard. In Unsloth Studio, load the model
    before you start Pion, and [turn off its own tools](#turn-off-unsloths-own-tools).
 2. **Check the context window.** oMLX reports the most the model supports,
    which can be far more than your memory holds. Set a lower context window

@@ -197,10 +197,6 @@ echo "==> Runtime checks"
 node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
 "$CONTEXT_BIN" --version
 PION_DIR= "$BIN_DIR/pion" --version
-case ":$PATH:" in
-  *":$BIN_DIR:"*) ;;
-  *) echo "NOTE: $BIN_DIR is not in your PATH — add it to your shell profile." >&2 ;;
-esac
 
 # The sandbox engine needs ripgrep everywhere, plus bubblewrap + socat on
 # Linux. The pion launcher refuses to start when any of these are missing.
@@ -217,6 +213,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   fi
 fi
 if [ -n "$MISSING" ]; then
+  # The last lines of this script say it again.
   echo "WARNING: missing sandbox dependencies:$MISSING" >&2
   if [ "$(uname -s)" = "Linux" ]; then
     echo "         pion will refuse to start until you install these packages (apt/dnf/...):$MISSING" >&2
@@ -358,9 +355,33 @@ echo "    Discover names: /context search <name>, or browse the registry online:
 echo "      https://github.com/neuledge/context/tree/main/registry"
 echo "    Not in the registry? /context add <git-url|llms.txt-url> works too."
 
-# Last, because it may wait for a model server to be installed: everything else
-# is done by now. Only for settings this run created, and not where the address
-# of the server was given or found above. Without a terminal it does nothing.
+# After everything else, because it may wait for a model server to be installed.
+# Only for settings this run created, and not where the address of the server
+# was given or found above. Without a terminal it does nothing. Ctrl+C ends
+# setup but not this script, so the lines below always come.
 if [ -n "$SEEDED_MODELS" ] && [ -z "$LMS_URL" ]; then
+  trap : INT
   PION_DIR= PION_AGENT_DIR="$PION_AGENT_DIR" "$BIN_DIR/pion" setup --offer || true
+  trap - INT
+fi
+
+# The very last lines: what stops "pion" from starting. A new Mac does not have
+# ~/.local/bin in its PATH, and anything said earlier has scrolled away.
+ON_PATH=1
+case ":$PATH:" in *":$BIN_DIR:"*) ;; *) ON_PATH= ;; esac
+if [ -n "$MISSING" ] || [ -z "$ON_PATH" ]; then
+  echo
+  echo "==> Before you can start Pion:"
+  if [ -n "$MISSING" ]; then
+    if [ "$(uname -s)" = "Linux" ]; then echo "    Install these packages:$MISSING"; else echo "    Run: brew install ripgrep"; fi
+  fi
+  if [ -z "$ON_PATH" ]; then
+    case "${SHELL:-}" in
+      */zsh) PROFILE="$HOME/.zshrc" ;;
+      */bash) if [ "$(uname -s)" = "Darwin" ]; then PROFILE="$HOME/.bash_profile"; else PROFILE="$HOME/.bashrc"; fi ;;
+      *) PROFILE="your shell's profile" ;;
+    esac
+    echo "    Add this line to $PROFILE and open a new terminal, or your shell won't find pion:"
+    echo "      export PATH=\"$BIN_DIR:\$PATH\""
+  fi
 fi
