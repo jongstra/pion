@@ -5,7 +5,7 @@
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { agentDirectory } from '../lib/paths.mjs';
+import { agentDirectory, inContainer } from '../lib/paths.mjs';
 import { SetupStopped, setup } from '../lib/setup.mjs';
 
 /** One question. A reader per question gives the terminal back in between, so
@@ -25,7 +25,7 @@ const args = process.argv.slice(2), offer = args[0] === '--offer';
 const terminal = process.stdin.isTTY && process.stdout.isTTY;
 try {
   if (args.length > (offer ? 1 : 0)) throw new SetupStopped('Usage: pion setup');
-  if (offer && (!terminal || process.env.CI)) process.exit(0);
+  if (offer && (!terminal || process.env.CI || inContainer())) process.exit(0);
   if (!terminal) throw new SetupStopped('pion setup asks questions, so run it in a terminal. To edit the settings yourself, see docs/reference.md, "Set up a local model".');
   if (offer && !/^(y(es)?)?$/i.test((await prompt('\nSet up a model now? [Y/n] '))?.trim() ?? 'n')) throw new SetupStopped('Skipped. Run pion setup whenever you like.');
   await setup({ agentDir: agentDirectory(), templates: fileURLToPath(new URL('../templates/agent/', import.meta.url)), io: {

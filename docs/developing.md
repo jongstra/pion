@@ -51,8 +51,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   once, and what it said is reported: an earlier default of Pion's, a limit
   picked in pi's settings menu and a deliberate value cannot be told apart.
   After that only what is missing is added, so a user's later values stay.
-  The launcher runs it at every start and `install.sh` at a reinstall
-  (`bin/refresh-settings.mjs`). A file that does not parse is left to pi. No
+  The launcher runs it at every start (`lib/config-home.mjs`) and `install.sh`
+  at a reinstall (`bin/prepare-config.mjs`). A file that does not parse is
+  left to pi. No
   other setting is touched: `enabledModels` least of all, which is the user's
   approval of models. To change the values, edit the template and raise its
   mark; a test holds the two together. Why these values: three hours covers a

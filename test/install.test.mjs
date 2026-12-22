@@ -126,13 +126,10 @@ test('only a first install without a given server address starts setup, and what
   const f = fixture(t), extra = { ...stubInstaller(f), PION_LMSTUDIO_URL: '', SHELL: '/bin/zsh' };
   // With the sandbox's tools there, only the PATH can be missing.
   for (const tool of ['rg', 'bwrap', 'socat']) writeFileSync(join(f.dir, 'stubs', tool), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-  // In a container the address comes from the host instead (see install.sh).
-  const container = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
   const first = run(f, 'install.sh', [], extra);
-  if (container) assert.doesNotMatch(first.stdout, /SETUP/);
-  else assert.ok(first.stdout.includes(`SETUP --offer ${f.agent}\n`), 'a setup that was stopped does not fail the install');
+  assert.ok(first.stdout.includes(`SETUP --offer ${f.agent}\n`), 'a setup that was stopped does not fail the install');
   // A new Mac does not have the folder in its PATH.
-  const last = `${container ? '' : `SETUP --offer ${f.agent}\n`}\n==> Before you can start Pion:\n    Add this line to ${f.home}/.zshrc and open a new terminal, or your shell won't find pion:\n      export PATH="${f.bin}:$PATH"\n`;
+  const last = `SETUP --offer ${f.agent}\n\n==> Before you can start Pion:\n    Add this line to ${f.home}/.zshrc and open a new terminal, or your shell won't find pion:\n      export PATH="${f.bin}:$PATH"\n`;
   assert.ok(first.stdout.endsWith(last), first.stdout.slice(-500));
   const update = run(f, 'install.sh', [], { ...extra, PATH: `${f.bin}:${extra.PATH}` });
   assert.doesNotMatch(update.stdout, /SETUP/, 'an update leaves the choice alone');

@@ -223,111 +223,12 @@ if [ -n "$MISSING" ]; then
   fi
 fi
 
-# Pion uses its own isolated config dir (~/.pion/agent), so nothing in the
-# user's ~/.pi is touched or read. Seed the closed sandbox profile there.
-PION_SANDBOX="$PION_AGENT_DIR/sandbox.json"
-chmod 700 "$PION_AGENT_DIR"
-if [ ! -e "$PION_AGENT_DIR/.pion-agent" ]; then
-  (set -C; echo pion-agent-v1 > "$PION_AGENT_DIR/.pion-agent")
-fi
-if [ ! -f "$PION_SANDBOX" ]; then
-  echo "==> Writing closed sandbox profile to $PION_SANDBOX"
-  PION_DIR="$PION_DIST_DIR" PION_SEED_PATH="$PION_SANDBOX" node --input-type=module -e '
-    import { pathToFileURL } from "node:url";
-    const lib = (f) => import(pathToFileURL(process.env.PION_DIR + "/lib/" + f).href);
-    const [{ baseProfile, loadOrgConfig }, { writeJson }] = await Promise.all([lib("profiles.mjs"), lib("settings.mjs")]);
-    writeJson(process.env.PION_SEED_PATH, baseProfile("closed", loadOrgConfig()));
-  '
-else
-  echo "==> Pion sandbox profile exists, leaving untouched: $PION_SANDBOX"
-fi
-
-# Scaffold editable config templates (never overwrite existing files; an
-# existing settings.json is given Pion's request settings, once).
-# Config lives in four files under ~/.pion/agent (review them in
-# templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
-# endpoint), settings.json (default model + curation), AGENTS.md (global
-# agent instructions pi injects into every session). Models are discovered
-# from each endpoint automatically. The templates name a local LM Studio
-# server (http://localhost:1234/v1); on a first install in a terminal
-# "pion setup" then asks which server and model to use (the last step below).
-echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
-SEEDED_MODELS=""
-for f in models.json auth.json settings.json; do
-  if [ ! -f "$PION_AGENT_DIR/$f" ]; then
-    cp "$PION_DIST_DIR/templates/agent/$f" "$PION_AGENT_DIR/$f"
-    echo "    $PION_AGENT_DIR/$f"
-    if [ "$f" = "models.json" ]; then SEEDED_MODELS=1; fi
-  elif [ "$f" = "settings.json" ]; then
-    # One from before the template had the request settings leaves pi at five
-    # minutes for a silent model server and three retries: a long conversation
-    # on a local server then fails with a body timeout. It is given Pion's
-    # present values for those, once; everything else in it is kept.
-    node "$PION_DIST_DIR/bin/refresh-settings.mjs" "$PION_AGENT_DIR/$f" "$PION_DIST_DIR/templates/agent/$f" ||
-      echo "    WARNING: could not bring $PION_AGENT_DIR/$f to Pion's request settings; compare it with $PION_DIST_DIR/templates/agent/$f by hand." >&2
-  else
-    echo "    $PION_AGENT_DIR/$f exists, leaving untouched"
-  fi
-done
-# AGENTS.md: seeded like the others, and replaced when it is an unchanged
-# older Pion default (never when you edited it) so instruction fixes reach
-# existing installs.
-node "$PION_DIST_DIR/lib/agent-instructions.mjs" "$PION_AGENT_DIR/AGENTS.md" "$PION_DIST_DIR/templates/agent/AGENTS.md" ||
-  echo "    WARNING: could not check $PION_AGENT_DIR/AGENTS.md against the new default; compare it with $PION_DIST_DIR/templates/agent/AGENTS.md by hand." >&2
-# auth.json holds the real org API key: owner-only, always (a plain cp
-# inherits the umask — 644 on most machines). The dir itself too: session
-# transcripts (everything the model saw) live here.
-chmod 600 "$PION_AGENT_DIR/auth.json"
-
-# Inside a container, "localhost" is the container itself, so the scaffolded
-# lmstudio baseUrl (http://localhost:1234/v1) can never reach LM Studio on the
-# host. When models.json was seeded fresh inside a container, rewrite that one
-# entry to a URL that crosses the boundary (docs/reference.md "Dev containers and
-# LM Studio on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
-# models.json is never touched (edit it by hand instead).
-LMS_URL=""
-if [ -n "$SEEDED_MODELS" ]; then
-  if [ -n "${PION_LMSTUDIO_URL:-}" ]; then
-    LMS_URL="$PION_LMSTUDIO_URL"
-  elif [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
-    # Which URL reaches the host's LM Studio depends on the engine (Docker
-    # Desktop vs docker-in-WSL) and the container network (default vs compose
-    # bridge) — and name-based detection lies: Docker Desktop's Windows
-    # hosts-file entry for host.docker.internal leaks through WSL DNS even
-    # when the engine is docker-in-WSL. So probe instead, most-preferred
-    # first: the pion relay (templates/lmstudio-relay.service) on the
-    # container's own gateway, the relay on the docker default-bridge gateway
-    # (reachable from compose/custom networks too — verified empirically),
-    # then Docker Desktop's host proxy. First /models that answers wins.
-    GW="$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')"
-    RELAY_URL="http://${GW:-172.17.0.1}:11234/v1"
-    for u in "$RELAY_URL" "http://172.17.0.1:11234/v1" "http://host.docker.internal:1234/v1"; do
-      if node -e 'fetch(process.argv[1]+"/models",{signal:AbortSignal.timeout(1500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' "$u" 2>/dev/null; then
-        LMS_URL="$u"
-        break
-      fi
-    done
-    if [ -z "$LMS_URL" ]; then
-      # Nothing answered — LM Studio (or the relay) may simply be off right
-      # now. Default to the relay convention, which is the documented setup.
-      LMS_URL="$RELAY_URL"
-      echo "    NOTE: no LM Studio endpoint answered from this container; defaulting to the relay URL." >&2
-      echo "          See docs/reference.md 'Dev containers and LM Studio on Windows' for the host relay setup + verification." >&2
-    fi
-  fi
-  if [ -n "$LMS_URL" ]; then
-    # Preserve the scaffold comments, and encode the URL as a JSON string.
-    # A replacement callback keeps URL characters such as & and $ literal.
-    node -e '
-      const fs = require("fs"), path = process.argv[1], url = process.argv[2];
-      const text = fs.readFileSync(path, "utf8");
-      const next = text.replace(/("lmstudio"\s*:\s*\{\s*"baseUrl"\s*:\s*)"[^"]*"/,
-        (_, prefix) => prefix + JSON.stringify(url));
-      fs.writeFileSync(path, next);
-    ' "$PION_AGENT_DIR/models.json" "$LMS_URL"
-    echo "    lmstudio baseUrl -> $LMS_URL (container/override detected)"
-  fi
-fi
+# Pion uses its own config folder (~/.pion/agent): nothing in the user's ~/.pi
+# is touched or read. Fill it from templates/agent/, never over a file, apart
+# from Pion's own request settings and unedited older instructions.
+FIRST_INSTALL=1
+if [ -f "$PION_AGENT_DIR/models.json" ]; then FIRST_INSTALL=; fi
+PI_CODING_AGENT_DIR="$PION_AGENT_DIR" node "$PION_DIST_DIR/bin/prepare-config.mjs"
 
 # Required checks and config setup succeeded. Optional docs are independent.
 trap - 0 HUP INT TERM
@@ -357,9 +258,9 @@ echo "    Not in the registry? /context add <git-url|llms.txt-url> works too."
 
 # After everything else, because it may wait for a model server to be installed.
 # Only for settings this run created, and not where the address of the server
-# was given or found above. Without a terminal it does nothing. Ctrl+C ends
+# was given. Without a terminal or in a container it does nothing. Ctrl+C ends
 # setup but not this script, so the lines below always come.
-if [ -n "$SEEDED_MODELS" ] && [ -z "$LMS_URL" ]; then
+if [ -n "$FIRST_INSTALL" ] && [ -z "${PION_LMSTUDIO_URL:-}" ]; then
   trap : INT
   PION_DIR= PION_AGENT_DIR="$PION_AGENT_DIR" "$BIN_DIR/pion" setup --offer || true
   trap - INT

@@ -47,16 +47,3 @@ test('every shipped AGENTS.md is current or recognized for migration', () => {
   catch { return; } // Source archive or Git unavailable.
   for (const id of revisions.split('\n').filter(Boolean)) check(sha(git('show', id + ':' + file)));
 });
-
-// install.sh runs the script by path; started through a symlinked folder
-// (macOS /tmp -> /private/tmp) it used to exit silently without seeding.
-test('the install-time script also runs when started through a symlinked path', async () => {
-  const { mkdirSync, symlinkSync, existsSync } = await import('node:fs');
-  const dir = mkdtempSync(join(tmpdir(), 'pion-agents-cli-'));
-  try {
-    symlinkSync(join(ROOT, 'lib'), join(dir, 'lib-link'));
-    mkdirSync(join(dir, 'home'));
-    execFileSync(process.execPath, [join(dir, 'lib-link', 'agent-instructions.mjs'), join(dir, 'home', 'AGENTS.md'), TEMPLATE]);
-    assert.ok(existsSync(join(dir, 'home', 'AGENTS.md')));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});

@@ -151,11 +151,12 @@ test('the file tools get their operations from the sandbox, in one place', () =>
 
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others
 // start something the agent does not choose: pi itself (launcher), ripgrep
-// with fixed arguments (secret-files), and the docs tool for a command the
-// user typed (context.ts, install-docs). A new name here needs that question
-// answered: can the agent decide what runs?
+// with fixed arguments (secret-files), the docs tool for a command the user
+// typed (context.ts, install-docs), and `ip route` when install.sh runs in a
+// container (prepare-config). A new name here needs that question answered:
+// can the agent decide what runs?
 test('only the known places start a process', () => {
-  assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'extensions/context.ts',
+  assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'bin/prepare-config.mjs', 'extensions/context.ts',
     'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
 });
 
