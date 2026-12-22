@@ -4,8 +4,6 @@ import { existsSync } from "node:fs";
 import { audit } from "../lib/audit.mjs";
 import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
 
-// Only this launcher receives the restart request, even after /resume switches projects.
-
 type Mode = "closed" | "restricted" | "open";
 
 // applyMode, plus the one thing it can do that the user must hear about: a
@@ -122,6 +120,7 @@ export default function (pi: ExtensionAPI) {
       if (target === 'closed') ctx.ui.notify('Domain exceptions are suspended in closed mode. Saved exceptions resume in restricted/open mode.', 'info');
       setStatus(ctx, target);
       ctx.ui.notify(`Pion mode → ${target}. Restarting Pion. ${restart}`, "info");
+      // Only the launcher that started this pi receives it, also after /resume switched projects.
       process.send?.({ type: "pion:restart", cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
         sessionFile: noSession ? undefined : saved });
       ctx.shutdown();

@@ -1,8 +1,8 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { refreshNotes, refreshRequestSettings, readJson, readJsonChecked, updateJson, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js";
 import { SETTINGS_DEFAULTS } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-defaults.js";
@@ -55,6 +55,19 @@ test("widenModelGlobs is idempotent and a no-op on already-globstar or missing c
   const q = tempSettings();
   writeJson(q, { theme: "dark" }); // no enabledModels key at all
   assert.equal(widenModelGlobs(q), false);
+});
+
+// Someone who keeps their settings in a dotfiles folder has a link here.
+test("changing settings.json at a start writes through a link instead of replacing it", () => {
+  const real = tempSettings(), link = tempSettings();
+  writeJson(real, { enabledModels: ["lmstudio/*"] });
+  mkdirSync(dirname(link));
+  symlinkSync(real, link);
+  assert.equal(widenModelGlobs(link), true);
+  assert.ok(refreshRequestSettings(link, TEMPLATE).added.length);
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.deepEqual(readJson(real, {}).enabledModels, ["lmstudio/**"]);
+  assert.ok(readJson(real, {}).httpIdleTimeoutMs);
 });
 
 // readJson swallows a parse failure and returns its fallback, which is right
