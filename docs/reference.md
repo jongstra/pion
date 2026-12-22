@@ -1246,9 +1246,18 @@ Pion. It accepts 1 to 16. Above 8, it also raises the number of tasks per call.
 ```
 
 Every worker that runs at the same time needs room for its own context in the
-server's memory.
+server's memory. How much depends on the model, and servers do not report it.
+So `maxSubagents` is a maximum: if the server says it is out of memory, Pion
+halves the number for the rest of the session and shows a notice. The worker
+that was refused waits for others to finish and tries again. If there is no
+room for it even alone, it reports what it has so far.
 
-- **Use 1** on a Mac with 32 GB and a model of around 30B.
+Pion recognizes the memory errors of oMLX and common wordings such as "out of
+memory". A server that slows down or crashes instead gives it nothing to act
+on.
+
+- **Use 1** on a Mac with 32 GB and a model of around 30B, to avoid running out
+  in the first place.
 - **With a draft model, more may not be faster.** oMLX turns draft decoding off
   while it handles several requests. In our test with Glimmer 1.5 30B on an M2
   Ultra, one to four requests at once all took the same time per task.
@@ -1256,7 +1265,7 @@ server's memory.
   to allow as many requests at once: oMLX allows 8 unless you change it.
   LM Studio's parallel requests share one context window.
 
-`/doctor` shows the value in use for each server.
+`/doctor` shows the maximum set for each server.
 
 ### Limits and errors
 

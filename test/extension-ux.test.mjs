@@ -773,6 +773,7 @@ test("subagent: reads overlap, work runs in order and stops at an unfinished tas
   requests.length = 0;
   const abort = new AbortController();
   const cancelled = run(abort.signal, ["A", "B"], "work");
+  while (!requests.length) await null;
   abort.abort();
   await assert.rejects(cancelled, { name: "AbortError" });
   assert.equal(requests.length, 1);
@@ -794,16 +795,20 @@ test("subagent: an edit that stopped early keeps the next edit from starting, bu
   assert.equal(reads.isError, false);
 });
 
-test("subagent: maxSubagents sets how many reads overlap for its own server and allows a larger batch", async t => {
+/** The subagent extension by itself, with these settings per server in models.json. */
+async function subagentWith(t, servers) {
   const models = join(agentDir, "models.json");
-  t.after(() => rmSync(models, { force: true }));
-  writeFileSync(models, JSON.stringify({ providers: {
-    big: { baseUrl: "http://127.0.0.1:9/v1", maxSubagents: 12 }, small: { baseUrl: "http://127.0.0.1:9/v1", maxSubagents: 1 },
-    other: { baseUrl: "http://127.0.0.1:9/v1" },
-  } }));
-  const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
-  assert.deepEqual(loaded.errors, []);
-  const { ctx, run, tool } = await workerFixture(t, loaded);
+  writeFileSync(models, JSON.stringify({ providers: Object.fromEntries(
+    Object.entries(servers).map(([id, settings]) => [id, { baseUrl: "http://127.0.0.1:9/v1", ...settings }])) }));
+  try {
+    const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
+    assert.deepEqual(loaded.errors, []);
+    return await workerFixture(t, loaded);
+  } finally { rmSync(models, { force: true }); }
+}
+
+test("subagent: maxSubagents sets how many reads overlap for its own server and allows a larger batch", async t => {
+  const { ctx, run, tool } = await subagentWith(t, { big: { maxSubagents: 12 }, small: { maxSubagents: 1 }, other: {} });
   assert.equal(tool.parameters.properties.tasks.maxItems, 12);
   assert.equal(ext("subagent.ts").tools.get("subagent").definition.parameters.properties.tasks.maxItems, 8);
   let open = 0, peak = 0;
@@ -820,6 +825,113 @@ test("subagent: maxSubagents sets how many reads overlap for its own server and 
     assert.equal((await run(undefined, tasks, mode)).isError, false);
     assert.equal(peak, expected, `${provider} ${mode}`);
   }
+});
+
+const noMemory = { stopReason: "error", errorMessage: "400 oMLX prefill memory guard rejected this prompt: Prefill would require ~50.1 GB peak" };
+
+test("subagent: a server that runs out of memory gets fewer workers at once for the rest of the session", async t => {
+  const { ctx, retry, run } = await subagentWith(t, { omlx: { maxSubagents: 12 }, other: {} });
+  retry.enabled = false;
+  const notices = [];
+  ctx.ui.notify = (text, level) => notices.push([level, text]);
+  let open = 0, peak = 0, fits = 3, asked = [];
+  ctx.modelRegistry.streamSimple = (_model, { messages }) => ({ async result() {
+    const task = messages[1].content.split("\n")[0];
+    asked.push(task);
+    peak = Math.max(peak, ++open);
+    const refused = open > fits;
+    const reply = refused ? noMemory : says("Report on " + task);
+    // A refusal comes back before any answer, so the limit drops before a slot is free.
+    for (let i = refused ? 1 : 3; i; i--) await new Promise(resolve => setImmediate(resolve));
+    open--;
+    return { role: "assistant", usage: {}, ...reply };
+  } });
+  const batch = async (provider, count) => {
+    peak = 0;
+    asked = [];
+    ctx.model = { ...ctx.model, provider };
+    const tasks = Array.from({ length: count }, (_, i) => "Task " + i);
+    const { content, isError } = await run(undefined, tasks);
+    assert.equal(isError, false, content[0].text);
+    assert.deepEqual(content.slice(1).map(c => c.text), tasks.map((task, i) => `Task ${i + 1}: Report on ${task}`));
+    return peak;
+  };
+  assert.equal(await batch("omlx", 12), 12);
+  // Nine requests failed together, which halved the limit once. Six were still too many.
+  assert.deepEqual(notices.map(([level, text]) => [level, text.match(/run (\w+) at a time/)[1]]), [["warning", "6"], ["warning", "3"]]);
+  assert.match(notices[0][1], /omlx ran out of memory/);
+  assert.equal(await batch("omlx", 12), 3, "the next call starts at the lowered number");
+  assert.equal(notices.length, 2);
+
+  // Another server keeps its own number. Tasks that already began go before new ones.
+  fits = 1;
+  assert.equal(await batch("other", 4), 3);
+  assert.deepEqual(asked.slice(0, 3), ["Task 0", "Task 1", "Task 2"]);
+  assert.equal(asked.at(-1), "Task 3");
+  assert.match(notices[2][1], /other ran out of memory.*run one at a time/);
+  assert.equal(await batch("other", 4), 1);
+  assert.equal(notices.length, 3);
+});
+
+test("subagent: a worker that runs out of memory alone reports what it has", async t => {
+  const { calls, ctx, file, replies, requests, run } = await subagentWith(t, { omlx: {} });
+  ctx.model = { ...ctx.model, provider: "omlx" };
+  const read = { stopReason: "toolUse", content: [calls[0]] };
+  replies.push(read, read, noMemory, says("Findings"));
+  assert.match((await run()).content[0].text, /Stopped early.*Findings/s);
+  const results = requests[3].messages.filter(m => m.role === "toolResult").map(m => m.content.map(c => c.text));
+  assert.equal(results[0][0], file);
+  assert.equal(results[1][0], "[text omitted]");
+  assert.match(results[1][1], /the limit of the server's memory\. This is your last reply/);
+  replies.push(noMemory);
+  assert.match((await run()).content[0].text, /Failed\. Model stopped \(error\): 400 oMLX prefill memory guard/);
+  assert.equal(requests.length, 5, "the same prompt alone would fail again");
+
+  // Two workers: the first waits for the second, tries again alone, then reports.
+  const { streamSimple } = ctx.modelRegistry, order = [];
+  let finish;
+  const first = [read, noMemory, noMemory, says("Findings")];
+  const answer = reply => ({ role: "assistant", content: [], usage: {}, ...reply, timestamp: Date.now() });
+  ctx.modelRegistry.streamSimple = (_model, { messages }) => ({ result() {
+    const task = messages[1].content.split("\n")[0];
+    order.push(task);
+    if (task === "Second") return new Promise(resolve => { finish = () => { order.push("Second is done"); resolve(answer(says("All of it"))); }; });
+    if (first.length === 3) setTimeout(() => finish(), 20);
+    return answer(first.shift());
+  } });
+  const both = await run(undefined, ["First", "Second"]);
+  assert.equal(both.content[0].text, "Task 1 stopped early, Task 2 OK\n");
+  assert.match(both.content[1].text, /Findings/);
+  assert.deepEqual(order, ["First", "Second", "First", "Second is done", "First", "First"]);
+  ctx.modelRegistry.streamSimple = streamSimple;
+
+  // Cancelling also reaches a worker that waits for the others.
+  const abort = new AbortController();
+  let open = 0;
+  ctx.model = { ...ctx.model, provider: "elsewhere" };
+  ctx.modelRegistry.streamSimple = (_model, _context, { signal }) => ({ result: () => open++ === 0
+    ? { role: "assistant", content: [], usage: {}, ...noMemory }
+    : new Promise(resolve => signal.addEventListener("abort", () => resolve({ role: "assistant", content: [], usage: {}, stopReason: "aborted" }))) });
+  const waiting = run(abort.signal, ["A", "B"]);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(open, 2);
+  abort.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(open, 2, "nothing is sent after cancelling");
+});
+
+test("subagent: tell a server without memory from other failures", async () => {
+  const { isOutOfMemory } = await import("../lib/subagent.mjs");
+  const error = errorMessage => ({ stopReason: "error", errorMessage });
+  for (const text of [noMemory.errorMessage,
+    "oMLX memory guard: Request aborted mid-prefill: process memory limit exceeded (usage 45.1 GB)",
+    "Memory limit exceeded during prefill (chunked) at 4096/9000 tokens: 45.1GB exceeds physical cap 44.0GB (after reclaim)",
+    "Prefill context too large for available memory",
+    "Request could not be admitted because no request or cache cleanup progress was observed for 60.0s (admission_paused).",
+    "500 CUDA out of memory", "[METAL] Command buffer execution failed: Insufficient Memory"]) assert.ok(isOutOfMemory(error(text)), text);
+  for (const reply of [error("503 server overloaded"), error("the request exceeds the available context size"), error(undefined),
+    error("Request could not be admitted because store-cache cleanup stayed full for 60.0s"),
+    { stopReason: "stop", errorMessage: "out of memory" }]) assert.ok(!isOutOfMemory(reply), reply.errorMessage);
 });
 
 test("subagent: a long success cannot hide another worker's failure when reports are trimmed", async t => {

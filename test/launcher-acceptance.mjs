@@ -58,6 +58,13 @@ const server = createServer((req, res) => {
         return;
       }
       const answer = respond(request);
+      if (answer.refuse) {
+        // oMLX refuses a prompt with a 400, or inside a stream that has already begun.
+        res.writeHead(answer.stream ? 200 : 400, { 'Content-Type': answer.stream ? 'text/event-stream' : 'application/json' });
+        const error = JSON.stringify({ error: { message: answer.refuse, type: 'invalid_request_error', code: 'prefill_memory_exceeded' }, type: 'error' });
+        res.end(answer.stream ? `data: ${error}\n\ndata: [DONE]\n\n` : error);
+        return;
+      }
       const delta = Array.isArray(answer)
         ? { tool_calls: answer.map((tool, index) => ({ index, id: `call_${requests}_${index}`, ...tool })) }
         : { content: answer };
@@ -308,12 +315,17 @@ try {
   // tool, even if the server sends a structured call for one anyway.
   model.max_completion_tokens = 16384;
   const workers = [];
+  const refusals = {
+    Inspect: { refuse: 'oMLX prefill memory guard rejected this prompt: Prefill would require ~50.1 GB peak' },
+    'Try writing': { refuse: 'oMLX memory guard: Request aborted mid-prefill: process memory limit exceeded', stream: true },
+  };
   respond = request => {
     if (names(request).includes('subagent')) return request.messages.at(-1).role === 'tool'
       ? 'DONE' : [call('subagent', { tasks: ['Inspect', 'Try writing', 'Try delegating'] })];
     workers.push(request);
-    const last = request.messages.at(-1).content;
-    switch (last.split('\n')[0]) {
+    const last = request.messages.at(-1).content, task = last.split('\n')[0], refusal = refusals[task];
+    if (refusal) { delete refusals[task]; return refusal; }
+    switch (task) {
       case 'Inspect': return [read];
       case 'Try writing': return [call('bash', { command: 'touch forbidden' })];
       case 'Try delegating': return [call('subagent', { tasks: ['Again'] })];
@@ -322,7 +334,7 @@ try {
   };
   const batch = await launch(settings, ['--no-session', '--exclude-tools', 'grep']);
   assert.equal(batch.code, 0, batch.output);
-  assert.equal(workers.length, 6, batch.output);
+  assert.equal(workers.length, 8, 'six replies, and two requests the server first had no memory for\n' + batch.output);
   for (const worker of workers) {
     assert.deepEqual(names(worker), ['find', 'ls', 'read']);
     assert.equal(worker.max_completion_tokens, 16384, 'each worker respects the lower server limit');

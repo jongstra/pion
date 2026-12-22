@@ -9,7 +9,7 @@ import { projectInstructions } from '../lib/project-instructions.mjs';
 import { selectedModel } from '../lib/provider-models.mjs';
 import { budgetedExcerpt, outputBudget, readBudget } from '../lib/read-guard.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
-import { providerOptions, retryPolicy, subagentHistory } from '../lib/subagent.mjs';
+import { isOutOfMemory, providerOptions, retryPolicy, subagentHistory, workerSlots } from '../lib/subagent.mjs';
 import { MAX_DOUBLED_TURNS, assistantText, isDoubledName, looksLikeAttemptedToolCall, repairMessage, withRetryNote } from '../lib/tool-call-repair.mjs';
 
 const read = ['read', 'grep', 'find', 'ls'];
@@ -36,6 +36,8 @@ export default function (pi: ExtensionAPI) {
   // Like every other endpoint setting, read once at start. provider.ts reports an invalid file.
   const endpoints = loadEndpoints(getAgentDir(), () => {});
   const maxTasks = Math.max(minTasks, ...endpoints.map(e => e.maxSubagents ?? 0));
+  // What each server could handle this session, once it has run out of memory.
+  const lowered = new Map<string, number>();
   pi.registerTool({
     name: 'subagent', label: 'Subagent', exposure: 'model-only', executionMode: 'sequential',
     promptSnippet: 'Delegate independent read-only tasks or use work mode for tasks that edit files and run commands, one after another.',
@@ -51,7 +53,8 @@ export default function (pi: ExtensionAPI) {
       if (!model) throw new Error('No active model for subagents.');
       const settings = pi.getSettings();
       const options = providerOptions(settings), retry = retryPolicy(settings);
-      const atOnce = mode === 'work' ? 1 : endpoints.find(e => e.id === model.provider)?.maxSubagents ?? DEFAULT_SUBAGENTS;
+      const atOnce = lowered.get(model.provider) ?? endpoints.find(e => e.id === model.provider)?.maxSubagents ?? DEFAULT_SUBAGENTS;
+      const slots = workerSlots(mode === 'work' ? 1 : atOnce);
       const active = pi.getActiveTools(), allowed = mode === 'work' ? work : read;
       const tools = ctx.tools.filter(t => active.includes(t.name) && allowed.includes(t.name))
         .map(({ name, description, parameters }) => ({ name, description, parameters }));
@@ -90,16 +93,30 @@ export default function (pi: ExtensionAPI) {
           messages[messages.length - 1] = { ...last, content: typeof last.content === 'string' ? last.content + note : [...last.content, text(note)] } as Message;
         };
         const ask = async () => {
-          for (let attempt = 1; ; attempt++) {
+          for (let attempt = 1; ;) {
             signal?.throwIfAborted();
             requireSandbox();
+            const started = slots.running;
             const reply = await ctx.modelRegistry.streamSimple(model, { messages: doubled ? [withRetryNote(system), ...messages.slice(1)] : messages }, {
               ...options, signal, reasoning: ctx.thinkingLevel === 'off' ? undefined : ctx.thinkingLevel,
             }).result();
             pi.appendUsage({ kind: 'subagent', provider: reply.provider, model: reply.model, usage: reply.usage });
             signal?.throwIfAborted();
+            if (isOutOfMemory(reply)) {
+              // Alone it would fail again. Otherwise let others finish first, and do not count this as
+              // a retry. Workers that fail together saw the same crowd, so they halve the limit once.
+              const crowd = Math.max(started, slots.running);
+              if (crowd < 2) return reply;
+              const most = slots.halve(crowd);
+              if (most < (lowered.get(model.provider) ?? atOnce)) {
+                lowered.set(model.provider, most);
+                ctx.ui.notify(`Pion: ${model.provider} ran out of memory. Read-only subagents now run ${most === 1 ? 'one' : most} at a time on it for the rest of this session.`, 'warning');
+              }
+              await slots.requeue();
+              continue;
+            }
             if (attempt > retry.maxRetries || isContextOverflow(reply) || !isRetryableAssistantError(reply)) return reply;
-            await sleep(retryDelayMs(retry, attempt), undefined, { signal });
+            await sleep(retryDelayMs(retry, attempt++), undefined, { signal });
           }
         };
 
@@ -113,8 +130,9 @@ export default function (pi: ExtensionAPI) {
           }
           const reply = await ask();
           let failed: Report | undefined;
-          if (isContextOverflow(reply)) {
-            // The estimate was too low, or workers share the server's memory. Ask once
+          const noMemory = isOutOfMemory(reply);
+          if (noMemory || isContextOverflow(reply)) {
+            // The estimate was too low, or the server has less room than the model. Ask once
             // more without the newest results, even if this was the request for a report.
             if (omitted) return { error: modelError(reply) };
             omitted = true;
@@ -124,7 +142,7 @@ export default function (pi: ExtensionAPI) {
               if (message.role !== 'toolResult') break;
               messages[i] = { ...message, content: [text(budgetedExcerpt('', 0, message.isError))] };
             }
-            failed = wrapUp('the end of your context window', modelError(reply));
+            failed = wrapUp(noMemory ? 'the limit of the server\'s memory' : 'the end of your context window', modelError(reply));
           } else if (reply.stopReason === 'length') {
             const partial = stopped && assistantText(reply).trim();
             if (partial) return { answer: clip(partial), stopped };
@@ -186,19 +204,16 @@ export default function (pi: ExtensionAPI) {
         }
         return { error: 'Worker reached its request limit without a report.' };
       };
-      const reports: Report[] = [];
-      let started = 0, halted = false;
-      const lane = async () => {
-        while (started < tasks.length) {
-          const index = started++;
-          const report: Report = halted ? { error: 'Not started, since an earlier task did not finish.', skipped: true }
-            : await run(tasks[index], index).catch(() => ({ error: 'Subagent request failed.' }));
-          reports[index] = report;
-          // Work tasks edit the same files. Never build on a half-finished change.
-          if (mode === 'work' && (report.error || report.stopped)) halted = true;
-        }
-      };
-      await Promise.all(Array.from({ length: atOnce }, lane));
+      let halted = false;
+      const reports = await Promise.all(tasks.map(async (task, index): Promise<Report> => {
+        await slots.take();
+        const report: Report = halted ? { error: 'Not started, since an earlier task did not finish.', skipped: true }
+          : await run(task, index).catch(() => ({ error: 'Subagent request failed.' }));
+        // Work tasks edit the same files. Never build on a half-finished change.
+        if (mode === 'work' && (report.error || report.stopped)) halted = true;
+        slots.release();
+        return report;
+      }));
       signal?.throwIfAborted();
       const content = reports.map((report, index) => {
         const caution = mode === 'work' && !report.skipped ? ' Check for partial changes before retrying.' : '';

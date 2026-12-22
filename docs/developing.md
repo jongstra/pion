@@ -178,6 +178,14 @@ exercise the resulting behavior, including which refusals Pion remembers.
   Run work tasks in order and skip the rest after one fails or stops early,
   since they share one working tree. Read `maxSubagents` only from the user's
   `models.json`. A repository must not decide how much memory the server uses.
+- **Back off when the server runs out of memory.** Do not estimate the number
+  of workers from memory. The need per token differs several times between
+  models, servers do not report it, and the server can be another machine.
+  `isOutOfMemory` knows the wording of oMLX 0.8.8. Check it when that changes.
+  `workerSlots` halves the limit by the number of workers that ran when the
+  request started, so workers refused together lower it once. A refused worker
+  gives up its slot and goes before tasks that have not started. Without other
+  workers, waiting cannot help: treat it like a request that does not fit.
 - **A worker reports before it runs out.** Check its room before every
   request and keep `reportTokens` free, also when budgeting its tool results.
   Append the request for a report to the last message, because some chat
