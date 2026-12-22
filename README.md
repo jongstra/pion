@@ -49,7 +49,8 @@ pion setup
 - **Local.** Setup suggests a server and a model for your machine:
   [oMLX](https://github.com/jundot/omlx) on Apple silicon,
   [Unsloth Studio](https://unsloth.ai/docs/new/studio) elsewhere. It shows how
-  to install them, connects Pion and [tests a tool call](docs/reference.md#set-up-a-local-model).
+  to install them, can have oMLX download the model, connects Pion and
+  [tests a tool call](docs/reference.md#set-up-a-local-model).
 - **Self-hosted.** Choose *Another address*, or
   [edit the settings](docs/reference.md#endpoints-modelsjson) yourself.
 

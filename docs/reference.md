@@ -260,15 +260,19 @@ asks which server and model to use, and saves them after a test.
 1. **Choose a server.** Setup checks which of the three is running at its usual
    address, or at the one in your settings. It leaves out oMLX on a machine
    that can't run it. If the one you want isn't running, it shows how to
-   install it and which model to download, and waits. It installs and
-   downloads nothing itself. For a server elsewhere, choose *Another address*.
+   install it, and waits. It installs nothing itself. For a server elsewhere,
+   choose *Another address*.
 2. **Enter the API key** if the server asks for one. It stays hidden and goes
    to that server only. Setup first checks that the program on that port
    really is oMLX, Unsloth Studio or LM Studio. Some servers list their
    models without a key and ask for it at the first chat: you can enter it
    then too.
-3. **Choose a model.** Pion asks it for one tool call. If that fails, choose
-   another model or save it anyway.
+3. **Choose a model.** If the oMLX on this Mac doesn't have the suggested
+   model yet, you can choose to download it here. The download runs in oMLX, so
+   it goes on if you stop setup. For the other servers, setup shows how to get
+   the model.
+4. **Wait for the test.** Pion asks the model for one tool call. If that fails,
+   choose another model or save it anyway.
 
 | Machine | Suggested server | Suggested model |
 |---|---|---|

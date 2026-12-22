@@ -30,6 +30,7 @@ try {
   if (offer && !/^(y(es)?)?$/i.test((await prompt('\nSet up a model now? [Y/n] '))?.trim() ?? 'n')) throw new SetupStopped('Skipped. Run pion setup whenever you like.');
   await setup({ agentDir: agentDirectory(), templates: fileURLToPath(new URL('../templates/agent/', import.meta.url)), io: {
     say: (...lines) => console.log(lines.join('\n')), ask: question => prompt(question), secret: question => prompt(question, true),
+    progress: line => process.stdout.write(`\r\x1b[K${line}`),
   } });
 } catch (error) {
   if (!(error instanceof SetupStopped)) throw error;

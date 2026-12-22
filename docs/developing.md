@@ -66,8 +66,11 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   on screen and multiplies with this one: it stays off.
 - **`pion setup` (`lib/setup.mjs`) is for the user, on the host.** It may
   change `enabledModels`, because choosing a server there is the user's
-  approval; nothing else in Pion may. It installs and downloads nothing.
-  Save only after the last question, and add to what the user has. The
+  approval; nothing else in Pion may. It installs nothing. The only download
+  is a suggested model the user picks from the menu, which names its size, and
+  the oMLX on the same machine does it, through the routes of its own
+  dashboard (tested with oMLX 0.8.8). They are not a public API: when they
+  fail, setup shows the steps by hand. Save only after the last question, and add to what the user has. The
   template's server is replaced only on an install nobody has used
   (`untouched`): someone can work with the template's LM Studio for months
   without changing a file, so a saved chat counts as use. Recognize a server

@@ -35,15 +35,18 @@ const contents = dir => FILES.map(name => readFileSync(join(dir, name), "utf8"))
 function script(answers) {
   /** @type {string[]} */ const said = [];
   const next = async (/** @type {string} */ question) => { said.push(question); return answers.shift() ?? null; };
-  return { io: { say: (/** @type {string[]} */ ...lines) => { said.push(...lines); }, ask: next, secret: next }, text: () => said.join("\n"), left: answers };
+  const say = (/** @type {string[]} */ ...lines) => { said.push(...lines); };
+  return { io: { say, progress: say, ask: next, secret: next }, text: () => said.join("\n"), left: answers };
 }
 
 /** @typedef {{ url: string, key?: string, body?: any }} Seen */
 /** A stand-in for a model server.
  * @param {import("node:test").TestContext} t
- * @param {{ probe?: Record<string, unknown>, key?: string, openList?: boolean, models?: object[], reply?: object[] }} options
- *   `probe`: answers by path. `openList`: the models are listed without the key */
-async function modelServer(t, { probe = {}, key, openList = false, models = [], reply = CALL }) {
+ * @param {{ probe?: Record<string, unknown>, key?: string, openList?: boolean, models?: object[], reply?: object[], downloads?: object[] }} options
+ *   `probe`: answers by path. `openList`: the models are listed without the key.
+ *   `downloads`: how oMLX's download goes, a step per question. Its last step stays */
+async function modelServer(t, { probe = {}, key, openList = false, models = [], reply = CALL, downloads }) {
+  /** @type {string | undefined} */ let repo;
   /** @type {Seen[]} */ const seen = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -55,6 +58,12 @@ async function modelServer(t, { probe = {}, key, openList = false, models = [], 
       if (url in probe) return res.end(JSON.stringify(probe[url]));
       if (key && !(openList && url === "/v1/models") && req.headers.authorization !== `Bearer ${key}`) { res.statusCode = 401; return res.end("{}"); }
       if (url === "/v1/models") return res.end(JSON.stringify({ data: models }));
+      if (downloads && url === "/admin/api/hf/download") { repo = JSON.parse(body).repo_id; return res.end('{"success":true}'); }
+      if (downloads && url === "/admin/api/hf/tasks") {
+        const step = repo && /** @type {any} */ (downloads.length > 1 ? downloads.shift() : downloads[0]);
+        if (step?.status === "completed") models.push({ id: repo?.split("/").pop() });
+        return res.end(JSON.stringify({ tasks: step ? [{ repo_id: repo, ...step }] : [] }));
+      }
       if (url !== "/v1/chat/completions") { res.statusCode = 404; return res.end("{}"); }
       res.setHeader("content-type", "text/event-stream");
       res.end([...reply.map(choice => `data: ${JSON.stringify({ id: "r", choices: [{ index: 0, ...choice }] })}`), "data: [DONE]", ""].join("\n\n"));
@@ -209,6 +218,34 @@ test("oMLX is offered only where it can run or already does", { skip }, async t 
   assert.deepEqual([await offered(MAC, off), await offered(LINUX, off), await offered(LINUX, baseUrl)], [true, false, true]);
 });
 
+test("oMLX downloads a suggested model when the user picks it, and setup goes on with it", { skip }, async t => {
+  const repo = "jongstra/Spark-X2.6-4B-Sharp-oQ8-fp16", id = "Spark-X2.6-4B-Sharp-oQ8-fp16";
+  const small = { ...MAC, memory: 16 }, asked = (/** @type {Seen[]} */ seen) => seen.filter(({ url }) => url === "/admin/api/hf/download");
+  const run = async (/** @type {Parameters<typeof modelServer>[1]} */ options, /** @type {string[]} */ answers, machine = small) => {
+    const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key: "k", ...options });
+    const dir = agentFolder(), talk = script(["1", "k", ...answers]);
+    const stopped = await setup({ agentDir: dir, templates, io: talk.io, machine, servers: only("omlx", baseUrl) }).then(() => false, error => { assert.ok(error instanceof SetupStopped); return true; });
+    return { stopped, text: talk.text(), downloads: asked(seen), model: json(dir, "settings.json").defaultModel };
+  };
+  const done = await run({ downloads: [{ status: "downloading", progress: 41.7, total_size: 4.4e9, eta_seconds: 61 }, { status: "completed" }] }, [""]);
+  assert.equal(done.model, id);
+  assert.deepEqual(done.downloads, [{ url: "/admin/api/hf/download", key: "Bearer k", body: { repo_id: repo } }]);
+  assert.match(done.text, /1\. Download the suggested jongstra\/Spark[^\n]* \(4\.4 GB\)\n +2\. Look again[^]*41% of 4\.4 GB, about 2 min left[^]*It works/);
+  // Models that are there come first, so Enter never downloads instead of using one.
+  const other = await run({ models: [{ id: "mine" }], downloads: [{ status: "completed" }] }, [""]);
+  assert.deepEqual([other.model, other.downloads], ["mine", []]);
+  assert.match(other.text, /1\. mine\n +2\. Download the suggested/);
+  // What oMLX says went wrong is shown, and the choice comes back.
+  const full = await run({ downloads: [{ status: "failed", error: "Not enough\n free space\u001b[2J" }] }, ["1"]);
+  assert.match(full.text, /did not finish the download: Not enough free space(?!\u001b)[^]*Models > Downloader[^]*1\. Download the suggested/);
+  assert.equal(full.stopped, true);
+  // An oMLX without these routes, and a machine whose memory says nothing about the server.
+  assert.match((await run({}, ["1"])).text, /did not finish the download: HTTP 404[^]*Models > Downloader/);
+  assert.doesNotMatch((await run({}, [], LINUX)).text, /\d\. Download/);
+  // The uncensored suggestion says so here too, with the regular one beside it.
+  assert.match((await run({}, [], MAC)).text, /1\. Download the suggested jongstra\/Muse-Glimmer[^\n]*uncensored: [^\n]*\n +2\. Download Shiftedx\/[^\n]*regular/);
+});
+
 test("another program on the port gets no key, and stopping at any question saves nothing", { skip }, async t => {
   const other = await modelServer(t, { probe: { "/health": { status: "ok" } }, key: "k" });
   const real = await modelServer(t, { probe: OMLX, key: "k", models: [{ id: "m" }] });
@@ -225,7 +262,7 @@ test("another program on the port gets no key, and stopping at any question save
   assert.deepEqual(other.seen.map(({ url, key }) => [url, key]), [["/health", undefined], ["/health", undefined]]);
   for (const answers of [[], ["q"], ["1"], ["1", "k"], ["1", "k", "q"], ["1", "a", "b", "c"]]) await stops(real.baseUrl, answers);
   // Not running yet: the steps name the suggestion, and Unsloth's own tools are off in the command.
-  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*create an API key[^]*Models > Downloader[^\n]*\n +jongstra\/Muse-Glimmer[^\n]*uncensored: [^]*Or: Shiftedx\/[^\n]*regular[^]*Still no answer/);
+  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*create an API key[^]*Pion offers to download a model[^]*Still no answer/);
   // Nor may a second Unsloth take the next port, where Pion does not look.
   assert.match(await stops("http://127.0.0.1:1/v1", ["2", "q"]), /answer n when it asks to start[^]*unsloth run --model peculiar-ragdoll\/Sharp-Spark-X2\.6-4B-GGUF:Q6_K_XL --disable-tools\n[^\n]*unsloth studio stop/);
   writeFileSync(join(dir, "settings.json"), "{ broken");
