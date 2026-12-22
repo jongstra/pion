@@ -430,6 +430,8 @@ test("tool-call-repair: leaves every other reply alone", async () => {
       { type: "text", text: 'Also listing it: <tool_call>{"name": "read", "arguments": {"path": "."' },
       { type: "toolCall", id: "c1", name: "bash", arguments: {} }] },
     "ordinary prose": assistantText("All tests pass; I ran bash earlier."),
+    "markup only in reasoning": { role: "assistant", stopReason: "stop", content: [
+      { type: "thinking", thinking: '<tool_call>{"name":"bash"}' }, { type: "text", text: "Done." }] },
     "markup naming no live tool": assistantText('<tool_call>{"name": "browse_the_web"}'),
     "an aborted turn": { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: '<tool_call>{"name":"bash"}' }] },
     "an errored turn": { role: "assistant", stopReason: "error", content: [{ type: "text", text: '<tool_call>{"name":"bash"}' }] },

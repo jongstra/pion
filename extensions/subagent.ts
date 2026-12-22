@@ -7,7 +7,7 @@ import { selectedModel } from '../lib/provider-models.mjs';
 import { outputBudget } from '../lib/read-guard.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
 import { providerOptions, subagentHistory } from '../lib/subagent.mjs';
-import { looksLikeAttemptedToolCall, repairMessage } from '../lib/tool-call-repair.mjs';
+import { assistantText, looksLikeAttemptedToolCall, repairMessage } from '../lib/tool-call-repair.mjs';
 
 const read = ['read', 'grep', 'find', 'ls'];
 const work = [...read, 'edit', 'write', 'bash'];
@@ -61,7 +61,7 @@ export default function (pi: ExtensionAPI) {
           if (reply.stopReason !== 'stop' && reply.stopReason !== 'toolUse') return { error: 'Model stopped (' + reply.stopReason + ').' };
           const calls = reply.content.filter(c => c.type === 'toolCall');
           if (!calls.length) {
-            const answer = reply.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+            const answer = assistantText(reply).trim();
             if (looksLikeAttemptedToolCall(answer, toolNames)) {
               if (repaired || turn === maxTurns) return { error: 'Worker returned a tool call as plain text.' };
               repaired = true;

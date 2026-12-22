@@ -231,13 +231,29 @@ test('git protections cover hooks and config of the project repository on both p
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+// A home in /tmp would already be writable by the sandbox.
+/** @param {(home: string) => void} run */
+function inHome(run) {
+  return () => {
+    const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
+    const prior = { HOME: process.env.HOME, VIRTUAL_ENV: process.env.VIRTUAL_ENV };
+    try {
+      process.env.HOME = home;
+      run(home);
+    } finally {
+      for (const [name, value] of Object.entries(prior)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+}
+
 // A folder the user allowed for writing is a second place to work: what holds in
 // the project holds there too.
-test('a folder allowed for writing keeps its git hooks, git config and .env files', { skip: noClosedHome() }, () => {
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-added-')));
-  const before = process.env.HOME;
-  process.env.HOME = home;
-  try {
+test('a folder allowed for writing keeps its git hooks, git config and .env files', { skip: noClosedHome() },
+  inHome(home => {
     const project = join(home, 'Projects/app'), lib = join(home, 'Projects/lib'), deep = join(home, 'Projects/group/team/deep');
     for (const repo of [project, lib, deep]) {
       mkdirSync(join(repo, '.git/hooks'), { recursive: true });
@@ -317,11 +333,7 @@ test('a folder allowed for writing keeps its git hooks, git config and .env file
       assert.equal(decide('write', path).verdict, 'allow', path);
     }
     assert.equal(decide('write', join(project, '.git/commondir')).verdict, 'deny');
-  } finally {
-    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
-    rmSync(home, { recursive: true, force: true });
-  }
-});
+  }));
 
 // A list is made at one moment, and a command decides what is readable at that
 // moment: `chmod 000` on a folder, and what is in it was skipped. What cannot be
@@ -385,12 +397,9 @@ test('a git folder that cannot be listed or read is closed whole, never skipped'
   } finally { show(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a folder that cannot be listed in an allowed folder is closed whole, with a notice', { skip: cannotHide || noClosedHome() }, () => {
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-hidden-')));
-  const before = process.env.HOME;
-  process.env.HOME = home;
-  const project = join(home, 'Projects/app'), added = join(home, 'work'), group = join(added, 'group'), repo = join(group, 'repo');
-  try {
+test('a folder that cannot be listed in an allowed folder is closed whole, with a notice', { skip: cannotHide || noClosedHome() },
+  inHome(home => {
+    const project = join(home, 'Projects/app'), added = join(home, 'work'), group = join(added, 'group'), repo = join(group, 'repo');
     for (const dir of [project, join(repo, '.git/hooks')]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(repo, '.git/config'), '');
     const rules = (/** @type {NodeJS.Platform} */ platform, /** @type {string[]} */ notices = []) =>
@@ -428,11 +437,7 @@ test('a folder that cannot be listed in an allowed folder is closed whole, with 
         } finally { chmodSync(folder, 0o755); }
       }
     }
-  } finally {
-    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
-    rmSync(home, { recursive: true, force: true });
-  }
-});
+  }));
 
 // `git submodule update --init` takes over a git folder that lies ready in
 // .git/modules, with its config. Rules for names there (config, hooks) do not
@@ -650,13 +655,8 @@ test('Linux puts no placeholder where a project has no .env; the read deny stays
 
 // "Protect home content": with the switch on, commands read the project, the
 // user's tools and what the user grants, not the rest of the home folder.
-test('with home content protected, commands lose the home folder except the project, tools and grants', { skip: noClosedHome() }, () => {
-  const priorHome = process.env.HOME;
-  // Not in /tmp: commands may write there, and a home folder inside a folder
-  // that is open anyway has no content to protect.
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
-  try {
-    process.env.HOME = home;
+test('with home content protected, commands lose the home folder except the project, tools and grants', { skip: noClosedHome() },
+  inHome(home => {
     const project = join(home, 'Projects', 'app');
     for (const dir of ['Documents', 'Projects/app', 'Projects/other/sub', '.cargo', 'go']) mkdirSync(join(home, dir), { recursive: true });
     for (const file of ['Documents/letter.txt', '.gitconfig', 'notes.txt', 'Projects/other/.env']) writeFileSync(join(home, file), 'x');
@@ -734,16 +734,12 @@ test('with home content protected, commands lose the home folder except the proj
     mkdirSync(join(project, '.pi'));
     writeFileSync(join(project, '.pi', 'policy.json'), '{"protectHome": true}');
     assert.equal(effectivePolicy(project).protectHome, true);
-  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
-});
+  }));
 
 // A command may write the project's `.git` file. It opens nothing outside the
 // project unless the git directory it names belongs to this checkout.
-test('a .git file cannot make a folder of the user readable; real worktrees and submodules keep working', { skip: noClosedHome() }, () => {
-  const priorHome = process.env.HOME;
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
-  try {
-    process.env.HOME = home;
+test('a .git file cannot make a folder of the user readable; real worktrees and submodules keep working', { skip: noClosedHome() },
+  inHome(home => {
     const project = join(home, 'Projects', 'app');
     for (const dir of ['Documents/worktrees/x', 'Projects/app/fake', 'Projects/other']) mkdirSync(join(home, dir), { recursive: true });
     const none = { domains: [], readPaths: [], writePaths: [] };
@@ -826,15 +822,11 @@ test('a .git file cannot make a folder of the user readable; real worktrees and 
     // Dotfiles kept in a repository over the whole home folder open nothing.
     git(home, 'init', '-q');
     assert.ok(denied(project).includes(join(home, 'Documents')));
-  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
-});
+  }));
 
 // A command may replace a folder in a place it may write to by a link.
-test('a write rule inside another one that was replaced by a link opens nothing', { skip: noClosedHome() }, () => {
-  const priorHome = process.env.HOME;
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
-  try {
-    process.env.HOME = home;
+test('a write rule inside another one that was replaced by a link opens nothing', { skip: noClosedHome() },
+  inHome(home => {
     const project = join(home, 'Projects', 'app'), cache = join(home, '.cache'), documents = join(home, 'Documents');
     for (const dir of ['Documents/x', 'Projects/app', '.cache/uv', '.cache/pip']) mkdirSync(join(home, dir), { recursive: true });
     const allowances = { domains: [], readPaths: [join(cache, 'uv')], writePaths: [join(cache, 'uv'), cache, join(cache, 'pip')] };
@@ -921,16 +913,12 @@ test('a write rule inside another one that was replaced by a link opens nothing'
     symlinkSync(documents, project);
     assert.throws(() => open(), /replaced by a link/);
     assert.throws(() => homeContentRules(config, allowances, project), /replaced by a link/);
-  } finally { process.env.HOME = priorHome; rmSync(home, { recursive: true, force: true }); }
-});
+  }));
 
 // What the user linked themselves keeps working; what a command could have
 // linked opens nothing.
-test('linked dotfiles and tools stay readable; a link in a writable place opens nothing', { skip: noClosedHome() }, () => {
-  const prior = { HOME: process.env.HOME, VIRTUAL_ENV: process.env.VIRTUAL_ENV };
-  const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-home-')));
-  try {
-    process.env.HOME = home;
+test('linked dotfiles and tools stay readable; a link in a writable place opens nothing', { skip: noClosedHome() },
+  inHome(home => {
     delete process.env.VIRTUAL_ENV;
     const project = join(home, 'Projects', 'app');
     for (const dir of ['Documents', 'dotfiles/git', 'Projects/app', 'Projects/tool', '.config', '.local/bin', 'envs/py/bin']) mkdirSync(join(home, dir), { recursive: true });
@@ -1003,11 +991,7 @@ test('linked dotfiles and tools stay readable; a link in a writable place opens 
     assert.ok(!denied([]).some(path => path.startsWith(join(home, 'envs'))), 'an active environment');
     process.env.VIRTUAL_ENV = home;
     assert.ok(denied([]).includes(join(home, 'Documents')), 'never the home folder');
-  } finally {
-    for (const [name, value] of Object.entries(prior)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
-    rmSync(home, { recursive: true, force: true });
-  }
-});
+  }));
 
 test('a folder holds itself and what lies in it; `/` holds everything, and a longer name is another folder', () => {
   const lies = [['/a/b', '/a'], ['/a', '/a'], ['/a', '/'], ['/', '/'], ['/ab', '/a'], ['/', '/a'], ['/a', '/a/b']];

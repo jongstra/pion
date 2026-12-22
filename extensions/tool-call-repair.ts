@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { alreadyRepaired, looksLikeAttemptedToolCall, rejectedDouble, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
+import { alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDouble, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
 
 // Ask the model once to re-issue a tool call its server could not parse.
 // Why this exists, and why it is one message rather than a rewrite, is in
@@ -31,25 +31,11 @@ export default function (pi: ExtensionAPI) {
     if (messages) return { messages };
   });
 
-  pi.on("message_end", async (event, ctx) => {
-    const message = event.message as {
-      role?: string;
-      stopReason?: string;
-      content?: unknown;
-    };
-    // Only a finished assistant turn that stopped of its own accord: an error
-    // or an abort is pi's to retry. This also skips a turn whose server
-    // reported a tool-call finish reason while parsing none, which is narrower
-    // than it needs to be and is the known gap in this check.
+  pi.on("message_end", ({ message }, ctx) => {
+    // Let Pi handle errors and aborts. Never retry a reply with a parsed call.
     if (message.role !== "assistant" || message.stopReason !== "stop") return;
-    const blocks = Array.isArray(message.content) ? message.content : [];
-    if (blocks.some((block) => (block as { type?: string })?.type === "toolCall")) return;
-
-    const text = blocks
-      .filter((block) => (block as { type?: string })?.type === "text")
-      .map((block) => (block as { text?: string }).text ?? "")
-      .join("\n");
-    if (!looksLikeAttemptedToolCall(text, pi.getActiveTools())) return;
+    if (message.content.some(block => block.type === "toolCall")) return;
+    if (!looksLikeAttemptedToolCall(assistantText(message), pi.getActiveTools())) return;
 
     // One per user turn, counted from the conversation the model saw. Without
     // this the follow-up queue would be drained again after the reply the
