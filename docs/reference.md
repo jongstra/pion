@@ -1147,10 +1147,13 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   against a mistake, not against a model that insists: what it then replaces
   is gone unless it is in git.
 - **Tool feedback.** After a successful edit, Pion tells the model the first
-  changed line when available. It collapses repeated percentage bars in shell
-  output to their final frame. When pi truncates a failed command, Pion can
-  include up to 4 KB from the start if the usual tail still fits. In a batch,
-  only the last result gets this extra space.
+  changed line when available. In shell results, Pion shows long runs of
+  identical lines once with a count and reduces progress bars to their
+  final frame. The model and saved session see this shorter output.
+  If pi truncates the output, counts cover only the retained tail.
+  The full log, when available, stays unchanged. For failed commands,
+  Pion can also include up to 4 KB from the start if the tail still fits.
+  In a batch, only the last result gets this extra space.
 - **Output budget.** The main agent and each worker budget tool results
   against their own conversation. Results from one turn share the available
   space, even when tools run in parallel. Pion allows for pi's 4,096-token

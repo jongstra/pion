@@ -72,7 +72,7 @@ test('images keep their content and still count toward the batch', () => {
   assert.equal(guard(text('next result'))?.[0].text, '[text omitted]');
 });
 
-test('only repeated shell progress bars collapse before budgeting, preserving warnings and Pion notes', () => {
+test('shell progress bars collapse before budgeting, preserving warnings and Pion notes', () => {
   const bar = Array.from({ length: 101 }, (_, n) => 'Build [===] ' + n + '%').join('\r');
   const warning = '\r\nwarning: file missing\rchecking\n';
   const notice = text('[Pion: access denied]');
@@ -83,6 +83,28 @@ test('only repeated shell progress bars collapse before budgeting, preserving wa
   assert.equal(keep(content, false, 'read'), undefined);
   for (const other of ['\rError: stopped', '\rLink [===] 100%', '\rBuild [===] 0%']) {
     assert.equal(keep(text(bar + other), false, 'bash'), undefined);
+  }
+});
+
+test('shell repeats keep exact counts on either side of a diagnostic and fit the shared budget', () => {
+  const line = 'warning: waiting for worker';
+  const output = (line + '\r\n').repeat(40) + 'worker failed\r\n' + Array(17).fill(line).join('\n');
+  const note = text('\n[Pion: access denied]'.repeat(12));
+  const content = [...text(output), ...note];
+  const budget = outputBudget({ contextWindow: 8192, tokens: 2872 }, ui, 2);
+  assert.deepEqual(budget(content, true, 'bash'), [
+    ...text(line + '\r\n[Pion: 40 identical lines total, including the one above]\r\nworker failed\r\n' +
+      line + '\n[Pion: 17 identical lines total, including the one above]'), ...note,
+  ]);
+  assert.equal(budget(text('subsequent result')), undefined);
+  assert.equal(outputBudget(undefined, ui)(content, false, 'read'), undefined);
+});
+
+test('keep short runs, controls, blank lines and lines that differ in spacing or line endings', () => {
+  const keep = outputBudget(undefined, ui);
+  for (const raw of ['ok\n'.repeat(12), ('x'.repeat(200) + '\n').repeat(2),
+    ...['\n', '   \r\n', '\x1b[31mred\n', 'a\rb\n', 'line\nline \n', 'line\nline\r\n'].map(s => s.repeat(200))]) {
+    assert.equal(keep(text(raw), false, 'bash'), undefined);
   }
 });
 

@@ -222,6 +222,7 @@ try {
   respond = smoke;
   const logResults = JSON.parse(lastRequest).messages.filter(m => m.role === 'tool');
   assert.doesNotMatch(logResults[0].content, /START_MARKER/, 'successful commands retain pi’s tail alone');
+  assert.match(logResults[0].content, /^OK\n\[Pion: 2000 identical lines total, including the one above\].*Full output:/s);
   assert.match(logResults[1].content, /^START_MARKER\n+\[End of command prefix\./);
   assert.equal(saved.code, 0, saved.output);
   assert.match(saved.stderr, /Default model audit\/retired is unavailable\. Using audit\/fixture/);
@@ -299,7 +300,7 @@ try {
   assert.equal(readFileSync(join(repo, path), 'utf8'), 'Changed');
   assert.equal(readFileSync(join(repo, other), 'utf8'), 'Also updated');
   assert.match(turns[5].messages.at(-1).content, /First changed line: 1\./);
-  assert.match(turns[6].messages.at(-1).content, /^ChangedFIRST FAILURE.*LAST FAILURE.*Full output:.*Command exited with code 1/s);
+  assert.match(turns[6].messages.at(-1).content, /^ChangedFIRST FAILURE.*\[Pion: 1999 identical lines total, including the one above\].*LAST FAILURE.*Full output:.*Command exited with code 1/s);
   assert.doesNotMatch(JSON.stringify(turns), /LINKED_CANARY/);
   assert.match(turns[7].messages.at(-1).content, /WORK_COMPLETE/);
 

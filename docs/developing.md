@@ -155,6 +155,15 @@ exercise the resulting behavior, including which refusals Pion remembers.
   mandatory so pi cannot fall back to opening files on the host. The
   `session_start` handlers run in manifest order. `mode.ts` writes the
   project profile before `sandbox.ts` reads it last.
+- **Keep file discovery up to the model.** We tried telling Glimmer 1.5
+  Medium Q4 on oMLX to read known paths directly and to batch independent
+  reads, separately and together. The direct-read rule did best on first
+  calls but used 23 model requests across six tasks versus 22 without it.
+  Across three prompts and three seeds, Glimmer requested the right
+  files immediately in 9 of 9 trials with paths like `./shipping.js`
+  and 1 of 9 with bare names.
+  [Suggest explicit paths](reference.md#other-common-problems) when the
+  location is known. A bare name may refer to a file in a subdirectory.
 - **Subagents stay in the session.** Use the active model through
   `ctx.modelRegistry` and dispatch only active, allowed tools through
   `ctx.executeTool`. This keeps model authorization, tool hooks and the
@@ -168,8 +177,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
   Capture the beginning of a failed command from the sandboxed stream.
   Never reopen its log on the host. Pass the prefix through non-enumerable
   tool details so the budget can omit it without storing a second copy.
-  Compact progress bars only after permission handlers see the original
-  diagnostics. Keep file reads and Pion’s permission notes intact.
+  Let permission handlers see the original diagnostics. Group identical
+  shell lines before collapsing progress bars, since different bars can
+  end on the same frame. Keep file reads and Pion’s permission notes intact.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
