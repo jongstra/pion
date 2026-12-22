@@ -11,7 +11,8 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { loadEndpoints } from "../lib/endpoints.mjs";
 import { storedApiKey } from "../lib/provider-models.mjs";
-import { MODELS, SERVERS, SetupStopped, checkToolCall, emulatesBf16, isModel, preferredServer, setup, suggestions, typedAddress } from "../lib/setup.mjs";
+import { MODELS, SERVERS, checkToolCall, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
+import { SetupStopped, setup, typedAddress } from "../lib/setup.mjs";
 import { noLocalServer, tempFolder } from "./home-fixture.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -105,6 +106,12 @@ test("suggestions fit the machine, and an uncensored one says so and has a regul
   const spark = suggestions("unsloth", LINUX)[0];
   for (const id of ["sharp-spark-x2.6-4b", "peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF", "Sharp-Spark-X2.6-4B-Q6_K_XL"]) assert.ok(isModel(spark, id), id);
   assert.ok(!isModel(spark, "spark-x2.6-4b"));
+});
+
+// Sees the link and the size. Which machine gets a model is not read from there.
+test("the reference guide names every model setup suggests, with its size", () => {
+  const guide = readFileSync(join(root, "docs/reference.md"), "utf8").replace(/\s+/g, " ");
+  for (const { repo, size } of MODELS) assert.ok(guide.includes(`(https://huggingface.co/${repo}) (${size})`), `${repo} (${size})`);
 });
 
 test("a typed address is completed, and one with a password or a query is refused", () => {

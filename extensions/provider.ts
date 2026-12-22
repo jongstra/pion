@@ -12,7 +12,7 @@ import { configuredModel, discoverModels, modelEntry, modelName, selectedModel, 
 function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel>>,
   source: Awaited<ReturnType<typeof discoverModels>> | undefined, ctx: ExtensionContext) {
   if (!source) return "The default provider was missing from models.json at startup.";
-  if (source.status !== "available") return `Startup discovery reported “${source.status}” for the default provider.`;
+  if (!source.models.length) return `Startup discovery reported “${source.status}” for the default provider.`;
   if (!source.models.some(m => m.id === preferred.id)) return "The provider did not list the exact default model ID at startup. Check the ID in /model.";
   if (!ctx.modelRegistry.find(preferred.provider, preferred.id)) return "The provider listed the default, but it was missing from Pion’s allowed models. Check enabledModels in settings.json.";
   return "The provider listed the default, but pi could not select it. Check the model scope and credentials.";

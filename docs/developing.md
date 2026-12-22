@@ -74,14 +74,16 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   without changing a file, so a saved chat counts as use. Recognize a server
   through a route that needs no key before asking for one, since ports 8000
   and 8888 are common. The tool call it tries goes through the same model
-  entry and pi client as a session. `MODELS` holds the suggestions. Say it
-  wherever setup suggests an uncensored model, and name a regular one beside
-  it: an uncensored model follows a harmful instruction in a file or web page
-  more easily. Containers and scripts keep the LM Studio templates.
+  entry and pi client as a session. `MODELS` in `lib/model-servers.mjs` holds
+  the suggestions, and a test compares it with the table in the reference.
+  Say it wherever setup suggests an uncensored model, and name a regular one
+  beside it: an uncensored model follows a harmful instruction in a file or
+  web page more easily. Containers and scripts keep the LM Studio templates.
 - **The oMLX download in setup uses routes that are not a public API.** An
-  oMLX update can change them without notice. `download` in `lib/setup.mjs`
-  calls the ones behind oMLX's own dashboard, with the user's API key:
-  `POST /admin/api/hf/download` and `GET /admin/api/hf/tasks`. It relies on
+  oMLX update can change them without notice. `download` in
+  `lib/model-servers.mjs` calls the ones behind oMLX's own dashboard, with the
+  user's API key: `POST /admin/api/hf/download` and
+  `GET /admin/api/hf/tasks`. It relies on
   oMLX to check the disk space, to resume, and to list the model once its
   task says `completed`. When a call fails, setup shows oMLX's message and the
   steps by hand, so keep those steps correct too. The tests use a stand-in
