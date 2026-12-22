@@ -98,6 +98,25 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
   assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false, 'non-interactive installs and updates do not download docs');
 });
 
+// An organization's own template: a guessed address must not become an endpoint.
+test('the installer changes LM Studio\'s address, and never adds LM Studio to a template without it', t => {
+  const f = fixture(t), copy = join(f.dir, 'copy'), models = join(copy, 'templates/agent/models.json');
+  for (const name of ['bin', 'lib', 'templates', 'org-config.json', 'package.json']) cpSync(join(root, name), join(copy, name), { recursive: true });
+  symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
+  const prepare = (/** @type {string} */ agent) => {
+    const result = spawnSync(process.execPath, [join(copy, 'bin/prepare-config.mjs')], { encoding: 'utf8',
+      env: { ...process.env, HOME: f.home, PI_CODING_AGENT_DIR: agent, PION_LMSTUDIO_URL: 'http://relay:11234/v1' } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.match(prepare(f.agent), /lmstudio baseUrl -> http:\/\/relay:11234\/v1/);
+  assert.deepEqual(loadEndpoints(f.agent).find(({ id }) => id === 'lmstudio')?.baseUrl, 'http://relay:11234/v1');
+  writeFileSync(models, '{ "providers": { "your_org": { "baseUrl": "https://models.example/v1" } } }\n');
+  const other = join(f.dir, 'other');
+  assert.doesNotMatch(prepare(other), /lmstudio/);
+  assert.deepEqual(readFileSync(join(other, 'models.json')), readFileSync(models));
+});
+
 test('an existing settings file is given Pion\'s request settings at a reinstall, once, and keeps everything else', t => {
   const f = fixture(t), extra = stubInstaller(f);
   writeFileSync(join(f.agent, '.pion-agent'), 'pion-agent-v1\n');

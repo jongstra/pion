@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PREVIOUS_DEFAULTS, refreshAgentInstructions } from '../lib/agent-instructions.mjs';
@@ -13,11 +13,11 @@ const ROOT = join(import.meta.dirname, '..');
 const TEMPLATE = join(ROOT, 'templates/agent/AGENTS.md');
 const sha = (/** @type {string | Buffer} */ data) => createHash('sha256').update(data).digest('hex');
 
-test('AGENTS.md is seeded, updated from an unchanged old default, and never overwritten when edited', () => {
+test('AGENTS.md is updated from an unchanged old default, and never overwritten when edited', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pion-agents-'));
   try {
     const installed = join(dir, 'AGENTS.md');
-    assert.equal(refreshAgentInstructions(installed, TEMPLATE), 'seeded');
+    copyFileSync(TEMPLATE, installed);
     assert.equal(refreshAgentInstructions(installed, TEMPLATE), 'current');
     const old = join(dir, 'old.md');
     writeFileSync(old, 'old default\n');

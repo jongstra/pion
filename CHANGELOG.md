@@ -4,6 +4,9 @@
 
 - **Model setup.** On a Mac with an M1 or M2, `pion setup` now tells you when
   the model you chose runs faster with oMLX's Float16 Activations setting.
+- **Linked settings.** If your `settings.json` is a link, for example into a
+  dotfiles folder, Pion now updates the file behind it. Before, it put a copy
+  in the place of the link. If it can't write that file, it says so.
 - **Security update.** The docs tool no longer brings a version of domutils
   with six known issues. Pion did not use the affected functions.
 

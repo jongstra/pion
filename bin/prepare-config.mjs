@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // For install.sh: fill Pion's config folder from the templates and say what
-// was done with each file. The launcher does the same, silently, at every start.
+// was done with each file. Every start does part of this too (config-home.mjs):
+// missing files, the request settings and the profile. Only here: a newer
+// default AGENTS.md, and LM Studio's address in a container.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { refreshAgentInstructions } from '../lib/agent-instructions.mjs';
 import { CONFIG_FILES, seedConfig } from '../lib/config-home.mjs';
-import { saveEndpoint } from '../lib/endpoints.mjs';
+import { loadEndpoints, saveEndpoint } from '../lib/endpoints.mjs';
 import { materializeProfile } from '../lib/mode.mjs';
 import { agentDirectory, inContainer } from '../lib/paths.mjs';
 import { refreshNotes, refreshRequestSettings } from '../lib/settings.mjs';
@@ -47,8 +49,10 @@ for (const name of CONFIG_FILES) {
 }
 
 // In a container "localhost" is the container itself, so the template's address
-// never reaches LM Studio on the host. An existing models.json stays as it is.
-const lmStudio = added.includes('models.json') && (process.env.PION_LMSTUDIO_URL || inContainer() && await lmStudioOnHost());
+// never reaches LM Studio on the host. An existing models.json stays as it is,
+// and so does a template without LM Studio: this never adds an endpoint.
+const lmStudio = added.includes('models.json') && loadEndpoints(agentDir).some(({ id }) => id === 'lmstudio') &&
+  (process.env.PION_LMSTUDIO_URL || inContainer() && await lmStudioOnHost());
 if (lmStudio) {
   if (!saveEndpoint(agentDir, 'lmstudio', lmStudio)) throw new Error(`Could not save ${lmStudio} in ${file('models.json')}.`);
   say(`    lmstudio baseUrl -> ${lmStudio} (container/override detected)`);

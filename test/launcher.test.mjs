@@ -142,6 +142,20 @@ test("a settings file is given Pion's request settings at start, once, and the u
   assert.equal(readFileSync(settings, "utf8"), "{ broken");
 });
 
+test("a settings file that cannot be changed is reported, and Pion still starts", { skip: process.getuid?.() === 0 && "root may write anywhere" }, () => {
+  const f = fixture(), kept = join(f.agentHome, "../kept");
+  mkdirSync(f.agentHome, { recursive: true });
+  mkdirSync(kept);
+  writeFileSync(join(kept, "settings.json"), "{}");
+  symlinkSync(join(kept, "settings.json"), join(f.agentHome, "settings.json"));
+  chmodSync(kept, 0o500);
+  try {
+    const result = runLauncher(f);
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /NOTE: Pion could not update .*settings\.json \(EACCES/);
+  } finally { chmodSync(kept, 0o700); }
+});
+
 test("the launcher loads the same guarded extensions before pi selects the session", () => {
   for (const mode of ["closed", "restricted", "open"]) {
     const f = fixture();
