@@ -340,6 +340,7 @@ Running inside a dev container instead? See
 | A tool such as uv or pre-commit cannot write under `~/.cache` | Grant just its cache folder, for example `/allow ~/.cache/uv` and **Read and change**, then retry. |
 | A gated or private Hugging Face model fails to download | Download it in your own terminal. Pion blocks the usual Hugging Face token files. |
 | No models appear in `/model` | Use `/doctor` to check the endpoint. Start the server or fix the configuration, then restart Pion. |
+| The model searches for files you already named | Start paths in the current folder with `./`. Asking “Compare `./shipping.js` and `./shipping.test.js`” can help the model read both files in one turn. |
 
 ## Updating
 
