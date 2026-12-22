@@ -164,6 +164,12 @@ exercise the resulting behavior, including which refusals Pion remembers.
   and 1 of 9 with bare names.
   [Suggest explicit paths](reference.md#other-common-problems) when the
   location is known. A bare name may refer to a file in a subdirectory.
+- **Check the exit status Pion receives.** Appending `echo $?` can show
+  the model the right number while making a failed command look successful
+  to Pion. We tested the existing bash description and two exit-code hints
+  with Glimmer 1.5 Medium Q4 on oMLX. For each description, Glimmer masked
+  the failure in five of six trials that asked for a failing command's exit
+  code. We kept the shorter description.
 - **Subagents stay in the session.** Use the active model through
   `ctx.modelRegistry` and dispatch only active, allowed tools through
   `ctx.executeTool`. This keeps model authorization, tool hooks and the

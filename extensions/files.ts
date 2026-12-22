@@ -1,10 +1,36 @@
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
+import { normalizeForFuzzyMatch, normalizeToLF } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js';
 import { editOperations, readOperations, writeOperations } from '../lib/sandbox-files.mjs';
 import { agentDirectory } from '../lib/paths.mjs';
 import { readJson } from '../lib/settings.mjs';
 import { visible } from '../lib/display.mjs';
 import { requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
+
+// Pi already rejected this edit. Add locations from its sandboxed snapshot only.
+function locateDuplicates(error: unknown, edits: { oldText: string }[], snapshot?: Buffer) {
+  if (!(error instanceof Error) || !snapshot || snapshot.length > 1024 * 1024) return;
+  const match = /^Found (\d+) occurrences of (?:the text|edits\[(\d+)\]) in /.exec(error.message);
+  if (!match) return;
+  const count = Number(match[1]);
+  if (count < 2 || count > 8) return;
+  const oldText = edits[Number(match[2] ?? 0)]?.oldText;
+  if (!oldText) return;
+  // Match Pi's non-overlapping count, including its normalization of smart quotes.
+  const needle = normalizeForFuzzyMatch(normalizeToLF(oldText));
+  if (!needle) return;
+  const text = normalizeForFuzzyMatch(normalizeToLF(snapshot.toString().replace(/^\uFEFF/, '')));
+  const lines = [];
+  let cursor = 0, line = 1;
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) {
+    if (lines.length === count) return;
+    while (cursor < at) {
+      if (text[cursor++] === '\n') line++;
+    }
+    lines.push(line);
+  }
+  if (lines.length === count) error.message += ' Match lines: ' + lines.join(', ') + '.';
+}
 
 // Pi's read, write and edit tools, with their files opened inside the command
 // sandbox (lib/sandbox-files.mjs). Whether a call may happen at all is
@@ -37,8 +63,14 @@ export default function (pi: ExtensionAPI) {
     renderCall: (args, theme, context) => edit.renderCall!(args, theme, { ...context, argsComplete: false }),
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
-      const tool = createEditToolDefinition(ctx.cwd, { operations: editOperations(ctx.cwd, params.path, signal) });
-      const result = await tool.execute(id, params, signal, update, ctx);
+      let snapshot: Buffer | undefined;
+      const tool = createEditToolDefinition(ctx.cwd, {
+        operations: editOperations(ctx.cwd, params.path, signal, data => { snapshot = data; }),
+      });
+      const result = await tool.execute(id, params, signal, update, ctx).catch(error => {
+        locateDuplicates(error, params.edits, snapshot);
+        throw error;
+      });
       // Give the model the location without exposing surrounding lines from the UI diff.
       const line = result.details?.firstChangedLine;
       if (result.isError || !line) return result;

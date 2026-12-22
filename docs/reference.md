@@ -1148,7 +1148,10 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   against a mistake, not against a model that insists: what it then replaces
   is gone unless it is in git.
 - **Tool feedback.** After a successful edit, Pion tells the model the first
-  changed line when available. In shell results, Pion shows long runs of
+  changed line when available. If Pi rejects an edit because the text occurs
+  more than once, Pion can report the matching line numbers from the same
+  read. This covers up to eight matches in files up to 1 MiB.
+  In shell results, Pion shows long runs of
   identical lines once with a count and reduces progress bars to their
   final frame. The model and saved session see this shorter output.
   If pi truncates the output, counts cover only the retained tail.

@@ -30,6 +30,29 @@ const tools = {};
 for (const extension of [files, searchTools]) extension(/** @type {any} */ ({ on() {}, registerTool: (/** @type {any} */ tool) => { tools[tool.name] = tool; } }));
 const run = (/** @type {string} */ name, /** @type {object} */ params) => tools[name].execute('id', params, undefined, undefined, { cwd });
 
+test('ambiguous edits report only match lines from the existing sandbox read', async () => {
+  const path = join(cwd, 'duplicate.ts');
+  const source = '\uFEFF// PRIVATE\r\n“ready”\r\nstart\r\n// PRIVATE\r\n"ready"\r\nstart\r\n';
+  writeFileSync(path, source);
+  commands = [];
+  const repeated = { oldText: '"ready"\nstart', newText: 'change' };
+  const unique = { oldText: 'start\n// PRIVATE', newText: 'other' };
+  await assert.rejects(run('edit', { path, edits: [repeated] }), error => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /^Found 2 occurrences of the text .*Match lines: 2, 5\.$/);
+    assert.doesNotMatch(error.message, /PRIVATE/);
+    return true;
+  });
+  await assert.rejects(run('edit', { path, edits: [unique, repeated] }), /edits\[1\].*Match lines: 2, 5\.$/);
+  assert.equal(commands.length, 2, 'one sandbox read per failed edit');
+  assert.equal(readFileSync(path, 'utf8'), source);
+
+  for (const text of ['duplicate\n'.repeat(9), 'duplicate\nduplicate\n' + 'x'.repeat(1024 * 1024)]) {
+    writeFileSync(path, text);
+    await assert.rejects(run('edit', { path, edits: [{ oldText: 'duplicate', newText: 'change' }] }), /^Error: Found \d+ occurrences .*unique\.$/);
+  }
+});
+
 test('a missing approved path never redirects a read or edit to another spelling', async () => {
   const path = join(cwd, 'a\u3000b.txt'), other = join(cwd, 'a b.txt');
   writeFileSync(other, 'different file');
