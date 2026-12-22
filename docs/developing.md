@@ -175,8 +175,18 @@ exercise the resulting behavior, including which refusals Pion remembers.
   `ctx.executeTool`. This keeps model authorization, tool hooks and the
   sandbox in force. The overwrite guard sees only the worker's completed
   turns. A read and a write issued together cannot authorize each other.
-  Run work tasks in order and skip the rest after a failure, since they
-  share one working tree.
+  Run work tasks in order and skip the rest after one fails or stops early,
+  since they share one working tree. Read `maxSubagents` only from the user's
+  `models.json`. A repository must not decide how much memory the server uses.
+- **A worker reports before it runs out.** Check its room before every
+  request and keep `reportTokens` free, also when budgeting its tool results.
+  Append the request for a report to the last message, because some chat
+  templates reject a user message after tool results. Ask only if a tool ran,
+  and only once. The exception is a request that overflows the server: repeat
+  it once without the newest results. Mark such a report as stopped early,
+  never as OK. Size reports from the parent's free room before the workers
+  start, because `outputBudget` cuts a batch that does not fit from the end.
+  Keep the report length out of the system prompt so servers can reuse it.
 - **Budget tool results once per assistant turn.** The main agent trims
   only `toolResult` messages at `message_end`, after the sandbox checks
   diagnostics and before pi saves what the model sees. Nested tool calls
@@ -630,7 +640,10 @@ triggers and limits.
   its errors are recorded. Leave fresh prompts unchanged.
   Subagents check their own replies, since pi never sees those calls. A
   worker drops a reply whose calls are all doubled (`isDoubledName`), adds
-  the same instruction to the next request and fails at the same limit.
+  the same instruction to the next request and stops at the same limit.
+  Any other unavailable name or invalid arguments get an error result, and
+  the valid calls beside them run. Three replies in a row without a valid
+  call stop the worker.
 
 See [the detection cases](../test/tool-call-repair.test.mjs) and
 [extension tests](../test/extension-ux.test.mjs).

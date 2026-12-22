@@ -1184,29 +1184,62 @@ file names in the task. The parent receives the reports in task order.
 
 | Mode | Tasks per call | Tools |
 |---|---|---|
-| `read` (default) | 1–8 in parallel | `read`, `grep`, `find`, `ls` |
+| `read` (default) | 1–8, two at a time | `read`, `grep`, `find`, `ls` |
 | `work` | 1–8, one after another | the read tools plus `edit`, `write`, `bash` |
 
 Workers use the active model, session permissions and sandbox. Tools you
 disabled stay disabled. Workers cannot delegate further. A worker must
 read a file itself for the [overwrite guard](#guardrails-against-agent-mistakes)
 to count the read. Edits take effect in the same working tree and remain
-there if you cancel or the task fails. Work tasks never overlap, and a
-failure skips the tasks after it.
+there if you cancel or the task fails. Work tasks never overlap. If one
+fails or stops early, the tasks after it are skipped.
+
+### Run more or fewer at once
+
+Set `maxSubagents` for a server in `~/.pion/agent/models.json`, then restart
+Pion. It accepts 1 to 16. Above 8, it also raises the number of tasks per call.
+
+```jsonc
+"omlx": { "baseUrl": "http://localhost:8000/v1", "maxSubagents": 4 }
+```
+
+Every worker that runs at the same time needs room for its own context in the
+server's memory.
+
+- **Use 1** on a Mac with 32 GB and a model of around 30B, or if the
+  model uses a draft model. oMLX turns draft decoding off while it handles
+  several requests, which can cost all the speed you would gain.
+- **Raise it step by step** on a machine with memory to spare. The server needs
+  to allow as many requests at once: oMLX allows 8 unless you change it.
+  LM Studio's parallel requests share one context window.
+
+`/doctor` shows the value in use for each server.
+
+### Limits and errors
 
 Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
-main agent, reduced to fit its own remaining context. The parent receives
-up to 16,000 characters of each final report and 48,000 per call, so more
-than three tasks get shorter reports. Each worker can make up to
-50 model requests and 200 tool calls. The last request asks for a report,
-so findings are not lost at that limit. If the server returns a tool call
-as plain text, the worker can retry once. If every call in a reply uses a
-doubled name such as `bash.bash`, the worker asks again and gives up at
-the fourth such reply in a row. Pion never runs the text or the rejected
-calls. For parallel tasks, the parent sees each task's status even when
-the reports are trimmed. These requests count towards usage,
-and a local model server may queue them. Start with
-`pion --exclude-tools subagent` to disable delegation.
+main agent, reduced to fit its own remaining context. It can make up to
+50 model requests and 200 tool calls. When it is about to run out of requests,
+tool calls or context, Pion asks it to report what it has. The main agent then
+sees that the task stopped early and may be unfinished.
+
+The parent receives up to 16,000 characters of each report and 48,000 per
+call. The reports get shorter if they would fill more than half the room left
+in the main chat. The parent always sees each task's status, even when the
+reports are trimmed.
+
+- **Invalid tool calls.** The worker gets an error and can try again. It stops
+  after three replies in a row without a valid call.
+- **Doubled names** such as `bash.bash`. If every call in a reply has one, the
+  worker asks again without that reply, and stops at the fourth in a row.
+- **Tool calls returned as plain text.** The worker can retry once, and again
+  after a valid call.
+- **Server errors.** The worker follows the same retry settings as the main
+  agent. If the request still fails, the report contains the server's message.
+
+Pion never runs a rejected call or a call written as text. Worker requests
+count towards usage. Start with `pion --exclude-tools subagent` to disable
+delegation.
 
 ## Offline documentation lookup
 

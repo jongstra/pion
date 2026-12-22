@@ -93,8 +93,10 @@ For an interactive version of the diagram, open
 Try *“Use two read-only subagents to trace the login flow and check its
 tests.”* Or ask a work subagent to fix a bug and run the tests.
 [Subagents](docs/reference.md#subagents) use your active model and share
-the session's permissions and sandbox. Read-only tasks can run in parallel.
-Work tasks run one after another and edit the same working tree.
+the session's permissions and sandbox. Two read-only tasks run at a time, and
+you can [set more or fewer](docs/reference.md#run-more-or-fewer-at-once) to
+suit your machine. Work tasks run one after another and edit the same working
+tree.
 
 ## Work in several folders
 

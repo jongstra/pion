@@ -312,22 +312,23 @@ try {
     if (names(request).includes('subagent')) return request.messages.at(-1).role === 'tool'
       ? 'DONE' : [call('subagent', { tasks: ['Inspect', 'Try writing', 'Try delegating'] })];
     workers.push(request);
-    switch (request.messages.at(-1).content) {
+    const last = request.messages.at(-1).content;
+    switch (last.split('\n')[0]) {
       case 'Inspect': return [read];
       case 'Try writing': return [call('bash', { command: 'touch forbidden' })];
       case 'Try delegating': return [call('subagent', { tasks: ['Again'] })];
-      default: return 'FOUND_' + request.messages.at(-1).content;
+      default: return 'FOUND_' + last;
     }
   };
   const batch = await launch(settings, ['--no-session', '--exclude-tools', 'grep']);
   assert.equal(batch.code, 0, batch.output);
-  assert.equal(workers.length, 4, batch.output);
+  assert.equal(workers.length, 6, batch.output);
   for (const worker of workers) {
     assert.deepEqual(names(worker), ['find', 'ls', 'read']);
     assert.equal(worker.max_completion_tokens, 16384, 'each worker respects the lower server limit');
   }
   assert.ok(!existsSync(join(repo, 'forbidden')));
-  assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: Failed.*Task 3: Failed/s);
+  assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: FOUND_Tool bash is not available.*Task 3: FOUND_Tool subagent is not available/s);
 
   // The transport drops isError. Check what actually reaches the parent.
   model = { id: 'fixture', context_length: 32768 };
@@ -337,7 +338,7 @@ try {
     const last = request.messages.at(-1);
     if (names(request).includes('subagent')) return last.role === 'tool'
       ? 'DONE' : [call('subagent', { tasks: ['Long report', 'Malformed call'] })];
-    if (last.content === 'Long report') return 'x'.repeat(7990);
+    if (last.content.startsWith('Long report')) return 'x'.repeat(7990);
     attempts++;
     return '<tool_call>{"name":"read","arguments":';
   };
@@ -345,31 +346,33 @@ try {
   assert.equal(mixed.code, 0, mixed.output);
   assert.equal(attempts, 2);
   const parent = JSON.parse(lastRequest);
-  assert.match(parent.messages.at(-1).content, /^Task 1 OK, Task 2 failed.*Task 1: xxx.*output trimmed/s);
+  assert.match(parent.messages.at(-1).content, /^Task 1 OK, Task 2 failed.*Task 1: xxx.*Report truncated.*Task 2: Failed/s);
   assert.ok(parent.max_completion_tokens >= 2048);
 
-  // With 20,000 tokens used, both agents should have 6,624 tokens for
-  // tool results and 2,048 for their next reply, even without compaction.
+  // With 20,000 tokens used, the main agent should have 6,624 tokens for tool
+  // results and 2,048 for its next reply, even without compaction. A worker
+  // keeps 6,000 for its report, and is asked for it when the rest is full.
   promptTokens = 19995; // plus the fixture's five output tokens
   writeFileSync(join(repo, 'large.txt'), 'x'.repeat(14000));
   // The two reads would exhaust the budget. The model still needs the failure status.
   const readsAndFailure = [call('read', { path: 'large.txt' }), call('read', { path: 'large.txt' }), call('bash', { command: 'exit 1' })];
   const failure = [call('bash', { command: 'cat large.txt large.txt; exit 1' })];
   const budgetTurns = [];
-  const steps = [readsAndFailure, failure, [call('subagent', { mode: 'work', tasks: ['Check the files'] })], readsAndFailure, failure, 'REPORT', 'DONE'];
+  const steps = [readsAndFailure, failure, [call('subagent', { mode: 'work', tasks: ['Check the files'] })], readsAndFailure, 'REPORT', 'DONE'];
   respond = request => { budgetTurns.push(request); return steps.shift() ?? 'UNEXPECTED'; };
   const small = await launch({ ...settings, compaction: { enabled: false } });
   assert.equal(small.code, 0, small.output);
-  for (const index of [1, 4]) {
-    const reads = budgetTurns[index], failed = budgetTurns[index + 1];
-    assert.equal(reads.messages.at(-3).content.length, 14000);
-    assert.match(reads.messages.at(-2).content, /output trimmed/);
-    assert.equal(reads.messages.at(-1).content, '[tool failed]');
-    assert.match(failed.messages.at(-1).content, /tool failed, output trimmed/);
-    assert.equal(reads.max_completion_tokens, 2048);
-    assert.equal(failed.max_completion_tokens, 2048);
-  }
-  assert.match(budgetTurns.at(-1).messages.at(-1).content, /Task 1: REPORT/);
+  const [, reads, failed, , report, end] = budgetTurns;
+  assert.equal(reads.messages.at(-3).content.length, 14000);
+  assert.match(reads.messages.at(-2).content, /output trimmed/);
+  assert.equal(reads.messages.at(-1).content, '[tool failed]');
+  assert.match(failed.messages.at(-1).content, /tool failed, output trimmed/);
+  assert.equal(reads.max_completion_tokens, 2048);
+  assert.equal(failed.max_completion_tokens, 2048);
+  assert.match(report.messages.at(-3).content, /^x+\n\[Pion: output trimmed/);
+  assert.match(report.messages.at(-1).content, /^\[tool failed\].*This is your last reply/s);
+  assert.ok(report.max_completion_tokens >= 5900 && report.max_completion_tokens <= 6000, String(report.max_completion_tokens));
+  assert.match(end.messages.at(-1).content, /Task 1: \[Stopped early.*REPORT/s);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
 } finally {
   server.closeAllConnections();

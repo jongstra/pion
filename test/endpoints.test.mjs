@@ -80,6 +80,15 @@ test("loadEndpoints passes through numeric contextWindow/maxTokens overrides onl
   ]);
 });
 
+test("loadEndpoints accepts maxSubagents only as a whole number from 1 to 16", () => {
+  const d = dir();
+  const values = { one: 1, most: 16, zero: 0, over: 17, half: 1.5, text: "4" };
+  writeFileSync(join(d, "models.json"), JSON.stringify({ providers: Object.fromEntries(
+    Object.entries(values).map(([id, maxSubagents]) => [id, { baseUrl: "http://h/v1", maxSubagents }])) }));
+  assert.deepEqual(loadEndpoints(d).map(e => [e.id, e.maxSubagents]),
+    [["one", 1], ["most", 16], ["zero", undefined], ["over", undefined], ["half", undefined], ["text", undefined]]);
+});
+
 test("providerKeyEnv builds a safe env var name", () => {
   assert.equal(providerKeyEnv("lmstudio"), "LMSTUDIO_API_KEY");
   assert.equal(providerKeyEnv("your_org"), "YOUR_ORG_API_KEY");

@@ -495,40 +495,43 @@ test("only tool results share the output budget, fresh on the next turn", async 
   assert.equal(await finish(read), undefined);
 });
 
-async function workerFixture(t) {
+async function workerFixture(t, loaded = result) {
   const { sandboxState } = await import("../lib/sandbox-state.mjs");
   const ready = sandboxState.ready;
   t.after(() => { sandboxState.ready = ready; });
   sandboxState.ready = true;
   const provider = { timeoutMs: 10800000, maxRetries: 0, maxRetryDelayMs: 10000 };
-  t.mock.method(result.runtime, "getActiveTools", () => ["read", "bash"]);
+  const retry = { provider, maxRetries: 2, baseDelayMs: 1 };
+  t.mock.method(loaded.runtime, "getActiveTools", () => ["read", "bash"]);
   const registered = ["read", "bash"].map(name => ({ name }));
-  t.mock.method(result.runtime, "getAllTools", () => registered);
-  t.mock.method(result.runtime, "getSettings", () => ({ retry: { provider } }));
-  const usage = t.mock.method(result.runtime, "appendUsage", () => {});
-  const tool = ext("subagent.ts").tools.get("subagent").definition;
+  t.mock.method(loaded.runtime, "getAllTools", () => registered);
+  t.mock.method(loaded.runtime, "getSettings", () => ({ retry }));
+  const usage = t.mock.method(loaded.runtime, "appendUsage", () => {});
+  const tool = loaded.extensions.find(e => e.path.endsWith("subagent.ts")).tools.get("subagent").definition;
   const calls = ["read", "bash"].map(name => ({ type: "toolCall", name, id: name, arguments: {} }));
   const file = "x".repeat(14000), requests = [], replies = [];
   const ctx = {
     cwd, model: { contextWindow: 32768, maxTokens: 250000 }, tools: calls,
     sessionManager: { buildSessionProjection: () => ({ messages: [] }) },
-    getContextUsage: () => ({ tokens: 32768, contextWindow: 32768 }), ui: { notify() {} },
+    getContextUsage: () => ({ tokens: 1000, contextWindow: 200000 }), ui: { notify() {} },
     modelRegistry: { streamSimple(_model, { messages }, options) {
       requests.push({ messages: messages.slice(), options });
-      return { result: () => ({ role: "assistant", usage: { totalTokens: 20000 }, ...replies.shift(), timestamp: Date.now() }) };
+      return { result: () => ({ role: "assistant", content: [], usage: { totalTokens: 10000 }, ...replies.shift(), timestamp: Date.now() }) };
     } },
     async executeTool(toolName) {
       return { result: { content: [{ type: "text", text: file }] }, isError: toolName === "bash" };
     },
   };
   const run = (signal, tasks, mode) => tool.execute("outer", tasks ? { tasks, mode } : { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
-  return { calls, ctx, file, provider, registered, replies, requests, run, usage };
+  return { calls, ctx, file, provider, registered, replies, requests, retry, run, tool, usage };
 }
+const says = text => ({ stopReason: "stop", content: [{ type: "text", text }] });
+const reportNote = /This is your last reply\. Do not call tools\. Report what you found/;
 
 test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
   const { calls, file, provider, replies, requests, run, usage } = await workerFixture(t);
   replies.push(
-    { stopReason: "toolUse", content: calls },
+    { stopReason: "toolUse", content: calls, usage: { totalTokens: 16000 } },
     { stopReason: "length" },
   );
   const failed = await run();
@@ -544,19 +547,18 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   await assert.rejects(run(AbortSignal.abort()), { name: "AbortError" });
   assert.equal(requests.length, 2);
   replies.push({ stopReason: "error" });
-  assert.match((await run()).content[0].text, /Model stopped \(error\).*partial changes/);
+  assert.match((await run()).content[0].text, /Model stopped \(error\)\..*partial changes/);
 });
 
-test("subagent: retry a textual call once per worker, execute only structured calls", async t => {
+test("subagent: retry a textual call once between valid calls, execute only structured calls", async t => {
   const { calls, ctx, replies, requests, run, usage } = await workerFixture(t);
   const execute = t.mock.method(ctx, "executeTool");
-  const answer = text => ({ stopReason: "stop", content: [{ type: "text", text }] });
-  const malformed = answer('<tool_call>{"name":"read","arguments":');
+  const malformed = says('<tool_call>{"name":"read","arguments":');
   const read = { stopReason: "toolUse", content: [calls[0]] };
-  replies.push(malformed, read, answer("Finished"));
+  replies.push(malformed, read, says("Finished"));
   const fixed = await run();
   assert.equal(fixed.isError, false);
-  assert.match(fixed.content[0].text, /Finished/);
+  assert.match(fixed.content[0].text, /^Task 1: Finished/);
   assert.equal(execute.mock.callCount(), 1);
   assert.equal(usage.mock.callCount(), 3);
   assert.equal(requests[1].messages.at(-2).content, malformed.content);
@@ -567,29 +569,123 @@ test("subagent: retry a textual call once per worker, execute only structured ca
   assert.match(failed.content[0].text, /tool call.*partial changes/i);
   assert.equal(requests.length, 5);
   assert.equal(execute.mock.callCount(), 1);
+  replies.push(malformed, read, malformed, read, says("Finished"));
+  assert.match((await run()).content[0].text, /^Task 1: Finished/, "a valid call allows another retry");
+  assert.equal(requests.length, 10);
   replies.push(...Array(49).fill(read), malformed);
   assert.equal((await run()).isError, true);
-  assert.equal(requests.length, 5 + 50, "repair cannot extend the turn limit");
-  // The last request asks for a report, so the findings survive the limit.
-  replies.push(...Array(49).fill(read), answer("Partial findings"));
-  const last = await run();
-  assert.equal(last.isError, false);
-  assert.match(last.content[0].text, /Partial findings/);
-  assert.match(requests.at(-1).messages.at(-1).content, /last reply.*Do not call tools/);
-  assert.equal(requests.at(-2).messages.at(-1).role, "toolResult", "only the last request says so");
-  const before = requests.length;
+  assert.equal(requests.length, 10 + 50, "repair cannot extend the turn limit");
+});
+
+test("subagent: a worker that reaches a limit reports what it found and is marked unfinished", async t => {
+  const { calls, ctx, replies, requests, run } = await workerFixture(t);
+  const execute = t.mock.method(ctx, "executeTool");
+  const read = { stopReason: "toolUse", content: [calls[0]] };
+  const reads = count => ({ stopReason: "toolUse", content: Array(count).fill(calls[0]) });
+  const early = async () => {
+    const report = await run();
+    assert.equal(report.isError, false);
+    assert.match(report.content[0].text, /^Task 1: \[Stopped early\. The task may be unfinished\.\]\nFindings/);
+    // Some chat templates reject a user message right after tool results.
+    const last = requests.at(-1).messages.at(-1);
+    assert.equal(last.role, "toolResult");
+    assert.match(last.content.at(-1).text, reportNote);
+    assert.doesNotMatch(JSON.stringify(requests.at(-2).messages), reportNote);
+  };
+  replies.push(...Array(49).fill(read), says("Findings"));
+  await early();
+  assert.equal(requests.length, 50);
   replies.push(...Array(50).fill(read));
-  assert.match((await run()).content[0].text, /turn or tool limit/);
-  assert.equal(requests.length, before + 50);
+  assert.match((await run()).content[0].text, /Failed\. No final report/);
+  assert.equal(requests.length, 100);
+
+  // The context fills up long before the request limit.
+  requests.length = 0;
+  replies.push(read, { ...read, usage: { totalTokens: 21000 } }, says("Findings"));
+  await early();
+  assert.equal(requests.length, 3);
+
+  // Tool calls run out exactly, or a batch would pass the limit. That batch does not run.
+  const small = t.mock.method(ctx, "executeTool", async () => ({ result: { content: [{ type: "text", text: "ok" }] }, isError: false }));
+  replies.push(reads(200), says("Findings"));
+  await early();
+  assert.equal(small.mock.callCount(), 200);
+  replies.push(reads(150), reads(51), says("Findings"));
+  await early();
+  assert.equal(small.mock.callCount(), 350);
+
+  // A reply that was cut off is not an answer, but a cut-off report still is.
+  replies.push(read, { ...says("Half an ans"), stopReason: "length" }, { ...says("Findings, cut"), stopReason: "length" });
+  await early();
+  assert.ok(execute.mock.callCount() > 0);
+});
+
+test("subagent: a request that overflows the server is asked once more without the newest results", async t => {
+  const { calls, file, replies, requests, run } = await workerFixture(t);
+  const overflow = { stopReason: "error", errorMessage: "the request exceeds the available context size, try increasing it" };
+  const both = { stopReason: "toolUse", content: calls };
+  replies.push(both, both, overflow, says("Findings"));
+  const report = await run();
+  assert.match(report.content[0].text, /Stopped early.*Findings/s);
+  const texts = requests[3].messages.filter(m => m.role === "toolResult").map(m => m.content.map(c => c.text));
+  assert.equal(texts[0][0], file, "older results stay");
+  assert.deepEqual(texts[2], ["[text omitted]"]);
+  assert.equal(texts[3][0], "[tool failed]");
+  assert.match(texts[3][1], reportNote);
+
+  // The request for the report can be the one that does not fit.
+  requests.length = 0;
+  replies.push({ ...both, usage: { totalTokens: 21000 } }, overflow, says("Findings"));
+  assert.match((await run()).content[0].text, /Stopped early.*Findings/s);
+  assert.match(requests[1].messages.at(-1).content.at(-1).text, reportNote);
+  assert.match(requests[2].messages.at(-1).content.at(-1).text, reportNote);
+
+  requests.length = 0;
+  replies.push(both, overflow, overflow);
+  assert.match((await run()).content[0].text, /Failed\. Model stopped \(error\): the request exceeds/);
+  assert.equal(requests.length, 3);
+  replies.push(overflow);
+  assert.match((await run()).content[0].text, /Failed\. Model stopped \(error\): the request exceeds/);
+  assert.equal(requests.length, 4, "nothing to report yet, and the same prompt would fail again");
+});
+
+test("subagent: server errors are retried like the main agent's and reported in the server's words", async t => {
+  const { replies, requests, retry, run } = await workerFixture(t);
+  const busy = { stopReason: "error", errorMessage: "503 server overloaded" };
+  replies.push(busy, busy, says("Finished"));
+  assert.match((await run()).content[0].text, /^Task 1: Finished/);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].messages, requests[0].messages);
+  replies.push(busy, busy, busy);
+  assert.match((await run()).content[0].text, /Failed\. Model stopped \(error\): 503 server overloaded\. Check/);
+  assert.equal(requests.length, 6);
+  replies.push({ stopReason: "error", errorMessage: "400 bad\n template\u001b[2J " + "x".repeat(1000) });
+  const { text } = (await run()).content[0];
+  assert.match(text, /\(error\): 400 bad template/);
+  assert.ok(!text.includes("\u001b") && text.length < 450, text);
+  assert.equal(requests.length, 7, "an error that would come back is not retried");
+  retry.enabled = false;
+  replies.push(busy);
+  await run();
+  assert.equal(requests.length, 8);
+
+  // Cancelling also ends the wait before a retry.
+  Object.assign(retry, { enabled: true, baseDelayMs: 60000 });
+  replies.push(busy);
+  const abort = new AbortController();
+  const waiting = run(abort.signal);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  abort.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(requests.length, 9);
 });
 
 test("subagent: retry replies of doubled tool names without replaying or running them", async t => {
-  const { calls, ctx, registered, replies, requests, run } = await workerFixture(t);
+  const { calls, ctx, replies, requests, run } = await workerFixture(t);
   const execute = t.mock.method(ctx, "executeTool");
   const reply = (...names) => ({ stopReason: "toolUse", content: names.map(name => ({ type: "toolCall", id: name, name, arguments: {} })) });
-  const done = { stopReason: "stop", content: [{ type: "text", text: "Finished" }] };
   const read = { stopReason: "toolUse", content: [calls[0]] };
-  replies.push(reply("bash.bash"), reply("bash.bash", "read.read"), read, done);
+  replies.push(reply("bash.bash"), reply("bash.bash", "read.read"), read, says("Finished"));
   const fixed = await run();
   assert.equal(fixed.isError, false);
   assert.match(fixed.content[0].text, /Finished/);
@@ -601,20 +697,45 @@ test("subagent: retry replies of doubled tool names without replaying or running
   }
   assert.deepEqual(last[0], first[0], "the note is gone after a valid call");
   assert.equal(last.length, 4);
-  // A mixed batch, another unknown name, or a real dotted tool still fails, and runs nothing.
-  registered.push({ name: "read.read" });
-  for (const names of [["bash.bash", "read"], ["foo.foo"], ["read.read"]]) {
-    replies.push(reply(...names));
-    assert.match((await run()).content[0].text, /Invalid or unavailable tool call/);
-  }
   const before = requests.length;
-  replies.push(...Array(3).fill(reply("bash.bash")), read, ...Array(4).fill(reply("bash.bash")));
-  assert.match((await run()).content[0].text, /doubled tool names/);
-  assert.equal(requests.length, before + 8, "the fourth in a row stops the worker, a valid call resets the count");
+  replies.push(...Array(4).fill(reply("bash.bash")));
+  assert.match((await run()).content[0].text, /Failed\. Worker kept using invalid doubled tool names/);
+  assert.equal(requests.length, before + 4, "the fourth in a row stops a worker with nothing to report");
+  replies.push(...Array(3).fill(reply("bash.bash")), read, ...Array(4).fill(reply("bash.bash")), says("Findings"));
+  assert.match((await run()).content[0].text, /Stopped early.*Findings/s);
+  assert.equal(requests.length, before + 4 + 9, "a valid call resets the count");
   assert.equal(execute.mock.callCount(), 2);
 });
 
-test("subagent: reads overlap, work runs in order and stops at a failure, and a batch shares its report space", async t => {
+test("subagent: an unavailable tool or invalid arguments return an error, and only valid calls run", async t => {
+  const { calls, ctx, registered, replies, requests, run } = await workerFixture(t);
+  const execute = t.mock.method(ctx, "executeTool");
+  const named = name => ({ type: "toolCall", id: name, name, arguments: {} });
+  const reply = (...content) => ({ stopReason: "toolUse", content });
+  const broken = { ...calls[0], id: "broken", argumentsError: "Unexpected end of input" };
+  registered.push({ name: "read.read" }, { name: "edit" });
+  // Doubled next to a valid call, registered under that dotted name, not offered here, and broken.
+  replies.push(reply(named("bash.bash"), calls[0]), reply(named("read.read"), named("edit")), reply(broken), reply(calls[0]), says("Finished"));
+  const report = await run();
+  assert.equal(report.isError, false);
+  assert.match(report.content[0].text, /^Task 1: Finished/);
+  assert.deepEqual(execute.mock.calls.map(call => call.arguments[0]), ["read", "read"]);
+  const results = requests.at(-1).messages.filter(m => m.role === "toolResult");
+  assert.deepEqual(results.map(m => [m.toolCallId, m.isError]),
+    [["bash.bash", true], ["read", false], ["read.read", true], ["edit", true], ["broken", true], ["read", false]]);
+  assert.equal(results[0].content[0].text, "Tool bash.bash is not available. Use one of: read, bash.");
+  assert.match(results[4].content[0].text, /Invalid arguments for tool read: Unexpected end/);
+
+  const before = requests.length;
+  replies.push(...Array(3).fill(reply(named("foo"))));
+  assert.match((await run()).content[0].text, /Failed\. Worker kept making invalid tool calls/);
+  assert.equal(requests.length, before + 3);
+  replies.push(reply(calls[0]), ...Array(3).fill(reply(broken)), says("Findings"));
+  assert.match((await run()).content[0].text, /Stopped early.*Findings/s);
+  assert.equal(execute.mock.callCount(), 3);
+});
+
+test("subagent: reads overlap, work runs in order and stops at an unfinished task, and a batch shares its report space", async t => {
   const { ctx, requests, run } = await workerFixture(t);
   const answer = { role: "assistant", stopReason: "stop", usage: {}, content: [{ type: "text", text: "x".repeat(20000) }] };
   let open = 0, peak = 0;
@@ -624,26 +745,29 @@ test("subagent: reads overlap, work runs in order and stops at a failure, and a 
     peak = Math.max(peak, ++open);
     await new Promise(resolve => setImmediate(resolve));
     open--;
-    return failing.has(messages[1].content) ? { ...answer, stopReason: "error" } : answer;
+    return failing.has(messages[1].content.split("\n")[0]) ? { ...answer, stopReason: "error" } : answer;
   } });
+  const started = () => requests.map(messages => messages[1].content.split("\n")[0]);
   const tasks = Array.from({ length: 8 }, (_, i) => "Task " + i);
   const reads = await run(undefined, tasks);
-  assert.equal(peak, 8);
+  assert.equal(peak, 2);
+  assert.deepEqual(started(), tasks);
   assert.equal(reads.isError, false);
-  assert.match(requests[0][0].content, /at most 6000 characters/);
+  assert.match(requests[0][1].content, /at most 6000 characters/);
   for (const { text } of reads.content.slice(1)) assert.equal(text.match(/x+/)[0].length, 6000);
   const single = await run(undefined, ["One"]);
   assert.equal(single.content[0].text.match(/x+/)[0].length, 16000);
+  assert.equal(requests.at(-1)[0].content, requests[0][0].content, "servers can reuse the system prompt across batches");
 
   peak = requests.length = 0;
   failing.add("Task 2");
   const edits = await run(undefined, tasks.slice(0, 5), "work");
   assert.equal(peak, 1);
-  assert.deepEqual(requests.map(messages => messages[1].content), ["Task 0", "Task 1", "Task 2"]);
+  assert.deepEqual(started(), ["Task 0", "Task 1", "Task 2"]);
   assert.equal(edits.isError, true);
   assert.equal(edits.content[0].text, "Task 1 OK, Task 2 OK, Task 3 failed, Task 4 skipped, Task 5 skipped\n");
   assert.match(edits.content[3].text, /Failed.*partial changes/);
-  assert.equal(edits.content[4].text, "Task 4: Not started, since an earlier task failed.");
+  assert.equal(edits.content[4].text, "Task 4: Not started, since an earlier task did not finish.");
 
   // Cancelling stops the queue instead of moving on to the next edit.
   requests.length = 0;
@@ -654,18 +778,77 @@ test("subagent: reads overlap, work runs in order and stops at a failure, and a 
   assert.equal(requests.length, 1);
 });
 
+test("subagent: an edit that stopped early keeps the next edit from starting, but not the next read", async t => {
+  const { calls, replies, requests, run } = await workerFixture(t);
+  const full = { stopReason: "toolUse", content: [calls[0]], usage: { totalTokens: 21000 } };
+  replies.push(full, says("Half done"));
+  const edits = await run(undefined, ["First", "Second"], "work");
+  assert.equal(edits.content[0].text, "Task 1 stopped early, Task 2 skipped\n");
+  assert.match(edits.content[1].text, /may be unfinished\.\]\nHalf done/);
+  assert.equal(edits.isError, true);
+  assert.equal(requests.length, 2);
+  // Two reads overlap, so their requests alternate.
+  replies.push(full, full, says("Some"), says("Some"), says("All"));
+  const reads = await run(undefined, ["First", "Second", "Third"]);
+  assert.equal(reads.content[0].text, "Task 1 stopped early, Task 2 stopped early, Task 3 OK\n");
+  assert.equal(reads.isError, false);
+});
+
+test("subagent: maxSubagents sets how many reads overlap for its own server and allows a larger batch", async t => {
+  const models = join(agentDir, "models.json");
+  t.after(() => rmSync(models, { force: true }));
+  writeFileSync(models, JSON.stringify({ providers: {
+    big: { baseUrl: "http://127.0.0.1:9/v1", maxSubagents: 12 }, small: { baseUrl: "http://127.0.0.1:9/v1", maxSubagents: 1 },
+    other: { baseUrl: "http://127.0.0.1:9/v1" },
+  } }));
+  const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
+  assert.deepEqual(loaded.errors, []);
+  const { ctx, run, tool } = await workerFixture(t, loaded);
+  assert.equal(tool.parameters.properties.tasks.maxItems, 12);
+  assert.equal(ext("subagent.ts").tools.get("subagent").definition.parameters.properties.tasks.maxItems, 8);
+  let open = 0, peak = 0;
+  ctx.modelRegistry.streamSimple = () => ({ async result() {
+    peak = Math.max(peak, ++open);
+    await new Promise(resolve => setImmediate(resolve));
+    open--;
+    return { role: "assistant", usage: {}, ...says("Finished") };
+  } });
+  const tasks = Array.from({ length: 12 }, (_, i) => "Task " + i);
+  for (const [provider, mode, expected] of [["big", "read", 12], ["small", "read", 1], ["other", "read", 2], ["big", "work", 1]]) {
+    peak = 0;
+    ctx.model = { ...ctx.model, provider };
+    assert.equal((await run(undefined, tasks, mode)).isError, false);
+    assert.equal(peak, expected, `${provider} ${mode}`);
+  }
+});
+
 test("subagent: a long success cannot hide another worker's failure when reports are trimmed", async t => {
   const { ctx, replies, run } = await workerFixture(t);
-  replies.push({ stopReason: "stop", content: [{ type: "text", text: "x".repeat(7990) }] }, { stopReason: "error" });
+  replies.push(says("x".repeat(7990)), { stopReason: "error" });
   const batch = await run(undefined, ["Long", "Failed"]);
   assert.equal(batch.isError, true);
   const handlers = ext("read-guard.ts").handlers;
-  for (const room of [2000, 20, 0]) {
-    ctx.getContextUsage = () => ({ tokens: 26624 - room, contextWindow: 32768 });
+  const shown = async (batch, tokens) => {
+    ctx.getContextUsage = () => ({ tokens, contextWindow: 32768 });
     await handlers.get("turn_start")[0]({}, ctx);
-    const { message } = await handlers.get("message_end")[0]({ message: { ...batch, role: "toolResult", toolName: "subagent" } }, ctx);
-    assert.match(message.content[0].text, /^Task 1 OK.*Task 2 failed/);
-    if (room === 2000) assert.match(message.content[0].text, /Task 1: xxx.*output trimmed/s);
+    const changed = await handlers.get("message_end")[0]({ message: { ...batch, role: "toolResult", toolName: "subagent" } }, ctx);
+    return changed?.message.content ?? batch.content;
+  };
+  for (const room of [2000, 20, 0]) {
+    const content = await shown(batch, 26624 - room);
+    assert.match(content[0].text, /^Task 1 OK.*Task 2 failed/);
+    if (room === 2000) assert.match(content[0].text, /Task 1: xxx.*output trimmed/s);
+  }
+
+  // Reports are sized to the parent's free room up front, so none is cut off the end.
+  const tasks = Array.from({ length: 8 }, (_, i) => "Task " + i);
+  for (const tokens of [4000, 14000, 20000, 24000]) {
+    ctx.getContextUsage = () => ({ tokens, contextWindow: 32768 });
+    replies.push(...tasks.map(() => says("Found it.\n".repeat(2000))));
+    const content = await shown(await run(undefined, tasks), tokens);
+    assert.equal(content.length, 9, `${tokens} tokens used`);
+    const lengths = content.slice(1).map(c => c.text.length);
+    assert.ok(Math.min(...lengths) >= 500 && new Set(lengths).size === 1, `${tokens}: ${lengths}`);
   }
 });
 
