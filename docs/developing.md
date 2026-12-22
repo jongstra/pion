@@ -175,6 +175,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   `ctx.executeTool`. This keeps model authorization, tool hooks and the
   sandbox in force. The overwrite guard sees only the worker's completed
   turns. A read and a write issued together cannot authorize each other.
+  Run work tasks in order and skip the rest after a failure, since they
+  share one working tree.
 - **Budget tool results once per assistant turn.** The main agent trims
   only `toolResult` messages at `message_end`, after the sandbox checks
   diagnostics and before pi saves what the model sees. Nested tool calls

@@ -1184,18 +1184,20 @@ file names in the task. The parent receives the reports in task order.
 
 | Mode | Tasks per call | Tools |
 |---|---|---|
-| `read` (default) | 1–3 in parallel | `read`, `grep`, `find`, `ls` |
-| `work` | 1 | the read tools plus `edit`, `write`, `bash` |
+| `read` (default) | 1–8 in parallel | `read`, `grep`, `find`, `ls` |
+| `work` | 1–8, one after another | the read tools plus `edit`, `write`, `bash` |
 
 Workers use the active model, session permissions and sandbox. Tools you
 disabled stay disabled. Workers cannot delegate further. A worker must
 read a file itself for the [overwrite guard](#guardrails-against-agent-mistakes)
 to count the read. Edits take effect in the same working tree and remain
-there if you cancel or the task fails.
+there if you cancel or the task fails. Work tasks never overlap, and a
+failure skips the tasks after it.
 
 Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
 main agent, reduced to fit its own remaining context. The parent receives
-up to 16,000 characters of each final report. Each worker can make up to
+up to 16,000 characters of each final report and 48,000 per call, so more
+than three tasks get shorter reports. Each worker can make up to
 50 model requests and 200 tool calls. The last request asks for a report,
 so findings are not lost at that limit. If the server returns a tool call
 as plain text, the worker can retry once. If every call in a reply uses a

@@ -521,7 +521,7 @@ async function workerFixture(t) {
       return { result: { content: [{ type: "text", text: file }] }, isError: toolName === "bash" };
     },
   };
-  const run = (signal, tasks) => tool.execute("outer", tasks ? { tasks } : { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
+  const run = (signal, tasks, mode) => tool.execute("outer", tasks ? { tasks, mode } : { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
   return { calls, ctx, file, provider, registered, replies, requests, run, usage };
 }
 
@@ -612,6 +612,46 @@ test("subagent: retry replies of doubled tool names without replaying or running
   assert.match((await run()).content[0].text, /doubled tool names/);
   assert.equal(requests.length, before + 8, "the fourth in a row stops the worker, a valid call resets the count");
   assert.equal(execute.mock.callCount(), 2);
+});
+
+test("subagent: reads overlap, work runs in order and stops at a failure, and a batch shares its report space", async t => {
+  const { ctx, requests, run } = await workerFixture(t);
+  const answer = { role: "assistant", stopReason: "stop", usage: {}, content: [{ type: "text", text: "x".repeat(20000) }] };
+  let open = 0, peak = 0;
+  const failing = new Set();
+  ctx.modelRegistry.streamSimple = (_model, { messages }) => ({ async result() {
+    requests.push(messages);
+    peak = Math.max(peak, ++open);
+    await new Promise(resolve => setImmediate(resolve));
+    open--;
+    return failing.has(messages[1].content) ? { ...answer, stopReason: "error" } : answer;
+  } });
+  const tasks = Array.from({ length: 8 }, (_, i) => "Task " + i);
+  const reads = await run(undefined, tasks);
+  assert.equal(peak, 8);
+  assert.equal(reads.isError, false);
+  assert.match(requests[0][0].content, /at most 6000 characters/);
+  for (const { text } of reads.content.slice(1)) assert.equal(text.match(/x+/)[0].length, 6000);
+  const single = await run(undefined, ["One"]);
+  assert.equal(single.content[0].text.match(/x+/)[0].length, 16000);
+
+  peak = requests.length = 0;
+  failing.add("Task 2");
+  const edits = await run(undefined, tasks.slice(0, 5), "work");
+  assert.equal(peak, 1);
+  assert.deepEqual(requests.map(messages => messages[1].content), ["Task 0", "Task 1", "Task 2"]);
+  assert.equal(edits.isError, true);
+  assert.equal(edits.content[0].text, "Task 1 OK, Task 2 OK, Task 3 failed, Task 4 skipped, Task 5 skipped\n");
+  assert.match(edits.content[3].text, /Failed.*partial changes/);
+  assert.equal(edits.content[4].text, "Task 4: Not started, since an earlier task failed.");
+
+  // Cancelling stops the queue instead of moving on to the next edit.
+  requests.length = 0;
+  const abort = new AbortController();
+  const cancelled = run(abort.signal, ["A", "B"], "work");
+  abort.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  assert.equal(requests.length, 1);
 });
 
 test("subagent: a long success cannot hide another worker's failure when reports are trimmed", async t => {
