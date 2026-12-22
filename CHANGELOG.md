@@ -4,6 +4,8 @@
 
 - **Model setup.** On a Mac with an M1 or M2, `pion setup` now tells you when
   the model you chose runs faster with oMLX's Float16 Activations setting.
+- **Security update.** The docs tool no longer brings a version of domutils
+  with six known issues. Pion did not use the affected functions.
 
 ## 0.5.0 (December 2026)
 

@@ -455,6 +455,13 @@ exercise the resulting behavior, including which refusals Pion remembers.
   for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
   applies to the v4 parser only. Pion passes its own policy to `SandboxManager`
   and does not use the runtime's config loader or external decider.
+  The docs tool (context, through linkedom) brings htmlparser2 10.1.0, which
+  asks for domutils 3. The last one, 3.2.2, has six known issues, most with
+  deeply nested pages, such as [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf).
+  The override uses the 4.1.2 that css-select already brings. linkedom uses
+  only htmlparser2's parser, not the functions with the issues. npm keeps an
+  existing lock entry when an override is new: remove the old entry from
+  `package-lock.json` first, then run `npm install --package-lock-only`.
 - On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
