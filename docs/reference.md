@@ -5,7 +5,7 @@ skills, the security model, and developing Pion. New here? Start with the
 [README](../README.md).
 
 [Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
-[Install details](#install-details) · [LM Studio](#set-up-lm-studio) ·
+[Install details](#install-details) · [Local model](#set-up-a-local-model) ·
 [Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
@@ -176,7 +176,7 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
    See [Updating](#updating) for changes to older defaults.
 4. Offers the offline docs (below).
 
-Use [LM Studio](#set-up-lm-studio) or [configure your own endpoint](#endpoints-modelsjson),
+[Set up a local model](#set-up-a-local-model) or [configure your own endpoint](#endpoints-modelsjson),
 then start `pion` in your project.
 
 | Location | Default | Override |
@@ -237,7 +237,49 @@ is reported before anything is installed. Docs download only after the
 runtime is installed and checked; a collection that fails prints a retry
 command and leaves Pion usable.
 
-## Set up LM Studio
+## Set up a local model
+
+Pion works with any server that offers an OpenAI-compatible API and returns
+structured tool calls. These are the recommended ones:
+
+| Server | Runs on | Address | Good to know |
+|---|---|---|---|
+| [oMLX](https://github.com/jundot/omlx) | Apple silicon, macOS 15 or newer | `http://localhost:8000/v1` | keeps what it has read in memory and on disk, so long chats resume faster |
+| [Unsloth Studio](https://unsloth.ai/docs/new/studio) | macOS, Windows, Linux | `http://localhost:8888/v1` | runs GGUF and MLX models and repairs some malformed tool calls; in beta |
+
+[LM Studio](#set-up-lm-studio) works too. It is the only one Pion is
+preconfigured for.
+
+### Set up oMLX or Unsloth Studio
+
+1. **Install the server and download a model** that supports tool calls.
+   oMLX asks for both on first start. In Unsloth Studio, load the model
+   before you start Pion.
+2. **Check the context window.** oMLX reports the most the model supports,
+   which can be far more than your memory holds. Set a lower context window
+   for that model in oMLX's admin panel. Pion follows the value at its next
+   start and compacts long chats to fit. Unsloth Studio reports the window it
+   loaded the model with.
+3. **Get an API key.** Use the one you set in oMLX, or create one in Unsloth
+   Studio under **Settings → API**.
+4. **Connect Pion** with one line in each of these files in `~/.pion/agent/`.
+   For Unsloth Studio, use the name `unsloth` and port 8888.
+
+   ```jsonc
+   // models.json, under "providers"
+   "omlx": { "baseUrl": "http://localhost:8000/v1" }
+
+   // auth.json
+   "omlx": { "type": "api_key", "key": "your-key" }
+
+   // settings.json: add to the list
+   "enabledModels": ["lmstudio/**", "omlx/**"]
+   ```
+
+5. **Restart Pion**, open `/model`, highlight the model and press **Ctrl+S**
+   to make it your default. If it isn't listed, run `/doctor`.
+
+### Set up LM Studio
 
 Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
 `http://localhost:1234/v1`. The recommended default model is

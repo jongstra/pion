@@ -40,9 +40,12 @@ and keeps settings in `~/.pion/agent`. **Start Pion with `pion`.** Plain
 
 ### Set up a model
 
-- **Local.** Start [LM Studio](https://lmstudio.ai) at `http://localhost:1234/v1`
-  with a tool-capable model loaded or just-in-time loading enabled.
-  [Step-by-step setup](docs/reference.md#set-up-lm-studio) covers the default model.
+- **Local.** Run a model that supports tool calls in
+  [oMLX](https://github.com/jundot/omlx) on Apple silicon, or in
+  [Unsloth Studio](https://unsloth.ai/docs/new/studio) on macOS, Windows or
+  Linux. Then [connect it to Pion](docs/reference.md#set-up-a-local-model).
+  [LM Studio](docs/reference.md#set-up-lm-studio) works without editing
+  Pion's settings.
 - **Self-hosted.** [Add your endpoint](docs/reference.md#endpoints-modelsjson),
   its API key and the models Pion may use.
 
