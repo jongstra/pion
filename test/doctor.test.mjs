@@ -47,7 +47,7 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
       { tokens: 250000, source: 'default' }, { tokens: 32768, source: 'models.json' }]);
     assert.match(text, /Endpoint local: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 250,000 tokens \(Pion's default, lower if the model reports a smaller limit\)/);
     assert.match(text, /Endpoint capped: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 32,768 tokens \(maxTokens in models.json\)/);
-    assert.match(text, /Longest reply: 250,000[^\n]*\n  Read-only subagents at once: 2 \(Pion's default\)/);
+    assert.match(text, /Longest reply: 250,000[^\n]*\n  Read-only subagents at once: 3 \(Pion's default\)/);
     assert.match(text, /Longest reply: 32,768[^\n]*\n  Read-only subagents at once: 6 \(maxSubagents in models.json\)/);
     // A window nobody configured is the fallback, and only applies to models
     // whose endpoint reported no length of their own: say both, because an

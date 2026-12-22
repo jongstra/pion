@@ -1226,7 +1226,7 @@ file names in the task. The parent receives the reports in task order.
 
 | Mode | Tasks per call | Tools |
 |---|---|---|
-| `read` (default) | 1–8, two at a time | `read`, `grep`, `find`, `ls` |
+| `read` (default) | 1–8, three at a time | `read`, `grep`, `find`, `ls` |
 | `work` | 1–8, one after another | the read tools plus `edit`, `write`, `bash` |
 
 Workers use the active model, session permissions and sandbox. Tools you
@@ -1248,9 +1248,10 @@ Pion. It accepts 1 to 16. Above 8, it also raises the number of tasks per call.
 Every worker that runs at the same time needs room for its own context in the
 server's memory.
 
-- **Use 1** on a Mac with 32 GB and a model of around 30B, or if the
-  model uses a draft model. oMLX turns draft decoding off while it handles
-  several requests, which can cost all the speed you would gain.
+- **Use 1** on a Mac with 32 GB and a model of around 30B.
+- **With a draft model, more may not be faster.** oMLX turns draft decoding off
+  while it handles several requests. In our test with Glimmer 1.5 30B on an M2
+  Ultra, one to four requests at once all took the same time per task.
 - **Raise it step by step** on a machine with memory to spare. The server needs
   to allow as many requests at once: oMLX allows 8 unless you change it.
   LM Studio's parallel requests share one context window.

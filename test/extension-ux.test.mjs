@@ -750,7 +750,7 @@ test("subagent: reads overlap, work runs in order and stops at an unfinished tas
   const started = () => requests.map(messages => messages[1].content.split("\n")[0]);
   const tasks = Array.from({ length: 8 }, (_, i) => "Task " + i);
   const reads = await run(undefined, tasks);
-  assert.equal(peak, 2);
+  assert.equal(peak, 3);
   assert.deepEqual(started(), tasks);
   assert.equal(reads.isError, false);
   assert.match(requests[0][1].content, /at most 6000 characters/);
@@ -787,8 +787,8 @@ test("subagent: an edit that stopped early keeps the next edit from starting, bu
   assert.match(edits.content[1].text, /may be unfinished\.\]\nHalf done/);
   assert.equal(edits.isError, true);
   assert.equal(requests.length, 2);
-  // Two reads overlap, so their requests alternate.
-  replies.push(full, full, says("Some"), says("Some"), says("All"));
+  // All three overlap, so the third answers before the first two report.
+  replies.push(full, full, says("All"), says("Some"), says("Some"));
   const reads = await run(undefined, ["First", "Second", "Third"]);
   assert.equal(reads.content[0].text, "Task 1 stopped early, Task 2 stopped early, Task 3 OK\n");
   assert.equal(reads.isError, false);
@@ -814,7 +814,7 @@ test("subagent: maxSubagents sets how many reads overlap for its own server and 
     return { role: "assistant", usage: {}, ...says("Finished") };
   } });
   const tasks = Array.from({ length: 12 }, (_, i) => "Task " + i);
-  for (const [provider, mode, expected] of [["big", "read", 12], ["small", "read", 1], ["other", "read", 2], ["big", "work", 1]]) {
+  for (const [provider, mode, expected] of [["big", "read", 12], ["small", "read", 1], ["other", "read", 3], ["big", "work", 1]]) {
     peak = 0;
     ctx.model = { ...ctx.model, provider };
     assert.equal((await run(undefined, tasks, mode)).isError, false);
