@@ -1,12 +1,34 @@
 # What changed
 
-## Unreleased
+## 0.4.2 (December 2026)
 
 - **Tool calls.** Pion now also hides rejected doubled names such as
   `bash.bash` from the retry prompt when one reply contains several of them.
   Previously such a reply stayed visible and could teach the model to repeat
   the mistake. The run stops at the fourth consecutive failed reply, up from
   the second.
+- **Subagent limits.** One call can hold eight tasks, up from three that
+  read or one that edits. Each worker can make 50 model requests and 200 tool
+  calls, up from 12 and 32, and return 16,000 characters, up from 8,000.
+  Three read-only tasks still run at a time. Use `/subagents <number>` to run
+  up to 16, or 1 on a Mac with little memory. It is saved per model server.
+  Tasks that edit run one after another.
+- **Subagents and memory.** If the model server reports that it is out of
+  memory, Pion runs half as many subagents at once for the rest of the session
+  and tries the refused request again after others finish. `/doctor` and
+  `/subagents` show the number in use.
+- **Subagent reports.** A worker that is about to run out of context, requests
+  or tool calls is now asked to report what it has. Its report is marked as
+  stopped early, and no further edit task starts after it. Reports are sized
+  to the room left in the main chat, so a large batch is no longer cut down to
+  its first report.
+- **Subagent errors.** A worker now gets an error back for an unavailable tool,
+  a doubled name or invalid arguments and can try again. Failed model requests
+  follow the main agent's retry settings, and the server's error message is
+  shown. Previously each of these ended the task.
+- **Documentation.** The setup guide now recommends oMLX or Unsloth Studio
+  for local models and explains how to connect them. LM Studio still works
+  without editing Pion's settings.
 
 ## 0.4.1 (December 2026)
 
