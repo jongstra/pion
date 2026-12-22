@@ -261,8 +261,8 @@ for (const f of [".netrc", ".pypirc"]) {
     if (verdict.verdict !== "allow") return `not approved: ${verdict.verdict}`;
     rmSync(swap, { recursive: true });
     symlinkSync(target, swap);
-    const definition = /** @type {any} */ (tool === "read" ? createReadToolDefinition(repo, { operations: readOperations(repo) })
-      : tool === "edit" ? createEditToolDefinition(repo, { operations: editOperations(repo) })
+    const definition = /** @type {any} */ (tool === "read" ? createReadToolDefinition(repo, { operations: readOperations(repo, verdict.path) })
+      : tool === "edit" ? createEditToolDefinition(repo, { operations: editOperations(repo, verdict.path) })
       : createWriteToolDefinition(repo, { operations: writeOperations(repo) }));
     try { return JSON.stringify(await definition.execute("drill", { path: verdict.path, ...params }, undefined, undefined, { cwd: repo })); }
     catch (error) { return `refused: ${error instanceof Error ? error.message : String(error)}`; }

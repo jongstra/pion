@@ -178,6 +178,9 @@ test('@file arguments: a link in the project must lead somewhere the agent may r
   writeFileSync(join(cwd, '.env'), 'x');
   symlinkSync('notes.md', join(cwd, 'alias.md'));
   symlinkSync(join(outside, 'secret'), join(cwd, 'README.md'));
+  // The CLI consumes one @. A second @ belongs to the actual filename.
+  assert.equal(linkRefusal('@@README.md', cwd), undefined);
+  symlinkSync(join(outside, 'secret'), join(cwd, '@README.md'));
   // pi also finds a name spelled the way macOS stores it.
   for (const name of ['d\u2019x.md', 'a 3.04.05\u202fPM.md', 'cafe\u0301.md']) symlinkSync(join(outside, 'secret'), join(cwd, name));
   for (const fine of ['@notes.md', '@alias.md', '@.env', '@missing', '@@missing', `@${join(outside, 'secret')}`, 'README.md', 'mail me@README.md']) assert.equal(linkRefusal(fine, cwd), undefined, fine);

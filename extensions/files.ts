@@ -23,7 +23,7 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       // Pi hands its own read tool this setting; a replacement has to ask for it.
       const autoResizeImages = readJson(join(agentDirectory(), 'settings.json'), {})?.images?.autoResize !== false;
-      return createReadToolDefinition(ctx.cwd, { autoResizeImages, operations: readOperations(ctx.cwd, signal) }).execute(id, params, signal, update, ctx);
+      return createReadToolDefinition(ctx.cwd, { autoResizeImages, operations: readOperations(ctx.cwd, params.path, signal) }).execute(id, params, signal, update, ctx);
     },
   });
   // pi's preview of an edit reads the file outside the sandbox, before anyone
@@ -37,7 +37,7 @@ export default function (pi: ExtensionAPI) {
     renderCall: (args, theme, context) => edit.renderCall!(args, theme, { ...context, argsComplete: false }),
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
-      const tool = createEditToolDefinition(ctx.cwd, { operations: editOperations(ctx.cwd, signal) });
+      const tool = createEditToolDefinition(ctx.cwd, { operations: editOperations(ctx.cwd, params.path, signal) });
       const result = await tool.execute(id, params, signal, update, ctx);
       // Give the model the location without exposing surrounding lines from the UI diff.
       const line = result.details?.firstChangedLine;

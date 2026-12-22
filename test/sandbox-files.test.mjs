@@ -12,7 +12,7 @@ const cwd = join(temp, 'repo'), agent = join(temp, 'agent');
 mkdirSync(cwd); mkdirSync(agent);
 process.env.PI_CODING_AGENT_DIR = agent;
 const { sandboxManager, sandboxState } = await import('../lib/sandbox-state.mjs');
-const { readInSandbox, writeInSandbox, prepareGrantedTarget, writeTemplate } = await import('../lib/sandbox-files.mjs');
+const { readInSandbox, writeInSandbox, editOperations, prepareGrantedTarget, writeTemplate } = await import('../lib/sandbox-files.mjs');
 const { default: files } = await import('../extensions/files.ts');
 const { default: searchTools } = await import('../extensions/search.ts');
 const original = { wrapWithSandboxArgv: sandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: sandboxManager.cleanupAfterCommand };
@@ -29,6 +29,19 @@ sandboxState.ready = true;
 const tools = {};
 for (const extension of [files, searchTools]) extension(/** @type {any} */ ({ on() {}, registerTool: (/** @type {any} */ tool) => { tools[tool.name] = tool; } }));
 const run = (/** @type {string} */ name, /** @type {object} */ params) => tools[name].execute('id', params, undefined, undefined, { cwd });
+
+test('a missing approved path never redirects a read or edit to another spelling', async () => {
+  const path = join(cwd, 'a\u3000b.txt'), other = join(cwd, 'a b.txt');
+  writeFileSync(other, 'different file');
+  for (const tool of ['read', 'edit']) {
+    commands = [];
+    await assert.rejects(run(tool, { path, edits: [{ oldText: 'different', newText: 'changed' }] }), /path changed after authorization/);
+    assert.equal(commands.length, 1);
+    assert.ok(commands[0].includes(path));
+  }
+  await assert.rejects(editOperations(cwd, path).writeFile(other, 'changed'), /path changed after authorization/);
+  assert.equal(readFileSync(other, 'utf8'), 'different file');
+});
 
 test('read, edit and write do their file work in the sandbox, and not at all without it', async () => {
   const path = join(cwd, 'deep', 'er', 'a.txt');

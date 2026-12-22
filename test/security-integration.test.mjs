@@ -30,6 +30,9 @@ const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile, loadOrgConfig } = await load('lib/profiles.mjs');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
 applyMode(cwd, 'restricted');
+const projectPolicy = join(cwd, '.pi/policy.json');
+mkdirSync(join(cwd, '.pi'), { recursive: true });
+writeFileSync(projectPolicy, '{"allowOpenMode":false}');
 const loaded = await discoverAndLoadExtensions([root], cwd, agent);
 assert.deepEqual(loaded.errors, []);
 // The real interactive runner supplies this action after extension loading.
@@ -65,9 +68,9 @@ const result = async (toolName, input, content, details) => {
   return message;
 };
 const start = async () => { for (const h of ext('sandbox.ts').handlers.get('session_start')) await h({}, ctx); };
+const refresh = () => ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
 const { createReadToolDefinition } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js');
-const { createWriteToolDefinition } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/tools/write.js');
-const read = createReadToolDefinition(cwd), write = createWriteToolDefinition(cwd);
+const read = createReadToolDefinition(cwd);
 after(() => { Object.assign(SandboxManager, originals); process.chdir(priorCwd); rmSync(temp, { recursive: true, force: true }); });
 
 test('initialization failure blocks actual registered bash and all tools; retry recovers', async () => {
@@ -89,23 +92,19 @@ test('initialization failure blocks actual registered bash and all tools; retry 
   assert.equal(sandboxState.ready, true);
 });
 
-test('file URLs, encoded names, @ aliases and symlinks cannot expose credentials or change policy', async () => {
+test('file URLs, encoded names and symlinks cannot expose credentials or change policy', async () => {
   const secret = join(agent, 'auth.json');
   writeFileSync(secret, 'FAKE_SECRET');
-  const link = join(cwd, 'alias.txt'); symlinkSync(secret, link);
-  for (const path of [secret, pathToFileURL(secret).href, '@' + secret, link]) {
+  symlinkSync(secret, join(cwd, '@alias.txt'));
+  for (const path of [secret, pathToFileURL(secret).href, '@alias.txt']) {
     assert.equal((await call('read', { path }))?.block, true, path);
   }
-  const policy = join(cwd, '.pi/policy.json');
-  mkdirSync(join(cwd, '.pi'), { recursive: true });
-  writeFileSync(policy, '{"allowOpenMode":false}');
-  for (const path of [policy, pathToFileURL(policy).href, '@' + policy, pathToFileURL(policy).href.replace('policy', '%70olicy')]) {
-    const input = { path, content: '{}' };
-    const blocked = await call('write', input);
-    assert.equal(blocked?.block, true, path);
-    if (!blocked?.block) await write.execute('test', input, undefined, undefined, ctx);
+  symlinkSync(projectPolicy, join(cwd, '@policy'));
+  const url = pathToFileURL(projectPolicy).href;
+  for (const path of [projectPolicy, url, '@policy', url.replace('policy', '%70olicy')]) {
+    assert.equal((await call('write', { path, content: '{}' }))?.block, true, path);
   }
-  assert.equal(JSON.parse(readFileSync(policy, 'utf8')).allowOpenMode, false);
+  assert.equal(JSON.parse(readFileSync(projectPolicy, 'utf8')).allowOpenMode, false);
 });
 
 test('ordinary file URL executes against the same normalized path the guards checked', async () => {
@@ -368,30 +367,43 @@ test('file tools may read and write environment templates, never the .env files 
   }
 });
 
-test('a secret-file allowance is session state like any other: listed by /sandbox, removable, asked again after', async () => {
+test('a secret grant follows the confirmed target, is listed and can be revoked by link or target', async () => {
   const commands = ext('sandbox.ts').commands;
+  const link = join(cwd, 'current.pem'), first = join(cwd, 'First.pem'), second = join(cwd, 'Second.pem');
+  for (const path of [first, second]) writeFileSync(path, 'fixture');
+  symlinkSync(first, link);
   const hadUI = ctx.hasUI, hadConfirm = ctx.ui.confirm;
-  let questions = 0;
+  const questions = [];
   ctx.hasUI = true;
-  ctx.ui.confirm = async () => { questions++; return true; };
+  ctx.ui.confirm = async (_title, message) => { questions.push(message); return true; };
   try {
-    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
-    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
-    assert.equal(questions, 1, 'asked once per session');
+    assert.equal(await call('read', { path: link }), undefined);
+    assert.equal(await call('read', { path: first }), undefined);
+    assert.equal(questions.length, 1, 'one question for the same target');
+    assert.match(questions[0], /First\.pem/);
     await commands.get('sandbox').handler('', ctx);
-    assert.match(notices.at(-1), /secret files: read .*certs\/server\.pem/);
+    assert.match(notices.at(-1), /secret files: read .*First\.pem/);
     await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
-    assert.equal(JSON.parse(notices.at(-1)).sessionGrants.secretPaths.length, 1);
-    await commands.get('sandbox-revoke').handler('session secret certs/server.pem', ctx);
+    assert.deepEqual(JSON.parse(notices.at(-1)).sessionGrants.secretPaths, ['read:' + realpathSync(first)]);
+
+    rmSync(link);
+    symlinkSync(second, link);
+    assert.equal(await call('read', { path: link }), undefined);
+    assert.equal(questions.length, 2, 'a different target needs fresh consent');
+    assert.match(questions[1], /Second\.pem/);
+    await commands.get('sandbox-revoke').handler('session secret current.pem', ctx);
+    assert.deepEqual(sandboxState.allowances.secretPaths, ['read:' + realpathSync(first)]);
+    await commands.get('revoke').handler('First.pem', ctx);
     await commands.get('sandbox').handler('', ctx);
-    assert.doesNotMatch(notices.at(-1), /server\.pem/);
-    assert.equal(await call('read', { path: 'certs/server.pem' }), undefined);
-    assert.equal(questions, 2, 'a revoked allowance is asked for again');
-    await commands.get('sandbox-revoke').handler('project secret certs/server.pem', ctx);
+    assert.doesNotMatch(notices.at(-1), /First\.pem|Second\.pem/);
+    assert.equal(await call('read', { path: first }), undefined);
+    assert.equal(questions.length, 3, 'a revoked allowance is asked for again');
+    await commands.get('sandbox-revoke').handler('project secret First.pem', ctx);
     assert.match(notices.at(-1), /session/i, 'secret allowances exist for the session only');
   } finally {
     ctx.hasUI = hadUI; ctx.ui.confirm = hadConfirm;
     sandboxState.allowances.secretPaths = [];
+    for (const path of [first, second, link]) rmSync(path, { force: true });
   }
 });
 
@@ -446,19 +458,22 @@ test('a question cannot be forged by the path or host it is about', { skip: noCl
   } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; ctx.ui.confirm = hadConfirm; }
 });
 
-// pi's read tool also opens a file whose name differs in quotes, accents or the
-// space in a screenshot's time. The decision must be about that file.
-test('read is decided about the file pi will open', async () => {
+test('read and edit authorize the spelling Pi finds and its target', async () => {
   const secret = join(cwd, '.env.local');
   writeFileSync(secret, 'x');
   try {
-    for (const [name, typed] of [['it\u2019s.md', "it's.md"], ['shot 1.00\u202fPM.md', 'shot 1.00 PM.md'], ['cafe\u0301.md', 'caf\u00e9.md']]) {
+    for (const [name, typed] of [['it\u2019s.md', "it's.md"], ['shot 1.00\u202fPM.md', 'shot 1.00 PM.md'], ['cafe\u0301.md', 'caf\u00e9.md'], ['a b.md', 'a\u3000b.md']]) {
       const stored = join(cwd, name);
       symlinkSync(secret, stored);
-      assert.equal((await call('read', { path: typed }))?.block, true, name);
+      for (const tool of ['read', 'edit']) assert.equal((await call(tool, { path: typed }))?.block, true, name);
       rmSync(stored);
       writeFileSync(stored, 'x');
-      assert.equal(await call('read', { path: typed }), undefined, name);
+      for (const tool of ['read', 'edit']) {
+        const input = { path: typed };
+        assert.equal(await call(tool, input), undefined, name);
+        // macOS may preserve the requested accent spelling for the same file.
+        assert.equal(realpathSync.native(input.path), realpathSync.native(stored));
+      }
       rmSync(stored);
     }
     // A name that says "secret" still counts, whatever it links to.
@@ -518,7 +533,7 @@ test('local ports are one explicit grant: asked when a command names this machin
     assert.match(notices.at(-1), /Local ports: allowed for this session/);
 
     applyMode(cwd, 'closed');
-    await ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
+    await refresh();
     assert.equal(runtimeConfig.network.allowLocalBinding, false, 'suspended in closed mode');
     await commands.get('sandbox').handler('', ctx);
     assert.match(notices.at(-1), /Local ports: not allowed \(closed mode\)/);
@@ -551,12 +566,11 @@ test('local ports are one explicit grant: asked when a command names this machin
 test('with home content protected, a command that names a folder outside the project is asked about first', { skip: noClosedHome() }, async () => {
   const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-protect-home-')));
   const priorHome = process.env.HOME;
-  const policy = join(cwd, '.pi/policy.json'), priorPolicy = readFileSync(policy, 'utf8');
+  const priorPolicy = readFileSync(projectPolicy, 'utf8');
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let prompts = 0, choice = 'Abort', shown = '';
   ctx.hasUI = true;
   ctx.ui.select = async text => { prompts++; shown = text; return choice; };
-  const refresh = () => ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
   const hidden = () => runtimeConfig.filesystem.denyRead.includes(join(home, 'Documents'));
   try {
     process.env.HOME = home;
@@ -573,7 +587,7 @@ test('with home content protected, a command that names a folder outside the pro
       assert.equal(prompts, 0);
     }
 
-    writeFileSync(policy, JSON.stringify({ ...JSON.parse(priorPolicy), protectHome: true }));
+    writeFileSync(projectPolicy, JSON.stringify({ ...JSON.parse(priorPolicy), protectHome: true }));
     await refresh();
     assert.equal(hidden(), true);
     await ext('sandbox.ts').commands.get('sandbox').handler('', ctx);
@@ -668,7 +682,7 @@ test('with home content protected, a command that names a folder outside the pro
   } finally {
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.readPaths.length = 0;
-    writeFileSync(policy, priorPolicy);
+    writeFileSync(projectPolicy, priorPolicy);
     process.env.HOME = priorHome;
     rmSync(home, { recursive: true, force: true });
     await refresh();
@@ -739,7 +753,7 @@ test('a running command that needs a new host makes Pion ask: once per host, one
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.domains.length = 0;
     applyMode(cwd, 'restricted');
-    await ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
+    await refresh();
   }
 });
 
@@ -776,7 +790,6 @@ test('a cache folder is a write grant, offered when a command could not write to
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let prompts = 0, choice = 'Abort', shown = '';
   ctx.ui.select = async text => { prompts++; shown = text; return choice; };
-  const refresh = () => ext('sandbox.ts').commands.get('sandbox-enable').handler('', ctx);
   const failed = (name, tool = 'bash') => result(tool, { command: 'uv sync' },
     [{ type: 'text', text: `error: failed to create directory \`${join(home, '.cache', name)}\`: Operation not permitted (os error 1)` }]);
   const text = event => event.content.map(c => c.text).join('\n');
@@ -829,14 +842,14 @@ test('a cache folder is a write grant, offered when a command could not write to
 test('open-mode web_fetch asks before reaching a local address; the shell is not asked about private addresses', async () => {
   const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
   const input = { url: 'http://localhost:1234/v1/models' };
-  const original = globalThis.fetch, hadUI = ctx.hasUI;
+  const original = globalThis.fetch, hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let requests = 0, prompts = 0, choice = 'Abort', shown = '';
   globalThis.fetch = async () => { requests++; return new Response('local page'); };
   ctx.hasUI = true;
   ctx.ui.select = async text => { prompts++; shown = text; return choice; };
-  const policyFile = join(cwd, '.pi/policy.json'), policyBefore = readFileSync(policyFile, 'utf8');
+  const policyBefore = readFileSync(projectPolicy, 'utf8');
   try {
-    writeFileSync(policyFile, '{}');
+    writeFileSync(projectPolicy, '{}');
     applyMode(cwd, 'open');
     await assert.rejects(() => fetchTool.execute('test', input, undefined, undefined, ctx), /Pion:.*localhost.*not approved/s);
     assert.equal(prompts, 1);
@@ -863,9 +876,9 @@ test('open-mode web_fetch asks before reaching a local address; the shell is not
     await fetchTool.execute('test', input, undefined, undefined, ctx);
     assert.equal(prompts, 2, 'a session grant is not asked for twice');
   } finally {
-    globalThis.fetch = original; ctx.hasUI = hadUI;
+    globalThis.fetch = original; ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     await ext('sandbox.ts').commands.get('sandbox-revoke').handler('session domain localhost', ctx);
-    writeFileSync(policyFile, policyBefore);
+    writeFileSync(projectPolicy, policyBefore);
     applyMode(cwd, 'restricted');
   }
 });

@@ -48,7 +48,8 @@ test("an ask-first file asks about the secret before anything else, per tool", (
   assert.equal(first.verdict, "ask-secret");
   allowances.secretPaths.push(first.key ?? "");
   assert.equal(decide("read", "certs/server.pem", allowances).verdict, "allow");
-  assert.equal(decide("read", "CERTS/Server.PEM", allowances).verdict, "allow", "the allowance is per file, not per spelling");
+  assert.equal(decide("read", "certs/./server.pem", allowances).verdict, "allow");
+  assert.equal(decide("read", "certs/Server.pem", allowances).verdict, "ask-secret", "case can distinguish two files");
   assert.equal(decide("grep", "certs/server.pem", allowances).verdict, "ask-secret", "allowing a read does not allow another tool");
 });
 

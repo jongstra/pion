@@ -145,7 +145,8 @@ test('/sandbox-revoke reports and audits only removals in the named scope', { sk
   assert.deepEqual(sandboxState.allowances.secretPaths, ['read:/x/a b.pem']);
   assert.equal(saved('network').allowLocalBinding, undefined);
   assert.deepEqual(revokes().slice(before).map(({ scope, kind }) => [scope, kind]), [['global', 'domain'], ['project', 'local'], ['session', 'secret']]);
-  assert.match(await run('revoke', '"/x/A B.pem"'), /Removed secret/);
+  assert.match(await run('revoke', '"/x/A B.pem"'), /Nothing/);
+  assert.match(await run('revoke', '"/x/a b.pem"'), /Removed secret/);
   assert.deepEqual(sandboxState.allowances.secretPaths, []);
 });
 

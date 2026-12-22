@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GUARDED_TOOLS } from "../lib/guard.mjs";
-import { existsSync, realpathSync } from "node:fs";
-import { normalizeToolPath, toolPath } from "../lib/paths.mjs";
+import { toolPath } from "../lib/paths.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
 import { addException } from "../lib/exceptions.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
@@ -28,14 +27,14 @@ export default function (pi: ExtensionAPI) {
     const named = toolPath(input);
     const allowances = sandboxState.allowances;
     try {
-      // pi's read tool also tries other spellings of a name that is not there
-      // (quotes, accents, screenshot times): decide about the file it will open.
-      const opened = named !== undefined && event.toolName === "read" ? resolveReadPath(named, ctx.cwd) : undefined;
-      const given = named !== undefined && opened !== undefined && existsSync(opened) && opened !== normalizeToolPath(named, ctx.cwd) ? realpathSync(opened) : named;
+      // Pick Pi's spelling before authorization. Keep the link name so the
+      // policy checks both it and its target. Writes always use the given name.
+      const given = named !== undefined && (event.toolName === "read" || event.toolName === "edit")
+        ? resolveReadPath(named, ctx.cwd) : named ?? ".";
       // Each answered question is followed by a fresh decision; two questions
       // (secret, then grant) are the most one call can need.
       for (let asked = 0; asked < 4; asked++) {
-        const result = authorizeFile(event.toolName, given ?? ".", ctx.cwd, effectivePolicy(ctx.cwd), allowances);
+        const result = authorizeFile(event.toolName, given, ctx.cwd, effectivePolicy(ctx.cwd), allowances);
         if (result.verdict === "deny") {
           audit(ctx.cwd, "deny", { tool: event.toolName, target: named ?? ".", reason: result.reason });
           return block(result.reason);

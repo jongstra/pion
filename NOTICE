@@ -30,7 +30,7 @@ Runtime dependencies
 Pion installs Pi from the @earendil-works packages. Their MIT license
 and copyright notice are in lib/pi.LICENSE. Pion changes Pi's interactive
 resume hint to reopen the saved session through the Pion launcher.
-https://github.com/earendil-works/pi/tree/v1.10.0
+https://github.com/earendil-works/pi/tree/v1.11.0
 
 Pion modifies @anthropic-ai/sandbox-runtime during installation.
 lib/runtime-patches.mjs records the changes to path matching, built-in

@@ -48,8 +48,10 @@ test('pi uses Pion’s exact minimatch pin for model selection', () => {
   const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
   const pi = read('node_modules/@earendil-works/pi-coding-agent/package.json');
   assert.match(pkg.dependencies.minimatch, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
-  assert.equal(pkg.overrides[pi.name][`minimatch@${pi.dependencies.minimatch}`], '$minimatch',
-    'review the override when pi moves its pin and remove it once pi pins a patched release');
+  const override = Object.entries(pkg.overrides[pi.name] ?? {}).filter(([name]) => name.startsWith('minimatch'));
+  const expected = pi.dependencies.minimatch === pkg.dependencies.minimatch ? [] : [[`minimatch@${pi.dependencies.minimatch}`, '$minimatch']];
+  assert.deepEqual(override, expected,
+    'review the override when pi moves its pin and remove it when both pins match');
 });
 
 // The repository's own version table is read by users deciding what Pion runs,

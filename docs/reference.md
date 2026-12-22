@@ -1028,8 +1028,9 @@ limits](#known-gaps-and-limitations).
 `~/.npmrc`, `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, pip's
 `pip.conf`, `~/.yarnrc.yml`, `~/.condarc`, bun's `.bunfig.toml`, and key
 files (`*.pem`, `*.key`, `*id_rsa*`, …) outside the denied folders. By default
-the `read` tool asks before opening one. Permission covers one file and one
-tool for the session. `/sandbox` lists those permissions. Without a terminal
+the `read` tool asks before opening one. Permission covers one tool and the
+exact resolved path shown for this session. A link to a different protected
+file needs fresh approval. `/sandbox` lists those permissions. Without a terminal
 the answer is no. The `write` and `edit` tools refuse key files.
 
 To make file tools refuse instead of asking, set `"secretGuard": "block"` in a
@@ -1652,9 +1653,9 @@ lists the main components and their upstream licenses.
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.10.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.11.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.84  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 2.0.4   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
+| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 2.0.5   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion also uses [minimatch](https://github.com/isaacs/minimatch) (BlueOak-1.0.0)
 for model patterns and [TypeBox](https://github.com/sinclairzx81/typebox)

@@ -160,6 +160,20 @@ try {
   }
   assert.equal(readFileSync(join(cwd, 'locked[1]?.txt'), 'utf8'), 'ORIGINAL');
   assert.equal(existsSync(join(cwd, 'missing[1]?.txt')), false);
+  // Exercise all three registered tools with two real, distinct spellings.
+  const literal = '@release\u3000notes.md', plain = join(cwd, 'release notes.md');
+  writeFileSync(plain, 'unchanged');
+  for (const [name, input] of [
+    ['write', { path: literal, content: 'first' }],
+    ['edit', { path: literal, edits: [{ oldText: 'first', newText: 'second' }] }],
+    ['read', { path: literal }],
+  ]) {
+    assert.equal(await blocked(name, input), false);
+    const result = await tool(name).execute('acceptance', input, undefined, undefined, ctx);
+    if (name === 'read') assert.equal(text(result), 'second');
+  }
+  assert.equal(readFileSync(join(cwd, literal), 'utf8'), 'second');
+  assert.equal(readFileSync(plain, 'utf8'), 'unchanged');
   // Literal names in a glob also apply to matches created after initialization.
   writeFileSync(join(cwd, 'nested/blocked[1]?.late'), 'PION_PRIVATE_VALUE');
   assert.doesNotMatch(text(await bash("cat 'nested/blocked[1]?.late'; true")), /PION_PRIVATE_VALUE/);

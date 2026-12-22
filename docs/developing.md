@@ -388,9 +388,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
   --package-lock-only`, then a clean `npm ci` and the release check.
 - **Dependency overrides** belong to specific upstream pins. Review each
   on upgrade and remove it when upstream ships a compatible fix.
-  Pion and pi share one minimatch for model authorization. pi's 11.0.9
-  resolves to Pion's pin via `$minimatch` for
-  [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w).
+  Pion and pi must use the same minimatch for model selection and
+  authorization. Pi's 11.0.13 resolves to Pion's 11.0.21 via `$minimatch`.
+  Remove the override when both pins match and verify the shared copy.
   The override for pi's semver 7.8.5 fixes
   [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
   The sandbox runtime declares Zod 3 but imports only [`zod/v3`](https://zod.dev/library-authors).
@@ -821,8 +821,14 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   the grant dialog (`sandboxState.grant`). It registers the permission commands
   in `extensions/sandbox-commands.ts` with that same dialog and session.
   Add checks to `authorizeFile`.
-  All session exceptions,
-  secret-file allowances included, live in `sandboxState.allowances`.
+  Session exceptions live in `sandboxState.allowances`. Bind an ask-first
+  approval to the tool and exact resolved path in the confirmation. Case
+  folding is safe for deny rules but can widen an approval.
+- **One spelling per call.** Pi 1.11 treats a leading `@` and Unicode
+  spaces as literal filename characters. Only the CLI strips the `@` from
+  an attachment. For reads and edits the guard uses Pi's `resolveReadPath`
+  before authorization. The sandbox operations reject a second spelling
+  if the approved file disappears. Writes use the name as given.
 - **Files are opened in the sandbox** (`lib/sandbox-files.mjs`, registered by
   `extensions/files.ts` and, for `ls`, `extensions/search.ts`). `authorizeFile` approves a path and the tool opens it
   later, by name: a command still running (on macOS a background process
