@@ -1,5 +1,25 @@
 # What changed
 
+## 0.4.1 (December 2026)
+
+- **File permissions.** When a file tool asks to open a sensitive file,
+  session approval now covers only that tool and the exact resolved path
+  shown. Changing a link's target no longer carries that approval over to
+  another file. Shell commands have separate access rules.
+- **Filenames.** File tools preserve a leading `@`. Reads and edits try
+  the name as written, including Unicode spaces, before trying alternate
+  spellings. Pion checks permissions on the selected path.
+- **Edits.** Pion reports the first changed line when available. If an edit
+  fails because the text occurs more than once, Pion can show the matching
+  line numbers so the model can narrow its next read.
+- **Command output.** Pion groups long runs of identical lines with a count
+  and shortens progress bars. When a failed command's output is truncated,
+  Pion can keep up to 4 KB from the start alongside the tail if both fit.
+- **Documentation.** New diagrams show how Pion and its subagents work,
+  which files they can access and when Pion asks for permission.
+- **Dependencies.** Updated Pi to 1.11.0, Context to 2.0.5 and minimatch
+  to 11.0.21.
+
 ## 0.4.0 (December 2026)
 
 - **Tool calls.** When pi rejects a single unknown doubled name such as
