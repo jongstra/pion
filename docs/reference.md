@@ -268,7 +268,8 @@ asks which server and model to use, and saves them after a test.
 | Machine | Suggested server | Suggested model |
 |---|---|---|
 | Apple silicon, macOS 15 or newer, 32 GB or more | oMLX | [Glimmer 1.5 30B Uncensored](https://huggingface.co/jongstra/Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX) (16.5 GB) |
-| Apple silicon, macOS 15 or newer, less than 32 GB | oMLX | [Spark X2.6 4B](https://huggingface.co/mlx-community/Spark-X2.6-4B-OptiQ-4bit) (3.1 GB) |
+| Apple silicon, macOS 15 or newer, 16 GB up to 32 GB | oMLX | [Sharp Spark X2.6 4B, 8-bit](https://huggingface.co/jongstra/Spark-X2.6-4B-Sharp-oQ8-fp16) (4.4 GB) |
+| Apple silicon, macOS 15 or newer, less than 16 GB | oMLX | [Spark X2.6 4B, 4-bit](https://huggingface.co/mlx-community/Spark-X2.6-4B-OptiQ-4bit) (3.1 GB) |
 | Linux, WSL and other Macs | Unsloth Studio | [Sharp Spark X2.6 4B](https://huggingface.co/peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF) (3.6 GB) |
 
 **An uncensored model refuses less**, also when a file or web page the agent

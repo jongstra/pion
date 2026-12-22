@@ -5,7 +5,8 @@
 - **Model setup.** `pion setup` helps you choose a model server and a model,
   tests a tool call and saves your choice. A first install offers it. It
   suggests oMLX on Apple silicon and Unsloth Studio on other machines, with a
-  model that fits your memory. Existing settings stay as they are until you
+  model that fits your memory. Macs with 16 GB up to 32 GB get an 8-bit Sharp
+  Spark X2.6 4B. Existing settings stay as they are until you
   run it.
 - **Unsloth Studio.** Pion now tells Unsloth to leave its own web, Python and
   terminal tools off. They run outside Pion's sandbox, and `unsloth run` could

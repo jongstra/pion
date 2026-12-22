@@ -89,7 +89,8 @@ test("suggestions fit the machine, and an uncensored one says so and has a regul
   }
   for (const model of MODELS.filter(uncensored)) assert.match(model.note ?? "", /^uncensored: /);
   const names = (/** @type {number} */ memory) => suggestions("omlx", { ...MAC, memory }).map(({ repo }) => repo.split("/")[0]);
-  assert.deepEqual([names(24), names(32), names(256)], [["mlx-community"], ["jongstra", "Shiftedx"], ["jongstra", "Shiftedx"]]);
+  assert.deepEqual([names(8), names(32), names(256)], [["mlx-community"], ["jongstra", "Shiftedx"], ["jongstra", "Shiftedx"]]);
+  for (const memory of [16, 24]) assert.deepEqual(suggestions("omlx", { ...MAC, memory }).map(({ repo }) => repo), ["jongstra/Spark-X2.6-4B-Sharp-oQ8-fp16"]);
   const spark = suggestions("unsloth", LINUX)[0];
   for (const id of ["sharp-spark-x2.6-4b", "peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF", "Sharp-Spark-X2.6-4B-Q6_K_XL"]) assert.ok(isModel(spark, id), id);
   assert.ok(!isModel(spark, "spark-x2.6-4b"));
