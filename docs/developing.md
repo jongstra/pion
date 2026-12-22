@@ -386,9 +386,10 @@ exercise the resulting behavior, including which refusals Pion remembers.
 ## Verifying changes
 
 - For editor, completion or provider changes, extend
-  [the pinned pi integration tests](../test/extension-ux.test.mjs).
-  Invoke individual extension handlers in test harnesses. Emitting
-  `session_start` through the full extension set starts the real OS sandbox.
+  the pinned pi integration tests (`test/extension-*.test.mjs`). They share
+  [one fixture](../test/extension-fixture.mjs). Invoke individual extension
+  handlers in test harnesses. Emitting `session_start` through the full
+  extension set starts the real OS sandbox.
 - For permission and sandbox changes, use the [release checks](#release-checks)
   on macOS and Linux. A simulated platform cannot test OS enforcement.
 
@@ -435,7 +436,7 @@ exercise the resulting behavior, including which refusals Pion remembers.
 - **Provider credentials:** `extensions/provider.ts` reads the key with pi's
   `readStoredCredential()`, which honors `PI_CODING_AGENT_DIR`. A provider
   extension that fails to load shows only as an empty `/model` picker, so
-  test/extension-ux.test.mjs registers a stub endpoint and asserts a model
+  test/extension-provider.test.mjs registers a stub endpoint and asserts a model
   actually arrives, not merely that the extension loaded.
 - **`npm install` into an existing tree can crash** (`ERR_INVALID_ARG_TYPE` in
   arborist's rollback path, seen on npm 11.19). A clean `rm -rf node_modules
@@ -694,7 +695,7 @@ triggers and limits.
   call stop the worker.
 
 See [the detection cases](../test/tool-call-repair.test.mjs) and
-[extension tests](../test/extension-ux.test.mjs).
+[extension tests](../test/extension-tool-call-repair.test.mjs).
 
 ### Linux and macOS
 

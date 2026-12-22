@@ -74,7 +74,8 @@ test("the reference's pin table names the versions package.json installs", () =>
 
 // A reply is answered with a message, never rewritten. message_end can replace
 // a finalized assistant turn. Only the output guard returns a replacement,
-// and only for tool results. The real handlers are tested in extension-ux.
+// and only for tool results. The real handlers are tested in
+// extension-guard and extension-tool-call-repair.
 test('message_end handlers never replace an assistant message', () => {
   assert.deepEqual(using(/["']message_end["']/), ['extensions/read-guard.ts', 'extensions/tool-call-repair.ts']);
   assert.match(source['extensions/read-guard.ts'], /if \(message\.role !== 'toolResult'\) return;/);
