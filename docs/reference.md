@@ -267,14 +267,15 @@ asks which server and model to use, and saves them after a test.
 
 | Machine | Suggested server | Suggested model |
 |---|---|---|
-| Apple silicon, macOS 15 or newer, 32 GB or more | oMLX | [Glimmer 1.5 30B](https://huggingface.co/Shiftedx/Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX) (18.7 GB) |
+| Apple silicon, macOS 15 or newer, 32 GB or more | oMLX | [Glimmer 1.5 30B Uncensored](https://huggingface.co/jongstra/Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX) (16.5 GB) |
 | Apple silicon, macOS 15 or newer, less than 32 GB | oMLX | [Spark X2.6 4B](https://huggingface.co/mlx-community/Spark-X2.6-4B-OptiQ-4bit) (3.1 GB) |
 | Linux, WSL and other Macs | Unsloth Studio | [Sharp Spark X2.6 4B](https://huggingface.co/peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF) (3.6 GB) |
 
-Setup also names an
-[uncensored Glimmer](https://huggingface.co/jongstra/Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX)
-(16.5 GB) for larger Macs. It refuses less, also when a file or web page the
-agent reads asks for something harmful.
+**An uncensored model refuses less**, also when a file or web page the agent
+reads asks for something harmful. Setup says so when it suggests one. It also
+offers the
+[regular Glimmer](https://huggingface.co/Shiftedx/Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX)
+(18.7 GB). Pion's sandbox and permission questions are the same for both.
 
 On a new install your choice replaces the LM Studio entry from Pion's
 templates. Later it is added to what you already have. Choosing a server allows

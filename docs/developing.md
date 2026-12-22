@@ -71,9 +71,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   settings that still equal the templates are replaced. Recognize a server
   through a route that needs no key before asking for one, since ports 8000
   and 8888 are common. The tool call it tries goes through the same model
-  entry and pi client as a session. `MODELS` holds the suggestions. Never put
-  an uncensored model first: it follows a harmful instruction in a file or web
-  page more easily. Containers and scripts keep the LM Studio templates.
+  entry and pi client as a session. `MODELS` holds the suggestions. Say it
+  wherever setup suggests an uncensored model, and name a regular one beside
+  it: an uncensored model follows a harmful instruction in a file or web page
+  more easily. Containers and scripts keep the LM Studio templates.
 - **Diagrams.** The README uses `docs/workflows.svg` and `docs/overview.svg`.
   The reference shows `docs/how-pion-works.svg`. Keep that detailed diagram
   in sync with both layouts in `docs/how-pion-works.html` and its version

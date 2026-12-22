@@ -75,19 +75,21 @@ const OMLX = { "/health": { status: "healthy", engine_pool: { model_count: 1 } }
  * @param {string} id @param {string} baseUrl */
 const only = (id, baseUrl) => SERVERS.map(server => ({ ...server, baseUrl: server.id === id ? baseUrl : "http://127.0.0.1:1/v1" }));
 
-test("suggestions fit the machine, and an uncensored model is never the first", () => {
+const uncensored = (/** @type {{ repo: string }} */ { repo }) => /uncensored|abliterat|heretic/i.test(repo);
+test("suggestions fit the machine, and an uncensored one says so and has a regular one beside it", () => {
   assert.equal(preferredServer(MAC), "omlx");
   assert.equal(preferredServer({ ...MAC, omlx: false }), "unsloth", "an Intel Mac or an old macOS cannot run oMLX");
   assert.equal(preferredServer(LINUX), "unsloth");
   for (const { id } of SERVERS) for (const memory of [8, 16, 32, 64, 256]) {
-    const [first] = suggestions(id, { ...MAC, memory });
-    assert.ok(first, `${id} with ${memory} GB`);
-    assert.equal(first.extra, undefined);
-    assert.doesNotMatch(first.repo, /uncensored|abliterat|heretic/i);
+    const offered = suggestions(id, { ...MAC, memory });
+    assert.ok(offered.length, `${id} with ${memory} GB`);
     // Memory for the model, the system and a chat.
-    assert.ok(parseFloat(first.size) < memory * 0.6, `${first.repo} on ${memory} GB`);
+    for (const model of offered) assert.ok(parseFloat(model.size) < memory * 0.6, `${model.repo} on ${memory} GB`);
+    assert.ok(offered.some(model => !uncensored(model)), `a regular model for ${id} with ${memory} GB`);
   }
-  for (const model of MODELS) if (/uncensored|abliterat|heretic/i.test(model.repo)) assert.match(model.extra ?? "", /uncensored/);
+  for (const model of MODELS.filter(uncensored)) assert.match(model.note ?? "", /^uncensored: /);
+  const names = (/** @type {number} */ memory) => suggestions("omlx", { ...MAC, memory }).map(({ repo }) => repo.split("/")[0]);
+  assert.deepEqual([names(24), names(32), names(256)], [["mlx-community"], ["jongstra", "Shiftedx"], ["jongstra", "Shiftedx"]]);
   const spark = suggestions("unsloth", LINUX)[0];
   for (const id of ["sharp-spark-x2.6-4b", "peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF", "Sharp-Spark-X2.6-4B-Q6_K_XL"]) assert.ok(isModel(spark, id), id);
   assert.ok(!isModel(spark, "spark-x2.6-4b"));
@@ -102,11 +104,12 @@ test("a typed address is completed, and one with a password or a query is refuse
 test("a first setup asks for the key, tries a tool call and replaces the template's server", { skip }, async t => {
   const key = "!se$HOME$$cret";
   const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key, models: [
-    { id: "Muse-Glimmer-1.5-30B-DFlash2-MLX-4bit" }, { id: "Other-7B" }, { id: "Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX", max_model_len: 1048576 }] });
+    { id: "Muse-Glimmer-1.5-30B-DFlash2-MLX-4bit" }, { id: "Other-7B" }, { id: "Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX" },
+    { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-Q6-MLX" }, { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", max_model_len: 1048576 }] });
   const dir = agentFolder(), run = script(["", "wrong", key, ""]);
   await setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers: only("omlx", baseUrl) });
   assert.deepEqual(json(dir, "settings.json"), { ...json(templates, "settings.json"),
-    defaultProvider: "omlx", defaultModel: "Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX", enabledModels: ["omlx/**"] });
+    defaultProvider: "omlx", defaultModel: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", enabledModels: ["omlx/**"] });
   assert.deepEqual(loadEndpoints(dir), [{ id: "omlx", baseUrl }]);
   assert.match(readFileSync(join(dir, "models.json"), "utf8"), /^\/\/ Pion LLM endpoints/, "comments stay");
   // Saved so that pi reads back what was typed, not a variable or a command.
@@ -114,7 +117,8 @@ test("a first setup asks for the key, tries a tool call and replaces the templat
   assert.equal(statSync(join(dir, "auth.json")).mode & 0o077, 0);
   assert.ok(!run.text().includes(key), "the key is not shown");
   assert.match(run.text(), /The server refused that key/);
-  assert.match(run.text(), /1\. Muse-Glimmer-1\.5-30B-QAD-INT4-Vision-MLX\n +2\. Other-7B\n +3\. Muse-Glimmer-1\.5-30B-DFlash2/, "the suggestion first, a draft model last");
+  assert.match(run.text(), /1\. Muse-Glimmer-1\.5-30B-Uncensored-QAD-Q4-MLX \(suggested, uncensored: it refuses less[^\n]*\n +2\. Muse-Glimmer-1\.5-30B-QAD-INT4-Vision-MLX \(the regular version\)\n +3\. Other-7B\n +4\. Muse-Glimmer-1\.5-30B-Uncensored-QAD-Q4-Q6-MLX\n +5\. Muse-Glimmer-1\.5-30B-DFlash2/,
+    "the suggestions first, a draft model last");
   assert.match(run.text(), /context window of 1,048,576 tokens/);
   const request = seen.find(({ body }) => body);
   assert.equal(request?.key, `Bearer ${key}`);
@@ -166,7 +170,7 @@ test("another program on the port gets no key, and stopping at any question save
   assert.deepEqual(other.seen.map(({ url, key }) => [url, key]), [["/health", undefined], ["/health", undefined]]);
   for (const answers of [[], ["q"], ["1"], ["1", "k"], ["1", "k", "q"], ["1", "a", "b", "c"]]) await stops(real.baseUrl, answers);
   // Not running yet: the steps name the suggestion, and Unsloth's own tools are off in the command.
-  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*Shiftedx\/Muse-Glimmer[^]*Or: jongstra\/[^\n]*uncensored[^]*Still no answer/);
+  assert.match(await stops("http://127.0.0.1:1/v1", ["1", "", "q"]), /oMLX is not running[^]*jongstra\/Muse-Glimmer[^\n]*uncensored: [^]*Or: Shiftedx\/[^\n]*regular[^]*Still no answer/);
   assert.match(await stops("http://127.0.0.1:1/v1", ["2", "q"]), /unsloth run --model peculiar-ragdoll\/Sharp-Spark-X2\.6-4B-GGUF:Q6_K_XL --disable-tools/);
   writeFileSync(join(dir, "settings.json"), "{ broken");
   before[2] = "{ broken";
