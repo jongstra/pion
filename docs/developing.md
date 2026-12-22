@@ -67,10 +67,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **`pion setup` (`lib/setup.mjs`) is for the user, on the host.** It may
   change `enabledModels`, because choosing a server there is the user's
   approval; nothing else in Pion may. It installs nothing. The only download
-  is a suggested model the user picks from the menu, which names its size, and
-  the oMLX on the same machine does it, through the routes of its own
-  dashboard (tested with oMLX 0.8.8). They are not a public API: when they
-  fail, setup shows the steps by hand. Save only after the last question, and add to what the user has. The
+  is a suggested model the user picks from the menu, which names its size.
+  Save only after the last question, and add to what the user has. The
   template's server is replaced only on an install nobody has used
   (`untouched`): someone can work with the template's LM Studio for months
   without changing a file, so a saved chat counts as use. Recognize a server
@@ -80,6 +78,17 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   wherever setup suggests an uncensored model, and name a regular one beside
   it: an uncensored model follows a harmful instruction in a file or web page
   more easily. Containers and scripts keep the LM Studio templates.
+- **The oMLX download in setup uses routes that are not a public API.** An
+  oMLX update can change them without notice. `download` in `lib/setup.mjs`
+  calls the ones behind oMLX's own dashboard, with the user's API key:
+  `POST /admin/api/hf/download` and `GET /admin/api/hf/tasks`. It relies on
+  oMLX to check the disk space, to resume, and to list the model once its
+  task says `completed`. When a call fails, setup shows oMLX's message and the
+  steps by hand, so keep those steps correct too. The tests use a stand-in
+  that copies oMLX 0.8.8 and stay green when oMLX changes. After an oMLX
+  update, compare `admin/routes.py` and `admin/hf_downloader.py` in oMLX, or
+  try a download against a separate oMLX with its own `--base-path`,
+  `--model-dir` and `--port`.
 - **Diagrams.** The README uses `docs/workflows.svg` and `docs/overview.svg`.
   The reference shows `docs/how-pion-works.svg`. Keep that detailed diagram
   in sync with both layouts in `docs/how-pion-works.html` and its version
