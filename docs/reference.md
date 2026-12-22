@@ -281,6 +281,12 @@ asks which server and model to use, and saves them after a test.
 | Apple silicon, macOS 15 or newer, less than 16 GB | oMLX | [Spark X2.6 4B, 4-bit](https://huggingface.co/mlx-community/Spark-X2.6-4B-OptiQ-4bit) (3.1 GB) |
 | Linux, WSL and other Macs | Unsloth Studio | [Sharp Spark X2.6 4B](https://huggingface.co/peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF) (3.6 GB) |
 
+**On an M1 or M2, turn on Float16 Activations for Glimmer and the 4-bit
+Spark.** These chips have no hardware for the BF16 numbers in those models, so
+they run faster as FP16. In oMLX's web dashboard, open **Models > Manager**,
+click the model's settings icon and look under **Advanced Settings**. Sharp
+Spark is FP16 already.
+
 **An uncensored model refuses less**, also when a file or web page the agent
 reads asks for something harmful. Setup says so when it suggests one. It also
 offers the

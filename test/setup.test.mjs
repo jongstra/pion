@@ -11,13 +11,14 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { loadEndpoints } from "../lib/endpoints.mjs";
 import { storedApiKey } from "../lib/provider-models.mjs";
-import { MODELS, SERVERS, SetupStopped, checkToolCall, isModel, preferredServer, setup, suggestions, typedAddress } from "../lib/setup.mjs";
+import { MODELS, SERVERS, SetupStopped, checkToolCall, emulatesBf16, isModel, preferredServer, setup, suggestions, typedAddress } from "../lib/setup.mjs";
 import { noLocalServer, tempFolder } from "./home-fixture.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const templates = join(root, "templates/agent");
 const skip = await noLocalServer();
-const MAC = { mac: true, omlx: true, memory: 64, container: false }, LINUX = { mac: false, omlx: false, memory: 16, container: false };
+const MAC = { mac: true, omlx: true, emulatesBf16: false, memory: 64, container: false };
+const LINUX = { mac: false, omlx: false, emulatesBf16: false, memory: 16, container: false };
 const FILES = ["models.json", "auth.json", "settings.json"];
 
 /** A config folder as a first install leaves it. */
@@ -244,6 +245,20 @@ test("oMLX downloads a suggested model when the user picks it, and setup goes on
   assert.doesNotMatch((await run({}, [], LINUX)).text, /\d\. Download/);
   // The uncensored suggestion says so here too, with the regular one beside it.
   assert.match((await run({}, [], MAC)).text, /1\. Download the suggested jongstra\/Muse-Glimmer[^\n]*uncensored: [^\n]*\n +2\. Download Shiftedx\/[^\n]*regular/);
+});
+
+test("an M1 or M2 gets the Float16 tip, only for a BF16 model in the oMLX on that Mac", { skip }, async t => {
+  assert.deepEqual(["Apple M1", "Apple M2 Ultra", "Apple M3 Max", "Apple M10", "Intel(R) Core(TM) i7", ""].map(emulatesBf16), [true, true, false, false, false, false]);
+  const tip = async (/** @type {string} */ id, machine = { ...MAC, emulatesBf16: true }) => {
+    const { baseUrl } = await modelServer(t, { probe: OMLX, models: [{ id }] });
+    const run = script(["1", "1"]);
+    await setup({ agentDir: agentFolder(), templates, io: run.io, machine, servers: only("omlx", baseUrl) });
+    return /Float16 Activations/.test(run.text());
+  };
+  for (const { repo, bf16 } of MODELS.filter(({ server }) => server === "omlx")) assert.equal(await tip(repo.split("/")[1]), Boolean(bf16), repo);
+  assert.equal(await tip("Other-7B"), false);
+  assert.equal(await tip("Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", MAC), false, "an M3 runs BF16 itself");
+  assert.equal(await tip("Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", { ...LINUX, emulatesBf16: true }), false, "oMLX runs somewhere else");
 });
 
 test("another program on the port gets no key, and stopping at any question saves nothing", { skip }, async t => {

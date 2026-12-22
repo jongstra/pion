@@ -1,5 +1,10 @@
 # What changed
 
+## Unreleased
+
+- **Model setup.** On a Mac with an M1 or M2, `pion setup` now tells you when
+  the model you chose runs faster with oMLX's Float16 Activations setting.
+
 ## 0.5.0 (December 2026)
 
 - **Model setup.** `pion setup` helps you choose a model server and a model,
