@@ -250,11 +250,28 @@ structured tool calls. These are the recommended ones:
 [LM Studio](#set-up-lm-studio) works too. It is the only one Pion is
 preconfigured for.
 
+### Turn off Unsloth's own tools
+
+**Start Unsloth with `--disable-tools`.** Unsloth Studio has web, Python and
+terminal tools of its own. They run where Unsloth runs, outside Pion's sandbox
+and without Pion's permission questions. `unsloth run` can use them for
+requests that bring no tools; the Unsloth Studio app leaves them off unless a
+request asks for them.
+
+```bash
+unsloth run --model peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF:Q6_K_XL --disable-tools
+```
+
+Pion also tells Unsloth to leave these tools off in every request. It
+recognizes Unsloth from its model list, or from a provider name that contains
+`unsloth`. A server started with `--enable-tools` ignores that. The
+`--disable-tools` flag holds for every request, also from other programs.
+
 ### Set up oMLX or Unsloth Studio
 
 1. **Install the server and download a model** that supports tool calls.
    oMLX asks for both on first start. In Unsloth Studio, load the model
-   before you start Pion.
+   before you start Pion, and [turn off its own tools](#turn-off-unsloths-own-tools).
 2. **Check the context window.** oMLX reports the most the model supports,
    which can be far more than your memory holds. Set a lower context window
    for that model in oMLX's admin panel. Pion follows the value at its next

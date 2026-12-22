@@ -31,15 +31,12 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModelRuntime } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js';
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from '../lib/endpoints.mjs';
+import { DEFAULT_CONTEXT_WINDOW } from '../lib/endpoints.mjs';
+import { modelEntry, parseModelList } from '../lib/provider-models.mjs';
 import { noLocalServer } from './home-fixture.mjs';
 
-/** Pion's registered model entry, as extensions/provider.ts modelEntry builds it. */
-const PION_MODEL = {
-  id: 'local/model', name: 'local/model', reasoning: false, input: ['text'],
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS,
-};
+/** Pion's registered model entry, as extensions/provider.ts registers it. */
+const PION_MODEL = modelEntry({ id: 'local/model' }, { id: 'local', baseUrl: '' });
 
 /** The whole body Pion's providers are expected to produce. Checked as an
  * allow-list rather than a list of sampling fields to forbid: a named list can
@@ -139,4 +136,19 @@ test('a Pion provider sends no sampling parameter', { skip: await noLocalServer(
   // entry, so a Pion that ever set one would be caught here.
   const withTemperature = await capturedRequest({ samplingParams: { temperature: 0.2 } });
   assert.equal(withTemperature.temperature, 0.2, 'a sampling param set on the model entry does reach the body');
+});
+
+// Unsloth Studio runs web, Python and terminal tools of its own on its host,
+// outside Pion's sandbox. Seen here: the field that turns them off is in the
+// body, by the server's own mark or the name the user gave it. Not seen: that
+// Unsloth obeys it.
+test('a request to Unsloth turns its own tools off, and no other server gets that field', { skip: await noLocalServer() }, async () => {
+  const [marked] = parseModelList({ data: [{ id: 'm', owned_by: 'unsloth-studio' }] });
+  for (const entry of [modelEntry(marked, { id: 'gpu-box', baseUrl: '' }), modelEntry({ id: 'm' }, { id: 'unsloth', baseUrl: '' })]) {
+    const sent = await capturedRequest({ samplingParams: entry.samplingParams });
+    assert.equal(sent.enable_tools, false);
+    assert.deepEqual(Object.keys(sent).filter(key => !EXPECTED_KEYS.has(key)), ['enable_tools']);
+  }
+  const [other] = parseModelList({ data: [{ id: 'm', owned_by: 'omlx' }] });
+  assert.equal(modelEntry(other, { id: 'omlx', baseUrl: '' }).samplingParams, undefined);
 });

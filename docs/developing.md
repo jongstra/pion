@@ -789,6 +789,15 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   exceptions and refreshes this session. Persistent grants are not duplicated
   into session allowances.
 
+- **Keep a model server's own tools off.** Unsloth Studio can run web,
+  Python and terminal tools on its host, which no rule of Pion covers.
+  `modelEntry` puts `enable_tools: false` in every request to it, through
+  pi's `samplingParams`. In the source of v0.1.940-beta, `unsloth run` turned
+  its tools on for requests without tools of their own, such as a summary for
+  compaction, and an explicit `false` won unless the server was started with
+  `--enable-tools`. Check that when Unsloth changes. Send the field to Unsloth
+  only: other servers may refuse a request with a field they do not know.
+
 ### Policy and audit logs
 
 - Tool `allowRead` grants are not OS denial exceptions: OS reads already default

@@ -34,12 +34,16 @@ test("Pion's command runner always cleans sandbox mount points", () => {
 // stand. This sees Pion's own source only: it cannot tell whether pi started
 // shipping a default of its own, which test/request-shape.test.mjs checks on
 // the real request body (and which self-skips where no loopback server runs).
+// pi adds other fields to a request through the same setting. Pion uses it for
+// one, which turns off Unsloth's own tools (modelEntry): only that exact text
+// is left out of the search.
 test('no Pion source names a sampling parameter', () => {
   // samplingParams has no trailing \b so samplingParamsByThinkingLevel is
   // caught too; seed and the rest were missing while the test name claimed
   // them all.
   const sampling = /\b(temperature|top_p|topP|top_k|topK|min_p|typical_p|top_a|seed|logit_bias|min_tokens|presence_penalty|frequency_penalty|repetition_penalty)\b|\bsamplingParams/;
-  assert.deepEqual(using(sampling), [], 'a sampling default belongs to the model server, not to Pion');
+  const unslothTools = 'samplingParams: { enable_tools: false }';
+  assert.deepEqual(sources.filter(file => sampling.test(source[file].replace(unslothTools, ''))), [], 'a sampling default belongs to the model server, not to Pion');
   assert.deepEqual(using(sampling, templates), [], 'a scaffolded config must not set a sampling parameter either');
 });
 

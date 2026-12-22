@@ -1,5 +1,12 @@
 # What changed
 
+## Unreleased
+
+- **Unsloth Studio.** Pion now tells Unsloth to leave its own web, Python and
+  terminal tools off. They run outside Pion's sandbox, and `unsloth run` could
+  use them for requests without tools, such as the summary of a long chat.
+  Start Unsloth with `--disable-tools` as well.
+
 ## 0.4.2 (December 2026)
 
 - **Tool calls.** Pion now also hides rejected doubled names such as
