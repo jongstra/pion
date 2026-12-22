@@ -618,13 +618,14 @@ triggers and limits.
   since another assistant reply can drain the follow-up queue again. Skip
   recovery if the projection is unavailable.
 - **Rejected doubled name.** pi already continues after an unknown tool.
-  `rejectedDouble` requires one call, an adjacent matching error with the
-  same ID and name, and pi's exact unknown-tool message. The name must
-  double an active flat tool and must itself be unregistered. Preserve
-  dotted tools, sibling calls and other errors. `retryContext` omits
-  matching pairs only from the outgoing copy and adds a fixed instruction
-  on the immediate retry. A second consecutive failure stops the run after
-  both errors are recorded. Leave fresh prompts unchanged.
+  `rejectedDoubles` matches a whole turn: every call needs an adjacent error,
+  in call order, with the same ID and name and pi's exact unknown-tool
+  message. Each name must double an active flat tool and must itself be
+  unregistered. Preserve dotted tools, other errors and any batch with a
+  different sibling. `retryContext` omits matching turns only from the
+  outgoing copy and adds a fixed instruction on the immediate retry. The
+  fourth consecutive failed turn (`MAX_DOUBLED_TURNS`) stops the run after
+  its errors are recorded. Leave fresh prompts unchanged.
 
 See [the detection cases](../test/tool-call-repair.test.mjs) and
 [extension tests](../test/extension-ux.test.mjs).

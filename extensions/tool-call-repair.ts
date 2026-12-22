@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDouble, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
+import { alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDoubles, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
 
 // Ask the model once to re-issue a tool call its server could not parse.
 // Why this exists, and why it is one message rather than a rewrite, is in
@@ -7,23 +7,26 @@ import { alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDou
 // there, so it can be tested without a UI.
 const CUSTOM_TYPE = "pion-tool-call-repair";
 
+// A retry is a fresh draw from a prompt without the failed turn, and nothing
+// ran, so a few are cheap. In one session Glimmer 1.5 sent three such replies
+// before a valid call.
+const MAX_DOUBLED_TURNS = 4;
+
 export default function (pi: ExtensionAPI) {
   let noted = false;
-  let retrying = false;
+  let doubledTurns = 0;
   const registered = () => pi.getAllTools().map(tool => tool.name);
 
   // Unknown structured calls fail before tool_call. Pi records the error
   // and continues on its own. Never execute an inferred name or queue a
-  // second follow-up. Stop a loop only after both errors were recorded.
-  pi.on("agent_start", () => { retrying = false; });
+  // second follow-up. Stop a loop only after its errors were recorded.
+  pi.on("agent_start", () => { doubledTurns = 0; });
   pi.on("turn_end", ({ message, toolResults }, ctx) => {
-    const failed = toolResults.length === 1 && toolResults[0].isError &&
-      rejectedDouble(message, toolResults[0], pi.getActiveTools(), registered());
-    if (failed && retrying) {
-      ctx.abort();
-      ctx.ui.notify("Pion stopped after two consecutive invalid doubled tool names. Neither call ran.", "warning");
-    }
-    retrying = failed;
+    const failed = rejectedDoubles(message, toolResults, pi.getActiveTools(), registered());
+    doubledTurns = failed ? doubledTurns + 1 : 0;
+    if (doubledTurns < MAX_DOUBLED_TURNS) return;
+    ctx.abort();
+    ctx.ui.notify(`Pion stopped after ${doubledTurns} consecutive replies with invalid doubled tool names. None of those calls ran.`, "warning");
   });
 
   pi.on("context_with_system", (event) => {

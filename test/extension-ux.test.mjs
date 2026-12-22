@@ -803,7 +803,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
   }
 });
 
-test("tool-call-repair: only pi's exact unknown doubled-name failure is hidden on retry", () => {
+test("tool-call-repair: only turns pi rejected entirely for doubled names are hidden on retry", () => {
   const hooks = {};
   const flat = ["bash", "read"];
   const registered = [...flat, "foo.bar"];
@@ -880,15 +880,46 @@ test("tool-call-repair: only pi's exact unknown doubled-name failure is hidden o
     change(...p);
     assert.equal(retry(system, user, ...p), undefined);
   }
-  const end = ([message, result]) => hooks.turn_end({ message, toolResults: [result] }, ctx);
+  // Seen with Glimmer 1.5: one bad call, then two in one reply, then another.
+  const batch = (...names) => {
+    const turns = names.map((name, i) => {
+      const [message, result] = pair(name);
+      message.content[1].id = result.toolCallId = "c" + i;
+      return [message, result];
+    });
+    const [first] = turns[0];
+    first.content = [first.content[0], ...turns.map(([message]) => message.content[1])];
+    return [first, ...turns.map(([, result]) => result)];
+  };
+  const both = batch("bash.bash", "read.read");
+  const hidden = retry(system, user, ...pair(), ...both, ...pair());
+  assert.equal(hidden.length, 2);
+  assert.match(hidden[0].content, /Unknown tool\. Nothing ran/);
+  assert.deepEqual(retry(system, user, ...both, ...valid), [system, user, ...valid]);
+  // Any sibling that is not itself a rejected double keeps the turn whole.
+  assert.equal(retry(system, user, ...batch("bash.bash", "foo.foo")), undefined);
+  assert.equal(retry(system, user, ...both.slice(0, 2)), undefined, "a missing result");
+  assert.equal(retry(system, user, both[0], both[2], both[1]), undefined, "results out of order");
+  const mixed = batch("bash.bash", "read");
+  mixed[2].isError = false;
+  mixed[2].content[0].text = "contents";
+  assert.equal(retry(system, user, ...mixed), undefined);
+
+  const end = ([message, ...toolResults]) => hooks.turn_end({ message, toolResults }, ctx);
   hooks.agent_start();
+  for (const reset of [() => end(valid), () => end(mixed), () => hooks.agent_start()]) {
+    end(pair());
+    end(both);
+    end(pair("read.read"));
+    reset();
+  }
+  // A reply without calls is not a rejected one.
+  end([{ role: "assistant", stopReason: "stop", content: [] }]);
   end(pair());
-  end(valid);
-  end(pair());
-  hooks.agent_start();
+  end(both);
   end(pair());
   assert.equal(stops, 0);
-  end(pair("read.read"));
+  end(both);
   assert.equal(stops, 1);
   assert.equal(notices.length, 1);
 });

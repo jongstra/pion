@@ -1,5 +1,13 @@
 # What changed
 
+## Unreleased
+
+- **Tool calls.** Pion now also hides rejected doubled names such as
+  `bash.bash` from the retry prompt when one reply contains several of them.
+  Previously such a reply stayed visible and could teach the model to repeat
+  the mistake. The run stops at the fourth consecutive failed reply, up from
+  the second.
+
 ## 0.4.1 (December 2026)
 
 - **File permissions.** When a file tool asks to open a sensitive file,

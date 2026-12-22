@@ -1170,10 +1170,10 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   plain text, Pion asks the model once per user message to send a structured
   call. Detection uses template markup and an active tool name near the
   beginning or end of the reply. If it misses one, you can type “continue”.
-  If pi rejects a single unknown doubled name such as `bash.bash`, Pion
-  keeps the failed call and result in the session but omits them from the
-  model's retry prompt. A second consecutive rejection of this kind stops
-  the run. Pion never renames or executes a rejected call.
+  If pi rejects every call in a reply for an unknown doubled name such as
+  `bash.bash`, Pion keeps the failed calls and results in the session but
+  omits them from the model's retry prompt. The fourth consecutive reply of
+  this kind stops the run. Pion never renames or executes a rejected call.
 
 ## Subagents
 
