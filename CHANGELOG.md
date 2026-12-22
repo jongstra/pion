@@ -1,13 +1,15 @@
 # What changed
 
-## Unreleased
+## 0.5.0 (December 2026)
 
 - **Model setup.** `pion setup` helps you choose a model server and a model,
   tests a tool call and saves your choice. A first install offers it. It
   suggests oMLX on Apple silicon and Unsloth Studio on other machines, with a
   model that fits your memory. Macs with 16 GB up to 32 GB get an 8-bit Sharp
-  Spark X2.6 4B. If you like, oMLX downloads the suggested model straight from
-  setup. Existing settings stay as they are until you run it.
+  Spark X2.6 4B. Macs with 32 GB or more get an uncensored Glimmer 1.5 30B,
+  marked as such, with the regular one beside it. If you like, oMLX downloads
+  the suggested model straight from setup. Existing settings stay as they are
+  until you run it.
 - **Installation.** If your shell can't find `pion` yet, or a package is
   missing, the installer now ends with the line to add or the command to run.
 - **API keys.** A key with a character that can't be sent, such as "…", is now
