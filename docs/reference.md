@@ -1195,11 +1195,14 @@ there if you cancel or the task fails.
 
 Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
 main agent, reduced to fit its own remaining context. The parent receives
-up to 8,000 characters of each final report. Each worker can make up to
-12 model requests and 32 tool calls. If the server returns a tool call as
-plain text, the worker can retry once within that limit. Pion never runs the
-text as a command. For parallel tasks, the parent sees each task's status
-even when the reports are trimmed. These requests count towards usage,
+up to 16,000 characters of each final report. Each worker can make up to
+50 model requests and 200 tool calls. The last request asks for a report,
+so findings are not lost at that limit. If the server returns a tool call
+as plain text, the worker can retry once. If every call in a reply uses a
+doubled name such as `bash.bash`, the worker asks again and gives up at
+the fourth such reply in a row. Pion never runs the text or the rejected
+calls. For parallel tasks, the parent sees each task's status even when
+the reports are trimmed. These requests count towards usage,
 and a local model server may queue them. Start with
 `pion --exclude-tools subagent` to disable delegation.
 

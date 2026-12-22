@@ -7,11 +7,13 @@ import { selectedModel } from '../lib/provider-models.mjs';
 import { outputBudget } from '../lib/read-guard.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
 import { providerOptions, subagentHistory } from '../lib/subagent.mjs';
-import { assistantText, looksLikeAttemptedToolCall, repairMessage } from '../lib/tool-call-repair.mjs';
+import { MAX_DOUBLED_TURNS, assistantText, isDoubledName, looksLikeAttemptedToolCall, repairMessage, withRetryNote } from '../lib/tool-call-repair.mjs';
 
 const read = ['read', 'grep', 'find', 'ls'];
 const work = [...read, 'edit', 'write', 'bash'];
-const maxTurns = 12, maxCalls = 32, maxReportChars = 8000;
+// These stop a worker that is stuck. Its context window limits normal work.
+const maxTurns = 50, maxCalls = 200, maxReportChars = 16000;
+const lastTurn = 'This is your last reply. Do not call tools. Report what you found or changed and what is left to do.';
 const text = (text: string) => ({ type: 'text' as const, text });
 
 export default function (pi: ExtensionAPI) {
@@ -33,7 +35,7 @@ export default function (pi: ExtensionAPI) {
       const active = pi.getActiveTools(), allowed = mode === 'work' ? work : read;
       const tools = ctx.tools.filter(t => active.includes(t.name) && allowed.includes(t.name))
         .map(({ name, description, parameters }) => ({ name, description, parameters }));
-      const toolNames = tools.map(t => t.name);
+      const toolNames = tools.map(t => t.name), registered = pi.getAllTools().map(t => t.name);
       const instructions = projectInstructions(ctx.sessionManager.buildSessionProjection().messages);
       const prompt = [
         `You are a Pion subagent. Complete only the assigned task. Use the available tools as needed. Report paths, changes, checks and blockers in at most ${maxReportChars} characters.`,
@@ -43,16 +45,19 @@ export default function (pi: ExtensionAPI) {
       // Model requests can overlap. Keep permission dialogs and sandbox refreshes in order.
       let queue = Promise.resolve();
       const run = async (task: string, index: number) => {
+        const system = { role: 'system' as const, content: prompt, toolsAdded: tools, timestamp: Date.now() };
         const messages: Message[] = [
-          { role: 'system', content: prompt, toolsAdded: tools, timestamp: Date.now() },
+          system,
           { role: 'user', content: task, timestamp: Date.now() },
         ];
-        let remaining = maxCalls, repaired = false;
+        let remaining = maxCalls, repaired = false, doubled = 0;
         for (let turn = 1; turn <= maxTurns; turn++) {
           signal?.throwIfAborted();
           requireSandbox();
           onUpdate?.({ content: [text(`Task ${index + 1} of ${tasks.length}, turn ${turn}`)], details: {} });
-          const reply = await ctx.modelRegistry.streamSimple(model, { messages }, {
+          // Without this, a worker that runs out of turns loses its findings.
+          if (turn === maxTurns) messages.push({ role: 'user', content: lastTurn, timestamp: Date.now() });
+          const reply = await ctx.modelRegistry.streamSimple(model, { messages: doubled ? [withRetryNote(system), ...messages.slice(1)] : messages }, {
             ...options, signal, reasoning: ctx.thinkingLevel === 'off' ? undefined : ctx.thinkingLevel,
           }).result();
           pi.appendUsage({ kind: 'subagent', provider: reply.provider, model: reply.model, usage: reply.usage });
@@ -65,6 +70,7 @@ export default function (pi: ExtensionAPI) {
             if (looksLikeAttemptedToolCall(answer, toolNames)) {
               if (repaired || turn === maxTurns) return { error: 'Worker returned a tool call as plain text.' };
               repaired = true;
+              doubled = 0;
               messages.push(reply, { role: 'user', content: repairMessage(), timestamp: Date.now() });
               continue;
             }
@@ -72,6 +78,10 @@ export default function (pi: ExtensionAPI) {
             return { answer: answer.length > maxReportChars ? answer.slice(0, maxReportChars) + '\n[Report truncated]' : answer };
           }
           if (turn === maxTurns || calls.length > remaining) break;
+          // Ask again without the failed reply, which some models would copy. Nothing ran.
+          doubled = calls.every(call => isDoubledName(call.name, toolNames, registered)) ? doubled + 1 : 0;
+          if (doubled === MAX_DOUBLED_TURNS) return { error: 'Worker kept using invalid doubled tool names.' };
+          if (doubled) continue;
           remaining -= calls.length;
           const results: Message[] = [];
           if (calls.some(call => call.argumentsError || !toolNames.includes(call.name))) return { error: 'Invalid or unavailable tool call.' };

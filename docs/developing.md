@@ -626,6 +626,9 @@ triggers and limits.
   outgoing copy and adds a fixed instruction on the immediate retry. The
   fourth consecutive failed turn (`MAX_DOUBLED_TURNS`) stops the run after
   its errors are recorded. Leave fresh prompts unchanged.
+  Subagents check their own replies, since pi never sees those calls. A
+  worker drops a reply whose calls are all doubled (`isDoubledName`), adds
+  the same instruction to the next request and fails at the same limit.
 
 See [the detection cases](../test/tool-call-repair.test.mjs) and
 [extension tests](../test/extension-ux.test.mjs).

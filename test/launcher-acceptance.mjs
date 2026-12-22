@@ -288,7 +288,7 @@ try {
   assert.equal(turns[2].max_completion_tokens, turns[0].max_completion_tokens, 'the worker inherits the active model limit');
   const delegate = turns[0].tools.find(t => t.function.name === 'subagent');
   assert.match(delegate.function.description, /same .*reply limit/i);
-  assert.match(delegate.function.description, /8,?000 characters/i);
+  assert.match(delegate.function.description, /16,?000 characters/i);
   assert.deepEqual(names(turns[2]), ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'write']);
   const worker = JSON.stringify(turns[2].messages);
   assert.match(worker, /REPO_AGENTS_MD/);

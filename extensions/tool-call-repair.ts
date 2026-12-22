@@ -1,16 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDoubles, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
+import { MAX_DOUBLED_TURNS, alreadyRepaired, assistantText, looksLikeAttemptedToolCall, rejectedDoubles, repairMessage, retryContext } from "../lib/tool-call-repair.mjs";
 
 // Ask the model once to re-issue a tool call its server could not parse.
 // Why this exists, and why it is one message rather than a rewrite, is in
 // lib/tool-call-repair.mjs; what to send and whether to send it is decided
 // there, so it can be tested without a UI.
 const CUSTOM_TYPE = "pion-tool-call-repair";
-
-// A retry is a fresh draw from a prompt without the failed turn, and nothing
-// ran, so a few are cheap. In one session Glimmer 1.5 sent three such replies
-// before a valid call.
-const MAX_DOUBLED_TURNS = 4;
 
 export default function (pi: ExtensionAPI) {
   let noted = false;

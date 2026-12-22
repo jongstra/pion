@@ -502,6 +502,8 @@ async function workerFixture(t) {
   sandboxState.ready = true;
   const provider = { timeoutMs: 10800000, maxRetries: 0, maxRetryDelayMs: 10000 };
   t.mock.method(result.runtime, "getActiveTools", () => ["read", "bash"]);
+  const registered = ["read", "bash"].map(name => ({ name }));
+  t.mock.method(result.runtime, "getAllTools", () => registered);
   t.mock.method(result.runtime, "getSettings", () => ({ retry: { provider } }));
   const usage = t.mock.method(result.runtime, "appendUsage", () => {});
   const tool = ext("subagent.ts").tools.get("subagent").definition;
@@ -520,7 +522,7 @@ async function workerFixture(t) {
     },
   };
   const run = (signal, tasks) => tool.execute("outer", tasks ? { tasks } : { tasks: ["Check both"], mode: "work" }, signal, undefined, ctx);
-  return { calls, ctx, file, provider, replies, requests, run, usage };
+  return { calls, ctx, file, provider, registered, replies, requests, run, usage };
 }
 
 test("subagent: budget pending reads in the worker, inherit request settings and report failures", async t => {
@@ -565,9 +567,51 @@ test("subagent: retry a textual call once per worker, execute only structured ca
   assert.match(failed.content[0].text, /tool call.*partial changes/i);
   assert.equal(requests.length, 5);
   assert.equal(execute.mock.callCount(), 1);
-  replies.push(...Array(11).fill(read), malformed);
+  replies.push(...Array(49).fill(read), malformed);
   assert.equal((await run()).isError, true);
-  assert.equal(requests.length, 5 + 12, "repair cannot extend the turn limit");
+  assert.equal(requests.length, 5 + 50, "repair cannot extend the turn limit");
+  // The last request asks for a report, so the findings survive the limit.
+  replies.push(...Array(49).fill(read), answer("Partial findings"));
+  const last = await run();
+  assert.equal(last.isError, false);
+  assert.match(last.content[0].text, /Partial findings/);
+  assert.match(requests.at(-1).messages.at(-1).content, /last reply.*Do not call tools/);
+  assert.equal(requests.at(-2).messages.at(-1).role, "toolResult", "only the last request says so");
+  const before = requests.length;
+  replies.push(...Array(50).fill(read));
+  assert.match((await run()).content[0].text, /turn or tool limit/);
+  assert.equal(requests.length, before + 50);
+});
+
+test("subagent: retry replies of doubled tool names without replaying or running them", async t => {
+  const { calls, ctx, registered, replies, requests, run } = await workerFixture(t);
+  const execute = t.mock.method(ctx, "executeTool");
+  const reply = (...names) => ({ stopReason: "toolUse", content: names.map(name => ({ type: "toolCall", id: name, name, arguments: {} })) });
+  const done = { stopReason: "stop", content: [{ type: "text", text: "Finished" }] };
+  const read = { stopReason: "toolUse", content: [calls[0]] };
+  replies.push(reply("bash.bash"), reply("bash.bash", "read.read"), read, done);
+  const fixed = await run();
+  assert.equal(fixed.isError, false);
+  assert.match(fixed.content[0].text, /Finished/);
+  assert.deepEqual(execute.mock.calls.map(call => call.arguments[0]), ["read"]);
+  const [first, second, third, last] = requests.map(request => request.messages);
+  for (const retry of [second, third]) {
+    assert.match(retry[0].content, /Unknown tool\. Nothing ran/);
+    assert.deepEqual([{ ...retry[0], content: first[0].content }, ...retry.slice(1)], first, "only the note differs");
+  }
+  assert.deepEqual(last[0], first[0], "the note is gone after a valid call");
+  assert.equal(last.length, 4);
+  // A mixed batch, another unknown name, or a real dotted tool still fails, and runs nothing.
+  registered.push({ name: "read.read" });
+  for (const names of [["bash.bash", "read"], ["foo.foo"], ["read.read"]]) {
+    replies.push(reply(...names));
+    assert.match((await run()).content[0].text, /Invalid or unavailable tool call/);
+  }
+  const before = requests.length;
+  replies.push(...Array(3).fill(reply("bash.bash")), read, ...Array(4).fill(reply("bash.bash")));
+  assert.match((await run()).content[0].text, /doubled tool names/);
+  assert.equal(requests.length, before + 8, "the fourth in a row stops the worker, a valid call resets the count");
+  assert.equal(execute.mock.callCount(), 2);
 });
 
 test("subagent: a long success cannot hide another worker's failure when reports are trimmed", async t => {
