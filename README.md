@@ -98,8 +98,8 @@ tests.”* Or ask a work subagent to fix a bug and run the tests.
 [Subagents](docs/reference.md#subagents) use your active model and share
 the session's permissions and sandbox. Three read-only tasks run at a time, and
 you can [set more or fewer](docs/reference.md#run-more-or-fewer-at-once) to
-suit your machine. Work tasks run one after another and edit the same working
-tree.
+suit your machine with `/subagents`. Work tasks run one after another and edit
+the same working tree.
 
 ## Work in several folders
 

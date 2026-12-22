@@ -800,11 +800,10 @@ async function subagentWith(t, servers) {
   const models = join(agentDir, "models.json");
   writeFileSync(models, JSON.stringify({ providers: Object.fromEntries(
     Object.entries(servers).map(([id, settings]) => [id, { baseUrl: "http://127.0.0.1:9/v1", ...settings }])) }));
-  try {
-    const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
-    assert.deepEqual(loaded.errors, []);
-    return await workerFixture(t, loaded);
-  } finally { rmSync(models, { force: true }); }
+  t.after(() => rmSync(models, { force: true }));
+  const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
+  assert.deepEqual(loaded.errors, []);
+  return { ...await workerFixture(t, loaded), models, command: loaded.extensions[0].commands.get("subagents") };
 }
 
 test("subagent: maxSubagents sets how many reads overlap for its own server and allows a larger batch", async t => {
@@ -859,7 +858,7 @@ test("subagent: a server that runs out of memory gets fewer workers at once for 
   assert.equal(await batch("omlx", 12), 12);
   // Nine requests failed together, which halved the limit once. Six were still too many.
   assert.deepEqual(notices.map(([level, text]) => [level, text.match(/run (\w+) at a time/)[1]]), [["warning", "6"], ["warning", "3"]]);
-  assert.match(notices[0][1], /omlx ran out of memory/);
+  assert.equal(notices[1][1], "Pion: omlx ran out of memory. Subagents now run 3 at a time, for this session only. To make this permanent: /subagents 3");
   assert.equal(await batch("omlx", 12), 3, "the next call starts at the lowered number");
   assert.equal(notices.length, 2);
 
@@ -868,9 +867,67 @@ test("subagent: a server that runs out of memory gets fewer workers at once for 
   assert.equal(await batch("other", 4), 3);
   assert.deepEqual(asked.slice(0, 3), ["Task 0", "Task 1", "Task 2"]);
   assert.equal(asked.at(-1), "Task 3");
-  assert.match(notices[2][1], /other ran out of memory.*run one at a time/);
+  assert.match(notices[2][1], /other ran out of memory.*run one at a time, for this session only\. To make this permanent: \/subagents 1$/);
   assert.equal(await batch("other", 4), 1);
   assert.equal(notices.length, 3);
+});
+
+test("subagent: /subagents shows and changes the number for the active model's server", async t => {
+  const { ctx, retry, run, command, models } = await subagentWith(t, { omlx: {}, other: { maxSubagents: 4 } });
+  const { providerState } = await import("../lib/provider-state.mjs");
+  retry.enabled = false;
+  const notices = [];
+  ctx.ui.notify = (text, level) => notices.push([level, text]);
+  const reply = async (args, level, pattern) => {
+    await command.handler(args, ctx);
+    const [shown, text] = notices.pop();
+    assert.equal(shown, level, text);
+    assert.match(text, pattern);
+  };
+  await reply("", "error", /Select a model first/);
+  ctx.model = { ...ctx.model, provider: "other" };
+  await reply("", "info", /other runs up to 4 read-only subagents at once \(set by you\)/);
+  ctx.model = { ...ctx.model, provider: "omlx" };
+  await reply("", "info", /omlx runs up to 3 read-only subagents at once \(Pion's default\)\. Use \/subagents <1-16> to change it.*edit always run one after another/);
+  for (const wrong of ["0", "17", "2.5", "-1", "lots", "3 4"]) await reply(wrong, "error", /from 1 to 16/);
+
+  let open = 0, peak = 0, fits = 16;
+  ctx.modelRegistry.streamSimple = () => ({ async result() {
+    peak = Math.max(peak, ++open);
+    const refused = open > fits;
+    for (let i = refused ? 1 : 3; i; i--) await new Promise(resolve => setImmediate(resolve));
+    open--;
+    return { role: "assistant", content: [], usage: {}, ...(refused ? noMemory : says("Done")) };
+  } });
+  const batch = async () => { peak = 0; assert.equal((await run(undefined, Array(8).fill("Task"))).isError, false); return peak; };
+  // It works at once, and the next session finds it in the file.
+  await reply("6", "info", /omlx now runs up to 6.*Saved in models\.json.*server's memory/);
+  assert.equal(await batch(), 6);
+  assert.deepEqual(JSON.parse(readFileSync(models, "utf8")).providers.omlx, { baseUrl: "http://127.0.0.1:9/v1", maxSubagents: 6 });
+  await reply("", "info", /runs up to 6 .*set by you/);
+
+  // What Pion lowered can be raised again.
+  fits = 3;
+  await batch();
+  assert.match(notices.pop()[1], /run 3 at a time/);
+  assert.equal(providerState.subagents.get("omlx").lowered, 3);
+  await reply("", "info", /runs up to 3 .*lowered from 6 because it ran out of memory\. Use \/subagents 6 to try 6 again/);
+  fits = 16;
+  assert.equal(await batch(), 3);
+  await reply("6", "info", /now runs up to 6/);
+  assert.equal(await batch(), 6);
+
+  await reply("2", "info", /now runs up to 2 read-only subagents at once\. Saved in models\.json for later sessions\.$/);
+  await reply("12", "info", /more than 8 tasks after you restart/);
+  // A new session loads the extension again. It keeps the saved number, not the lowered one.
+  providerState.subagents.get("omlx").lowered = 1;
+  await discoverAndLoadExtensions([join(PKG_ROOT, "extensions", "subagent.ts")], cwd, agentDir);
+  assert.deepEqual(providerState.subagents.get("omlx"), { most: 12, source: "models.json" });
+  writeFileSync(models, "{ broken");
+  await reply("5", "warning", /now runs up to 5 .*This session only.*Add "maxSubagents": 5 to omlx/);
+  assert.equal(readFileSync(models, "utf8"), "{ broken");
+  assert.equal(await batch(), 5);
+  assert.deepEqual(command.getArgumentCompletions("1").map(c => c.value), ["1", "16"]);
 });
 
 test("subagent: a worker that runs out of memory alone reports what it has", async t => {

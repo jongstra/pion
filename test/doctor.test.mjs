@@ -6,6 +6,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { diagnostics, formatDiagnostics, plainPiOnPath } from '../lib/doctor.mjs';
 import { DEFAULT_CONTEXT_WINDOW } from '../lib/endpoints.mjs';
+import { providerState } from '../lib/provider-state.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const fixture = mkdtempSync(join(tmpdir(), 'pion-doctor-'));
@@ -20,7 +21,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
   defaultProvider: 'local', defaultModel: 'org/model:oq6', enabledModels: ['local/**'],
 }));
 
-test('doctor is read-only, redacts endpoint credentials, and distinguishes configuration from live checks', async () => {
+test('doctor is read-only, redacts endpoint credentials, and distinguishes configuration from live checks', async t => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('doctor must not contact endpoints'); };
   try {
@@ -49,6 +50,10 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.match(text, /Endpoint capped: .*\n.*\n  Context window:[^\n]*\n  Longest reply: 32,768 tokens \(maxTokens in models.json\)/);
     assert.match(text, /Longest reply: 250,000[^\n]*\n  Read-only subagents at once: 3 \(Pion's default\)/);
     assert.match(text, /Longest reply: 32,768[^\n]*\n  Read-only subagents at once: 6 \(maxSubagents in models.json\)/);
+    assert.match(text, /^Subagents: \/subagents <1-16> in a session changes how many run at once/m);
+    providerState.subagents.set('capped', { most: 6, source: 'models.json', lowered: 3 });
+    t.after(() => providerState.subagents.clear());
+    assert.match(formatDiagnostics(await diagnostics(fixture)), /Read-only subagents at once: 3, lowered from 6 because the server ran out of memory\. The next session starts at 6 again\./);
     // A window nobody configured is the fallback, and only applies to models
     // whose endpoint reported no length of their own: say both, because an
     // unusably small window shows up as a crippled session and nothing else.

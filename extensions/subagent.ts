@@ -4,9 +4,10 @@ import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { estimateContextTokens } from '../node_modules/@earendil-works/pi-ai/dist/utils/estimate.js';
 import { Type } from 'typebox';
 import { visible } from '../lib/display.mjs';
-import { DEFAULT_SUBAGENTS, loadEndpoints } from '../lib/endpoints.mjs';
+import { DEFAULT_SUBAGENTS, MAX_SUBAGENTS, loadEndpoints, saveMaxSubagents } from '../lib/endpoints.mjs';
 import { projectInstructions } from '../lib/project-instructions.mjs';
 import { selectedModel } from '../lib/provider-models.mjs';
+import { providerState, type Subagents } from '../lib/provider-state.mjs';
 import { budgetedExcerpt, outputBudget, readBudget } from '../lib/read-guard.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
 import { isOutOfMemory, providerOptions, retryPolicy, subagentHistory, workerSlots } from '../lib/subagent.mjs';
@@ -36,8 +37,39 @@ export default function (pi: ExtensionAPI) {
   // Like every other endpoint setting, read once at start. provider.ts reports an invalid file.
   const endpoints = loadEndpoints(getAgentDir(), () => {});
   const maxTasks = Math.max(minTasks, ...endpoints.map(e => e.maxSubagents ?? 0));
-  // What each server could handle this session, once it has run out of memory.
-  const lowered = new Map<string, number>();
+  // Shared with /doctor. A new session loads this again and forgets what was lowered.
+  const servers = providerState.subagents;
+  for (const e of endpoints) servers.set(e.id, { most: e.maxSubagents ?? DEFAULT_SUBAGENTS, source: e.maxSubagents ? 'models.json' : 'default' });
+
+  pi.registerCommand('subagents', {
+    description: `Show or set how many read-only subagents run at once: /subagents [1-${MAX_SUBAGENTS}]`,
+    getArgumentCompletions: (prefix: string) => [
+      { value: '1', label: '1', description: 'one at a time, needs the least memory' },
+      { value: String(DEFAULT_SUBAGENTS), label: String(DEFAULT_SUBAGENTS), description: "Pion's default" },
+      { value: '8', label: '8', description: 'for a server with plenty of memory' },
+      { value: String(MAX_SUBAGENTS), label: String(MAX_SUBAGENTS), description: 'the most Pion allows' },
+    ].filter(c => c.value.startsWith(prefix)),
+    handler: async (args, ctx) => {
+      const id = selectedModel(ctx.model)?.provider, server = id && servers.get(id);
+      if (!server) return ctx.ui.notify('Select a model first with /model. The number is set per model server.', 'error');
+      const wanted = args.trim(), count = Number(wanted);
+      if (!wanted) {
+        const { most, lowered, source } = server;
+        return ctx.ui.notify((lowered ? `${id} runs up to ${lowered} read-only subagents at once, lowered from ${most} because it ran out of memory. Use /subagents ${most} to try ${most} again.`
+          : `${id} runs up to ${most} read-only subagents at once (${source === 'default' ? "Pion's default" : 'set by you'}). Use /subagents <1-${MAX_SUBAGENTS}> to change it.`) +
+          ' Tasks that edit always run one after another.', 'info');
+      }
+      if (!/^\d+$/.test(wanted) || count < 1 || count > MAX_SUBAGENTS) return ctx.ui.notify(`Choose a number from 1 to ${MAX_SUBAGENTS}: /subagents <number>`, 'error');
+      const raised = count > (server.lowered ?? server.most), saved = saveMaxSubagents(getAgentDir(), id, count);
+      servers.set(id, { most: count, source: saved ? 'models.json' : server.source });
+      ctx.ui.notify([
+        `${id} now runs up to ${count} read-only subagents at once.`,
+        saved ? 'Saved in models.json for later sessions.' : `This session only: models.json could not be changed. Add "maxSubagents": ${count} to ${id} there to keep it.`,
+        raised && 'Each needs room for its own context in the server\'s memory. If the server reports it has run out, Pion lowers the number.',
+        count > maxTasks && `One call can hold more than ${maxTasks} tasks after you restart Pion.`,
+      ].filter(Boolean).join(' '), saved ? 'info' : 'warning');
+    },
+  });
   pi.registerTool({
     name: 'subagent', label: 'Subagent', exposure: 'model-only', executionMode: 'sequential',
     promptSnippet: 'Delegate independent read-only tasks or use work mode for tasks that edit files and run commands, one after another.',
@@ -53,8 +85,8 @@ export default function (pi: ExtensionAPI) {
       if (!model) throw new Error('No active model for subagents.');
       const settings = pi.getSettings();
       const options = providerOptions(settings), retry = retryPolicy(settings);
-      const atOnce = lowered.get(model.provider) ?? endpoints.find(e => e.id === model.provider)?.maxSubagents ?? DEFAULT_SUBAGENTS;
-      const slots = workerSlots(mode === 'work' ? 1 : atOnce);
+      const server: Subagents = servers.get(model.provider) ?? { most: DEFAULT_SUBAGENTS, source: 'default' };
+      const slots = workerSlots(mode === 'work' ? 1 : server.lowered ?? server.most);
       const active = pi.getActiveTools(), allowed = mode === 'work' ? work : read;
       const tools = ctx.tools.filter(t => active.includes(t.name) && allowed.includes(t.name))
         .map(({ name, description, parameters }) => ({ name, description, parameters }));
@@ -108,9 +140,9 @@ export default function (pi: ExtensionAPI) {
               const crowd = Math.max(started, slots.running);
               if (crowd < 2) return reply;
               const most = slots.halve(crowd);
-              if (most < (lowered.get(model.provider) ?? atOnce)) {
-                lowered.set(model.provider, most);
-                ctx.ui.notify(`Pion: ${model.provider} ran out of memory. Read-only subagents now run ${most === 1 ? 'one' : most} at a time on it for the rest of this session.`, 'warning');
+              if (most < (server.lowered ?? server.most)) {
+                server.lowered = most;
+                ctx.ui.notify(`Pion: ${model.provider} ran out of memory. Subagents now run ${most === 1 ? 'one' : most} at a time, for this session only. To make this permanent: /subagents ${most}`, 'warning');
               }
               await slots.requeue();
               continue;

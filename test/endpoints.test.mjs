@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
+import { loadEndpoints, providerKeyEnv, saveMaxSubagents } from "../lib/endpoints.mjs";
 
 const dir = () => mkdtempSync(join(tmpdir(), "pion-ep-"));
 
@@ -87,6 +87,48 @@ test("loadEndpoints accepts maxSubagents only as a whole number from 1 to 16", (
     Object.entries(values).map(([id, maxSubagents]) => [id, { baseUrl: "http://h/v1", maxSubagents }])) }));
   assert.deepEqual(loadEndpoints(d).map(e => [e.id, e.maxSubagents]),
     [["one", 1], ["most", 16], ["zero", undefined], ["over", undefined], ["half", undefined], ["text", undefined]]);
+});
+
+test("saveMaxSubagents changes one value in models.json and keeps the rest of the text", () => {
+  const d = dir(), path = join(d, "models.json");
+  const text = `// My servers. "omlx": { "maxSubagents": 5 } was too many.
+{
+  "providers": {
+    // "omlx": { "baseUrl": "http://old/v1" },
+    "omlx": { "baseUrl": "http://h/v1", "contextWindow": 32768 },
+    "big": {
+      "baseUrl": "http://big/v1",
+      "maxSubagents": 4
+    },
+    "odd \\"name\\"": { "maxSubagents": "many", "baseUrl": "http://odd/v1" }
+  }
+}
+`;
+  writeFileSync(path, text, { mode: 0o640 });
+  const values = () => Object.fromEntries(loadEndpoints(d).map(e => [e.id, e.maxSubagents]));
+  assert.equal(saveMaxSubagents(d, "omlx", 6), true);
+  assert.equal(readFileSync(path, "utf8"), text.replace('"omlx": { "baseUrl": "http://h', '"omlx": { "maxSubagents": 6, "baseUrl": "http://h'));
+  assert.equal(statSync(path).mode & 0o777, 0o640);
+  assert.equal(saveMaxSubagents(d, "big", 12), true);
+  assert.equal(saveMaxSubagents(d, 'odd "name"', 2), true);
+  assert.deepEqual(values(), { omlx: 6, big: 12, 'odd "name"': 2 });
+  // Saving the same number, an unknown server or a broken file changes nothing.
+  const before = readFileSync(path, "utf8");
+  assert.ok(before.startsWith(text.split("\n")[0]));
+  assert.equal(saveMaxSubagents(d, "omlx", 6), true);
+  assert.equal(saveMaxSubagents(d, "missing", 6), false);
+  assert.equal(readFileSync(path, "utf8"), before);
+  writeFileSync(path, "{ broken");
+  assert.equal(saveMaxSubagents(d, "omlx", 6), false);
+  assert.equal(readFileSync(path, "utf8"), "{ broken");
+  assert.equal(saveMaxSubagents(dir(), "omlx", 6), false);
+  // A link, as in a dotfiles folder, stays a link.
+  const linked = dir();
+  writeFileSync(path, text);
+  symlinkSync(path, join(linked, "models.json"));
+  assert.equal(saveMaxSubagents(linked, "omlx", 6), true);
+  assert.ok(lstatSync(join(linked, "models.json")).isSymbolicLink());
+  assert.equal(values().omlx, 6);
 });
 
 test("providerKeyEnv builds a safe env var name", () => {

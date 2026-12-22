@@ -312,8 +312,8 @@ your default, or **Enter** to use it just for this session.
 - **`/doctor`** shows the active model beside the saved default. When they
   differ, it explains an automatic fallback or identifies a session choice
   such as `--model` or a manual switch. It also shows loaded tools, session
-  exceptions and what model discovery found at startup. For each
-  endpoint it tells an unreachable server from rejected credentials, an
+  exceptions, how many [subagents run at once](#run-more-or-fewer-at-once) and
+  what model discovery found at startup. For each endpoint it tells an unreachable server from rejected credentials, an
   invalid response and an empty model list, with a next step. Discovery runs
   at start only: restart Pion after repairing an endpoint or its key.
 - Add `--json` to either for the full report with the rule lists.
@@ -1238,19 +1238,26 @@ fails or stops early, the tasks after it are skipped.
 
 ### Run more or fewer at once
 
-Set `maxSubagents` for a server in `~/.pion/agent/models.json`, then restart
-Pion. It accepts 1 to 16. Above 8, it also raises the number of tasks per call.
+- **`/subagents`** shows how many read-only subagents run at once on the active
+  model's server.
+- **`/subagents 6`** changes it, from 1 to 16. It applies from the next call and is
+  saved as `maxSubagents` for that server in `~/.pion/agent/models.json`.
+  Above 8, one call can also hold more tasks after you restart Pion.
+
+You can also edit the file yourself and restart Pion:
 
 ```jsonc
-"omlx": { "baseUrl": "http://localhost:8000/v1", "maxSubagents": 4 }
+"omlx": { "baseUrl": "http://localhost:8000/v1", "maxSubagents": 6 }
 ```
 
 Every worker that runs at the same time needs room for its own context in the
 server's memory. How much depends on the model, and servers do not report it.
 So `maxSubagents` is a maximum: if the server says it is out of memory, Pion
-halves the number for the rest of the session and shows a notice. The worker
-that was refused waits for others to finish and tries again. If there is no
-room for it even alone, it reports what it has so far.
+halves the number for this session only and shows a notice. Use `/subagents`
+with the lower number to make it permanent, or with a higher one to raise it
+again, for example after closing another app. The worker that was refused waits
+for others to finish and tries again. If there is no room for it even alone, it
+reports what it has so far.
 
 Pion recognizes the memory errors of oMLX and common wordings such as "out of
 memory". A server that slows down or crashes instead gives it nothing to act
@@ -1265,7 +1272,7 @@ on.
   to allow as many requests at once: oMLX allows 8 unless you change it.
   LM Studio's parallel requests share one context window.
 
-`/doctor` shows the maximum set for each server.
+`/doctor` shows the number for each server, and whether Pion lowered it.
 
 ### Limits and errors
 

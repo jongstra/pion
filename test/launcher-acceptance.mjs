@@ -342,6 +342,18 @@ try {
   assert.ok(!existsSync(join(repo, 'forbidden')));
   assert.match(JSON.parse(lastRequest).messages.at(-1).content, /Task 1: FOUND_Changed.*Task 2: FOUND_Tool bash is not available.*Task 3: FOUND_Tool subagent is not available/s);
 
+  // The command is not sent to the model, and keeps the rest of the user's file.
+  respond = () => 'DONE';
+  const endpoints = readFileSync(join(agent, 'models.json'), 'utf8');
+  const changed = await launch(settings, ['--no-session', '/subagents 6']);
+  assert.equal(changed.code, 0, changed.output);
+  assert.equal(changed.sent, 1, 'only the prompt after it');
+  assert.doesNotMatch(lastRequest, /\/subagents 6/);
+  const { maxSubagents, ...rest } = Object.values(JSON.parse(readFileSync(join(agent, 'models.json'), 'utf8')).providers)[0];
+  assert.equal(maxSubagents, 6, changed.output);
+  assert.deepEqual(rest, Object.values(JSON.parse(endpoints).providers)[0]);
+  writeFileSync(join(agent, 'models.json'), endpoints);
+
   // The transport drops isError. Check what actually reaches the parent.
   model = { id: 'fixture', context_length: 32768 };
   promptTokens = 24619;

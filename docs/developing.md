@@ -186,6 +186,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
   request started, so workers refused together lower it once. A refused worker
   gives up its slot and goes before tasks that have not started. Without other
   workers, waiting cannot help: treat it like a request that does not fit.
+- **Keep hand-edited files as the user wrote them.** `models.json` has comments,
+  so `/subagents` changes one value in the text (`saveMaxSubagents`). It writes
+  only a text that parses to exactly the intended settings, and otherwise asks
+  the user to edit the file. Do not change the tool's schema during a session:
+  servers would have to read the whole chat again.
 - **A worker reports before it runs out.** Check its room before every
   request and keep `reportTokens` free, also when budgeting its tool results.
   Append the request for a report to the last message, because some chat
