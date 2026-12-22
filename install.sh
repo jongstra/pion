@@ -251,9 +251,9 @@ fi
 # templates/agent/): models.json (LLM endpoint URLs), auth.json (keys per
 # endpoint), settings.json (default model + curation), AGENTS.md (global
 # agent instructions pi injects into every session). Models are discovered
-# from each endpoint automatically. Defaults target a local LM Studio server
-# (http://localhost:1234/v1) so a fresh install works immediately; pointing
-# at the org is a two-line edit (models.json URL + auth.json key).
+# from each endpoint automatically. The templates name a local LM Studio
+# server (http://localhost:1234/v1); on a first install in a terminal
+# "pion setup" then asks which server and model to use (the last step below).
 echo "==> Copying config templates from templates/agent/ into $PION_AGENT_DIR (edit these)"
 SEEDED_MODELS=""
 for f in models.json auth.json settings.json; do
@@ -288,8 +288,8 @@ chmod 600 "$PION_AGENT_DIR/auth.json"
 # entry to a URL that crosses the boundary (docs/reference.md "Dev containers and
 # LM Studio on Windows"). PION_LMSTUDIO_URL overrides the choice everywhere; an existing
 # models.json is never touched (edit it by hand instead).
+LMS_URL=""
 if [ -n "$SEEDED_MODELS" ]; then
-  LMS_URL=""
   if [ -n "${PION_LMSTUDIO_URL:-}" ]; then
     LMS_URL="$PION_LMSTUDIO_URL"
   elif [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
@@ -341,7 +341,8 @@ echo "==> Pion runtime installed."
 node "$PION_DIST_DIR/bin/install-docs.mjs" "$DOCS" ${DOCS_PROMPT:+"$DOCS_PROMPT"} || \
   echo 'WARNING: optional docs are incomplete; Pion is installed. Retry the failed collections with /context install.' >&2
 
-echo "==> Ready. Configure your endpoint + key in $PION_AGENT_DIR (models.json + auth.json), then run: pion"
+echo "==> Ready. Choose a model server and model with: pion setup. Then start: pion"
+echo "    (or edit models.json, auth.json and settings.json in $PION_AGENT_DIR yourself)"
 echo "    (any pi/context you have via npm or brew stays untouched: pion runs its own pinned copies)"
 echo "    Pion runs from $PION_DIST_DIR: this checkout may be moved or deleted."
 echo "    To update later: git pull in the checkout, then re-run sh install.sh."
@@ -356,3 +357,10 @@ echo "      outside pion: pion-context install <name>"
 echo "    Discover names: /context search <name>, or browse the registry online:"
 echo "      https://github.com/neuledge/context/tree/main/registry"
 echo "    Not in the registry? /context add <git-url|llms.txt-url> works too."
+
+# Last, because it may wait for a model server to be installed: everything else
+# is done by now. Only for settings this run created, and not where the address
+# of the server was given or found above. Without a terminal it does nothing.
+if [ -n "$SEEDED_MODELS" ] && [ -z "$LMS_URL" ]; then
+  PION_DIR= PION_AGENT_DIR="$PION_AGENT_DIR" "$BIN_DIR/pion" setup --offer || true
+fi

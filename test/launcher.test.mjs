@@ -41,6 +41,18 @@ test("LM Studio only starts for its own loopback endpoint, regardless of provide
   assert.equal(starts({ lmstudio: { baseUrl: 'https://models.example/v1' } }), '');
 });
 
+test("pion setup runs with the config home in place and never starts pi", () => {
+  const f = fixture();
+  mkdirSync(join(f.pkg, "bin"));
+  writeFileSync(join(f.pkg, "bin", "setup.mjs"), `import { existsSync } from "node:fs";
+    console.log(process.argv.slice(2).join(" "), ["models.json", "auth.json", "settings.json"].every(name => existsSync(process.env.PI_CODING_AGENT_DIR + "/" + name)));
+    process.exitCode = 3;`);
+  const result = runLauncher(f, {}, ["setup", "--offer"]);
+  assert.equal(result.stdout, "--offer true\n");
+  assert.equal(result.status, 3);
+  assert.deepEqual(result.runs, []);
+});
+
 test("first launch seeds the config home; later launches never overwrite it", () => {
   const f = fixture();
   assert.equal(runLauncher(f).status, 0);

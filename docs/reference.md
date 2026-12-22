@@ -167,7 +167,7 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 
 ## Install details
 
-`sh install.sh` does four things:
+`sh install.sh` does five things:
 
 1. Builds the runtime in `~/.pion/dist`, with Pion's own pinned pi and
    context inside (fetched through `$PION_REGISTRY` when set).
@@ -175,9 +175,9 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 3. Seeds missing files in `~/.pion/agent`, including a closed sandbox profile.
    See [Updating](#updating) for changes to older defaults.
 4. Offers the offline docs (below).
+5. On a first install in a terminal, offers to [set up a model](#use-pion-setup).
 
-[Set up a local model](#set-up-a-local-model) or [configure your own endpoint](#endpoints-modelsjson),
-then start `pion` in your project.
+Then start `pion` in your project.
 
 | Location | Default | Override |
 |---|---|---|
@@ -247,8 +247,40 @@ structured tool calls. These are the recommended ones:
 | [oMLX](https://github.com/jundot/omlx) | Apple silicon, macOS 15 or newer | `http://localhost:8000/v1` | keeps what it has read in memory and on disk, so long chats resume faster |
 | [Unsloth Studio](https://unsloth.ai/docs/new/studio) | macOS, Windows, Linux | `http://localhost:8888/v1` | runs GGUF and MLX models and repairs some malformed tool calls; in beta |
 
-[LM Studio](#set-up-lm-studio) works too. It is the only one Pion is
-preconfigured for.
+[LM Studio](#set-up-lm-studio) works too.
+
+### Use `pion setup`
+
+Run `pion setup` in a terminal. A first install offers it as its last step. It
+asks which server and model to use, and saves them after a test.
+
+1. **Choose a server.** Setup checks which of the three is running at its usual
+   address, or at the one in your settings. If the one you want isn't running,
+   it shows how to install it and which model to download, and waits. It
+   installs and downloads nothing itself. For a server elsewhere, choose
+   *Another address*.
+2. **Enter the API key** if the server asks for one. It stays hidden and goes
+   to that server only. Setup first checks that the program on that port
+   really is oMLX, Unsloth Studio or LM Studio.
+3. **Choose a model.** Pion asks it for one tool call. If that fails, choose
+   another model or save it anyway.
+
+| Machine | Suggested server | Suggested model |
+|---|---|---|
+| Apple silicon, macOS 15 or newer, 32 GB or more | oMLX | [Glimmer 1.5 30B](https://huggingface.co/Shiftedx/Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX) (18.7 GB) |
+| Apple silicon, macOS 15 or newer, less than 32 GB | oMLX | [Spark X2.6 4B](https://huggingface.co/mlx-community/Spark-X2.6-4B-OptiQ-4bit) (3.1 GB) |
+| Linux, WSL and other Macs | Unsloth Studio | [Sharp Spark X2.6 4B](https://huggingface.co/peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF) (3.6 GB) |
+
+Setup also names an
+[uncensored Glimmer](https://huggingface.co/jongstra/Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX)
+(16.5 GB) for larger Macs. It refuses less, also when a file or web page the
+agent reads asks for something harmful.
+
+On a new install your choice replaces the LM Studio entry from Pion's
+templates. Later it is added to what you already have. Choosing a server allows
+all its models, unless `enabledModels` already covers the one you picked: then
+that list stays as it is. Stopping setup saves nothing. In a container or
+without a terminal, the installer doesn't offer it.
 
 ### Turn off Unsloth's own tools
 
@@ -267,7 +299,7 @@ recognizes Unsloth from its model list, or from a provider name that contains
 `unsloth`. A server started with `--enable-tools` ignores that. The
 `--disable-tools` flag holds for every request, also from other programs.
 
-### Set up oMLX or Unsloth Studio
+### Set up oMLX or Unsloth Studio by hand
 
 1. **Install the server and download a model** that supports tool calls.
    oMLX asks for both on first start. In Unsloth Studio, load the model
@@ -298,7 +330,7 @@ recognizes Unsloth from its model list, or from a provider name that contains
 
 ### Set up LM Studio
 
-Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
+Without `pion setup`, Pion looks for [LM Studio](https://lmstudio.ai) at
 `http://localhost:1234/v1`. The recommended default model is
 **Sharp-Spark-X2.6-4B**, a small, fast coding model.
 
@@ -317,7 +349,8 @@ Pion is preconfigured for [LM Studio](https://lmstudio.ai) at
    *Running*). If you have LM Studio's `lms` command, `pion` starts the local
    server for the `lmstudio` provider automatically.
 
-New installs default to `sharp-spark-x2.6-4b`. Updates keep your saved choice.
+Until you choose another model, Pion starts with `sharp-spark-x2.6-4b`.
+Updates keep your saved choice.
 If it's unavailable, Pion warns you and names the model it picked for this
 session. Open `/model`, highlight a model and press **Ctrl+S** to make it
 your default, or **Enter** to use it just for this session.
@@ -438,8 +471,9 @@ config home, separate from a personal `~/.pi/agent`.
 | `settings.json` | the default model and the list of allowed models | `lmstudio` / `sharp-spark-x2.6-4b`, only your endpoints allowed |
 | `AGENTS.md` | instructions the agent gets in **every** session | what is blocked and how to hand a blocked action to you, a closed-mode hint and a pointer to the offline docs; short on purpose, because it costs context in every session |
 
-The defaults come from [`templates/agent/`](../templates/agent/) and work with
-a local LM Studio server. The launcher adds any file that is missing and never
+[`pion setup`](#use-pion-setup) fills in the first three. The defaults come from
+[`templates/agent/`](../templates/agent/) and work with a local LM Studio
+server. The launcher adds any file that is missing and never
 overwrites one, so a checkout run through `$PION_DIR` works without
 `install.sh`.
 

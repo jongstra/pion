@@ -62,7 +62,7 @@ export default async function (pi: ExtensionAPI) {
 
     const fallback = active
       ? `Using ${active} for this session.`
-      : "No model is available. Run /doctor to check the endpoints.";
+      : "No model is available. Run /doctor to check the endpoints, or pion setup in a terminal to choose a model server.";
     const key = KeybindingsManager.create().getKeys("app.models.save")[0]?.replace(/\b\w/g, c => c.toUpperCase());
     const hint = key
       ? `Open /model, highlight a model and press ${shown(key)} to save it as the default.`

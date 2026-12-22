@@ -38,7 +38,8 @@ function stubInstaller(f, terminal = false) {
   writeFileSync(join(stubs, 'npm'), `#!/bin/sh
 set -eu
 [ -z "$PION_TEST_FAIL_NPM" ] || exit 1
-mkdir -p node_modules/.bin node_modules/@earendil-works/pi-coding-agent/dist
+mkdir -p node_modules/.bin node_modules/@earendil-works/pi-coding-agent/dist node_modules/@anthropic-ai/sandbox-runtime
+printf 'console.log("SETUP " + process.argv.slice(2) + " " + process.env.PI_CODING_AGENT_DIR); process.exitCode = 1;\n' > bin/setup.mjs
 printf '{"version":"fixture"}\n' > node_modules/@earendil-works/pi-coding-agent/package.json
 printf 'process.exit(0);\n' > node_modules/@earendil-works/pi-coding-agent/dist/cli.js
 printf '#!/bin/sh\nexit 0\n' > node_modules/.bin/pi
@@ -119,6 +120,18 @@ test('an existing settings file is given Pion\'s request settings at a reinstall
   const seeded = run(fresh, 'install.sh', [], stubInstaller(fresh));
   assert.doesNotMatch(seeded.stdout, /settings\.json exists/);
   assert.equal(readFileSync(join(fresh.agent, 'settings.json'), 'utf8'), readFileSync(join(root, 'templates/agent/settings.json'), 'utf8'));
+});
+
+test('only a first install without a given server address starts setup, as its last step', t => {
+  const f = fixture(t), extra = { ...stubInstaller(f), PION_LMSTUDIO_URL: '' };
+  // In a container the address comes from the host instead (see install.sh).
+  const container = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
+  const first = run(f, 'install.sh', [], extra);
+  if (container) assert.doesNotMatch(first.stdout, /SETUP/);
+  else assert.ok(first.stdout.endsWith(`SETUP --offer ${f.agent}\n`), 'a setup that was stopped does not fail the install');
+  assert.doesNotMatch(run(f, 'install.sh', [], extra).stdout, /SETUP/, 'an update leaves the choice alone');
+  const given = fixture(t);
+  assert.doesNotMatch(run(given, 'install.sh', [], stubInstaller(given)).stdout, /SETUP/);
 });
 
 test('interactive installation offers only missing default docs and skips a complete bundle', t => {

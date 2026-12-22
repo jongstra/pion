@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadEndpoints, providerKeyEnv, saveMaxSubagents } from "../lib/endpoints.mjs";
+import { loadEndpoints, providerKeyEnv, saveMaxSubagents, saveEndpoint } from "../lib/endpoints.mjs";
 
 const dir = () => mkdtempSync(join(tmpdir(), "pion-ep-"));
 
@@ -134,4 +134,26 @@ test("saveMaxSubagents changes one value in models.json and keeps the rest of th
 test("providerKeyEnv builds a safe env var name", () => {
   assert.equal(providerKeyEnv("lmstudio"), "LMSTUDIO_API_KEY");
   assert.equal(providerKeyEnv("your_org"), "YOUR_ORG_API_KEY");
+});
+
+test("saveEndpoint adds, moves or replaces a server and keeps the rest of the text", () => {
+  const d = dir(), path = join(d, "models.json");
+  const text = `// "omlx": { "baseUrl": "http://old/v1" }
+{ "providers": {
+    "a": { "baseUrl": "http://a/v1", "maxTokens": 5 },
+    "b": { "baseUrl": "http://a/v1" }
+} }
+`;
+  const saved = (/** @type {string} */ from, /** @type {Parameters<typeof saveEndpoint>} */ ...args) => {
+    writeFileSync(path, from);
+    return saveEndpoint(...args) ? readFileSync(path, "utf8") : null;
+  };
+  assert.equal(saved(text, d, "omlx", "http://x/$&/v1"), text.replace('"providers": {', () => '"providers": {\n    "omlx": { "baseUrl": "http://x/$&/v1" },'));
+  assert.equal(saved(text, d, "b", "http://b/v1"), text.replace('"b": { "baseUrl": "http://a/v1"', '"b": { "baseUrl": "http://b/v1"'));
+  assert.equal(saved(text, d, "a", "http://a/v1"), text);
+  assert.match(saved('{ "providers": {} }', d, "a", "http://a/v1") ?? "", /"a": \{ "baseUrl": "http:\/\/a\/v1" \}/);
+  const only = saved('// Mine\n{ "providers": { "lmstudio": { "baseUrl": "http://l/v1" } } }', d, "omlx", "http://o/v1", true);
+  assert.equal(only, '// Mine\n{ "providers": { "omlx": { "baseUrl": "http://o/v1" } } }');
+  assert.equal(saved("{ broken", d, "a", "http://a/v1"), null);
+  assert.equal(readFileSync(path, "utf8"), "{ broken");
 });

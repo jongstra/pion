@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { refreshNotes, refreshRequestSettings, readJson, readJsonChecked, widenModelGlobs, writeJson } from "../lib/settings.mjs";
+import { refreshNotes, refreshRequestSettings, readJson, readJsonChecked, updateJson, widenModelGlobs, writeJson } from "../lib/settings.mjs";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js";
 import { SETTINGS_DEFAULTS } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-defaults.js";
 
@@ -220,4 +220,17 @@ test("a settings file that is missing, does not parse or is no object is left al
   writeJson(q, { httpIdleTimeoutMs: 3600000 });
   assert.deepEqual(refreshRequestSettings(q, unmarked), { added: ["retry"], replaced: [] });
   assert.deepEqual(readJson(q, null), { httpIdleTimeoutMs: 3600000, retry: { maxRetries: 1 } });
+});
+
+test("updateJson changes settings, and never replaces a file it cannot read as settings", () => {
+  const p = tempSettings();
+  assert.equal(updateJson(p, () => {}), true);
+  assert.equal(readJsonChecked(p).found, false, "nothing to say, nothing created");
+  assert.equal(updateJson(p, settings => { settings.a = 1; }), true);
+  assert.deepEqual(readJson(p, null), { a: 1 });
+  for (const text of ["{ broken", "[]", "null"]) {
+    writeFileSync(p, text);
+    assert.equal(updateJson(p, settings => { settings.a = 1; }), false);
+    assert.equal(readFileSync(p, "utf8"), text);
+  }
 });

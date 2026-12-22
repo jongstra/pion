@@ -40,14 +40,18 @@ and keeps settings in `~/.pion/agent`. **Start Pion with `pion`.** Plain
 
 ### Set up a model
 
-- **Local.** Run a model that supports tool calls in
-  [oMLX](https://github.com/jundot/omlx) on Apple silicon, or in
-  [Unsloth Studio](https://unsloth.ai/docs/new/studio) on macOS, Windows or
-  Linux. Then [connect it to Pion](docs/reference.md#set-up-a-local-model).
-  [LM Studio](docs/reference.md#set-up-lm-studio) works without editing
-  Pion's settings.
-- **Self-hosted.** [Add your endpoint](docs/reference.md#endpoints-modelsjson),
-  its API key and the models Pion may use.
+A first install asks whether to set up a model. Run it later, or again, with:
+
+```bash
+pion setup
+```
+
+- **Local.** Setup suggests a server and a model for your machine:
+  [oMLX](https://github.com/jundot/omlx) on Apple silicon,
+  [Unsloth Studio](https://unsloth.ai/docs/new/studio) elsewhere. It shows how
+  to install them, connects Pion and [tests a tool call](docs/reference.md#set-up-a-local-model).
+- **Self-hosted.** Choose *Another address*, or
+  [edit the settings](docs/reference.md#endpoints-modelsjson) yourself.
 
 Start in the project you want to work on.
 
