@@ -5,6 +5,8 @@ to review a change, edit files, run tests or delegate work to subagents.
 Agent commands run in an **OS sandbox** on macOS, Linux and WSL, with
 **network access closed by default**.
 
+[**Watch the demo on YouTube** (0:34)](https://youtu.be/-fuzr3oy8rk)
+
 Pion sends prompts and tool results to your configured model outside the
 command sandbox, even in closed mode. Choose a model you trust with your code.
 
