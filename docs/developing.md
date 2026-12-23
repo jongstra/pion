@@ -104,8 +104,11 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   footer. Keep all diagrams self-contained.
 - **Banner and logo** are in `docs/brand/`. `banner.png` is `banner.svg` rendered at
   2560×800 on a Mac (it uses the system font). `logo-p` is a spare: a P of code
-  lines, for a logo that stands alone. `demo.jpg` is the picture in the README that
-  opens the demo video on YouTube.
+  lines, for a logo that stands alone.
+- **Demo video.** The README plays a copy uploaded to GitHub, so the video is not
+  in the repository. To replace it, drop the new file into the text box of a new
+  issue and put the link it gives you in the README. You don't have to post the
+  issue. `promo-video/` has the files to make the video.
 
 ## Commands
 
