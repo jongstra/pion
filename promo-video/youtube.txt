@@ -1,0 +1,27 @@
+Title
+Pion Demo
+
+Description
+Code you can't send to the cloud? Pion is a free, open-source coding agent for your terminal that works with your own model, on your computer or on a server you trust.
+
+Get Pion:
+https://github.com/jongstra/pion
+
+In this video:
+1. Pick a model server in Pion's setup.
+2. Ask for a change. Pion edits the code and runs the tests.
+3. It asks before it reads a file outside your project.
+4. Switch on web search for a project when you want it.
+5. SSH keys and .env files stay private, and git hooks stay closed.
+
+Every command the agent runs is held in a sandbox that macOS or Linux enforces, and so are the commands of its subagents. Internet access is off by default. After a one-time download, Pion can also look up documentation for languages like Python, Go, Rust and Node.js offline.
+
+Good to know: Pion sends your prompts and the results of its tools to the model you choose, so pick one you trust with your code. No sandbox stops everything. What this one does and doesn't protect against is described here:
+https://github.com/jongstra/pion/blob/main/docs/reference.md#what-the-sandbox-does-and-does-not-protect-against
+
+The video shows the real Pion with prewritten model replies and sample projects.
+
+More about Pion:
+https://mindmatter.nl/pion/
+
+#CodingAgent #LocalAI #OpenSource

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pion film</title>
+<!-- seek(t) draws the film at t seconds. The terminal shows recordings of the real Pion (takes/*.json).
+     96 BPM: a bar is 2.5 s, and every shot starts on a bar line. music.py uses the same cues. -->
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1920px;height:1080px;overflow:hidden;position:relative;color:#f5f5f7;background:radial-gradient(1500px 1000px at 1620px 0,#2a2d36,#2a2d3600 75%),linear-gradient(#0d0d10,#050506);font:44px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;-webkit-font-smoothing:antialiased}
+body>*{position:absolute}
+h1{font-size:112px;line-height:1.02;letter-spacing:-.045em;font-weight:720}
+p{color:#b9bac3;letter-spacing:-.012em;text-wrap:pretty}
+.cap{left:84px;top:0;bottom:0;width:600px;display:flex;flex-direction:column;justify-content:center}
+.cap p{margin-top:34px;font-size:43px}
+#c0{inset:0;display:flex;align-items:center;justify-content:center;text-align:center}
+#c0 h1{font-size:132px}
+#brand{left:84px;top:80px;display:flex;align-items:center;gap:16px;font-size:42px;font-weight:640;letter-spacing:-.03em}
+#brand svg{width:58px;height:58px}
+#code{inset:-40px 0}
+#code i{position:absolute;height:18px;border-radius:9px;background:#f5f5f7}
+#cur{display:inline-block;width:.27em;height:.72em;margin-left:.16em;border-radius:.05em;background:#f5b04c;box-shadow:0 0 .5em #f5b04c88;vertical-align:-.04em}
+#term{overflow:hidden;background:linear-gradient(#17181d,#0b0b0e);border:3px solid #f5f5f74d;box-shadow:0 40px 110px #000c}
+#term header{height:66px;border-bottom:2px solid #f5f5f722;display:flex;align-items:center;gap:13px;padding-left:28px}
+#term header b{width:17px;height:17px;border-radius:50%;background:#f5f5f73d}
+#screen{position:absolute;left:34px;top:90px;width:1080px;transform-origin:0 0;font:26.4px/36px Menlo,monospace;white-space:pre;color:#ecedf2}
+#screen>div{position:absolute;left:0;width:100%;overflow:hidden}
+#screen>div>div{position:absolute;left:0;top:0;width:100%}
+#screen>div>div>div{height:36px}
+#screen .lit span{opacity:1!important}
+#pick{position:absolute;background:#f5b04c;border-radius:4px;box-shadow:0 0 18px #f5b04c66}
+#note{right:60px;bottom:34px;font-size:22px;color:#7d7f8a}
+#box svg{display:block;width:100%;height:100%;overflow:visible}
+#mcur{background:#f5b04c}
+#end{inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#place{width:210px;height:210px;margin-bottom:30px}
+#end h1{font-size:140px}#end p{font-size:56px;margin-top:20px;color:#f5f5f7}#end small{margin-top:58px;font-size:38px;color:#b9bac3}
+</style></head><body>
+<div id="code"></div>
+<div id="term"><header><b></b><b></b><b></b></header><div id="screen"><div id="pin"><div></div></div><div id="top"><div></div></div><div id="foot"><div></div></div></div><i id="pick"></i></div>
+<div id="brand"><svg viewBox="0 0 76 76"><rect x="5" y="5" width="66" height="66" rx="20" fill="none" stroke="#f5f5f7" stroke-width="7.5"/><rect class="bar" x="21" y="28" width="13" height="27" rx="3.2" fill="#f5b04c"/></svg>Pion</div>
+<div id="c0"><h1>Code you can’t send<br>to the cloud?<span id="cur"></span></h1></div>
+<div class="cap" id="c1"><h1>Use your own model.</h1><p>Local, or on a server you trust.</p></div>
+<div class="cap" id="c2"><h1>It edits and tests.</h1><p>In your project, from your terminal.</p></div>
+<div class="cap" id="c3"><h1>Outside your project,<br>it asks.</h1><p>You decide what opens.</p></div>
+<div class="cap" id="c4"><h1>Web search, when you want it.</h1><p>Off by default. You switch it on per project.</p></div>
+<div class="cap" id="c5"><h1>Your secrets stay private.</h1><p>60+ known places for<br>keys and passwords are<br>blocked by default.</p></div>
+<div class="cap" id="c6"><h1>Every command runs in a sandbox.</h1><p>Subagents included.<br>Enforced by macOS and Linux, not by the model.</p></div>
+<div id="mcur"></div>
+<div id="box"><svg viewBox="1.25 1.25 73.5 73.5"><rect x="5" y="5" width="66" height="66" rx="20" fill="#0c0c0f" stroke="#f5f5f7" stroke-width="7.5"/><rect class="bar" x="21" y="28" width="13" height="27" rx="3.2" fill="#f5b04c"/></svg></div>
+<div id="note">Real Pion, scripted model replies</div>
+<div id="end"><i id="place"></i><h1>Pion</h1><p>The coding agent for sensitive work.</p><small>Free and open source on GitHub</small></div>
+<script>
+const LENGTH=34,BEAT=.625,$=id=>document.getElementById(id),strip=s=>s.replace(/\x1b\[[0-9;:]*m/g,'');
+const PAL=['#1b1c21','#ff7b76','#7ddfa5','#f5b04c','#8db8ff','#c5b2ff','#7fd6e0','#d9dae0','#7d7f8a','#ff9b97','#9deabc','#ffc877','#a9caff','#d7c9ff','#a0e4ec','#ffffff'];
+const cube=n=>{if(n<16)return PAL[n];if(n>231){const v=8+(n-232)*10;return`rgb(${v},${v},${v})`}n-=16;const c=v=>v?55+v*40:0;return`rgb(${c(n/36|0)},${c((n/6|0)%6)},${c(n%6)})`};
+/** One terminal line with its colours, as HTML. The style carries over lines, as in tmux's capture. */
+function html(screen){
+  let s={};const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  return screen.replace(/\n$/,'').split('\n').map(line=>'<div>'+line.split(/(\x1b\[[0-9;:]*m)/).map(part=>{
+    const m=/^\x1b\[([0-9;:]*)m$/.exec(part);
+    if(!m){if(!part)return'';let c=s.fg,b=s.bg;if(s.inv)[c,b]=[b||'#101116',c||'#f5b04c'];
+      return`<span style="${c?`color:${c};`:''}${b?`background:${b};`:''}${s.dim?'opacity:.62;':''}${s.bold?'font-weight:700;':''}${s.it?'font-style:italic;':''}${s.ul?'text-decoration:underline;':''}">${esc(part)}</span>`}
+    const a=m[1].split(/[;:]/).map(Number);
+    for(let i=0;i<a.length;i++){const v=a[i];
+      if(!v)s={};else if(v===1)s.bold=1;else if(v===2)s.dim=1;else if(v===3)s.it=1;else if(v===4)s.ul=1;else if(v===7)s.inv=1;else if(v===22)s.bold=s.dim=0;else if(v===23)s.it=0;else if(v===24)s.ul=0;else if(v===27)s.inv=0;
+      else if(v===38||v===48){const k=v===38?'fg':'bg';if(a[i+1]===5){s[k]=cube(a[i+2]);i+=2}else{s[k]=`rgb(${a[i+2]},${a[i+3]},${a[i+4]})`;i+=4}}
+      else if(v===39)s.fg=0;else if(v===49)s.bg=0;else if(v>=30&&v<38)s.fg=PAL[v-30];else if(v>=90&&v<98)s.fg=PAL[v-82];else if(v>=40&&v<48)s.bg=PAL[v-40];else if(v>=100&&v<108)s.bg=PAL[v-92]}
+    return''}).join('')+'</div>').join('')}
+// Shapes of code behind the opening question, as in the banner.
+{let seed=7;const r=()=>(seed=seed*16807%2147483647)/2147483647;let out='';
+ for(let y=70;y<1080;y+=62){let x=120+Math.floor(r()*4)*70;for(let i=0;i<2+r()*4;i++){const w=70+r()*230;out+=`<i style="left:${x}px;top:${y}px;width:${w}px;opacity:${.05+r()*.12}"></i>`;x+=w+26}}
+ $('code').innerHTML=out}
+
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),mix=(a,b,k)=>a+(b-a)*k;
+/** 0 before `from`, 1 after `to`, eased in between. */
+const ramp=(t,from,to)=>{const x=clamp((t-from)/(to-from));return x*x*(3-2*x)};
+const out=(t,from,to)=>1-(1-clamp((t-from)/(to-from)))**3;
+/** Follow [film time, value] points in straight lines. */
+const follow=(t,points)=>{let i=points.findLastIndex(([at])=>at<=t);if(i<0)return points[0][1];if(i===points.length-1)return points[i][1];const[a,x]=points[i],[b,y]=points[i+1];return mix(x,y,(t-a)/(b-a))};
+const css=(id,o)=>Object.assign($(id).style,o),fade=(id,v)=>{const e=$(id);e.style.opacity=v;e.style.visibility=v>0?'visible':'hidden'};
+
+const takes={},cache=new Map(),FIT=21;
+/** A recorded screen: its rows as HTML and as text, and the row where the input box or the status lines start. */
+function screenAt(name,at){
+  const {frames}=takes[name],i=typeof at==='number'?Math.max(0,frames.findLastIndex(f=>f.t<=at)):frames.length-1,key=name+i;
+  if(!cache.has(key)){
+    const rows=strip(frames[i].screen).split('\n'),line=r=>rows[r]?.startsWith('────');
+    const box=rows.findLastIndex((_,r)=>line(r)&&line(r+2));
+    cache.set(key,{key,rows,html:html(frames[i].screen).split(/(?=<div>)/),foot:box<0?45:box});
+  }
+  return cache.get(key)}
+const find=(s,re)=>{const r=s.rows.findIndex(l=>re.test(l));if(r<0)throw Error('no '+re+' in '+s.key);return r};
+/** Show it in the window's 21 rows: from `row` on (can be in between two), with the input box and status lines at the
+ * bottom, as in a terminal of this height. `seen` says how far a row has appeared, `lit` which rows stay bright. */
+function paint(s,{row=0,pin,foot=s.foot,seen=()=>1,lit,dim=0,zoom=1,y=90,show=1}){
+  const part=(id,html,rows,key)=>{const e=$(id).firstElementChild;if(e.dataset.key!==key){e.innerHTML=html;e.dataset.key=key}
+    [...e.children].forEach((d,i)=>{const r=rows+i,on=lit?.some(re=>re.test(s.rows[r]??''));d.style.opacity=seen(r)*(lit&&!on?1-dim:1);d.className=on&&dim>.3?'lit':''});return e};
+  const low=s.html.length-foot,pins=pin===undefined?0:1,high=FIT-low-pins;
+  part('pin',pins?s.html[pin]:'',pin??0,s.key+'p'+pin);css('pin',{top:0,height:pins*36+'px'});
+  part('top',s.html.slice(0,foot).join(''),0,s.key+'t'+foot).style.transform=`translateY(${-row*36}px)`;css('top',{top:pins*36+'px',height:high*36+'px'});
+  part('foot',s.html.slice(foot).join(''),foot,s.key+'f'+foot);css('foot',{top:(FIT-low)*36+'px',height:low*36+'px',opacity:1});
+  css('screen',{transform:`scale(${zoom})`,top:y+'px',opacity:show})}
+
+/** Shots, in seconds. */
+const CUTS=[0,2.5,5,10,15,20,25,30];
+const SHOTS={
+  1(t){ // the real setup's question; the cursor lands on the first choice
+    const s=screenAt('setup');
+    paint(s,{row:2,foot:48,zoom:1.6,y:280,seen:r=>r>5?0:ramp(t,2.7+(r-3)*.16,2.95+(r-3)*.16),lit:[/1\. oMLX/,/Which/],dim:.6*ramp(t,3.7,3.9)});
+    css('pick',{left:36+'px',top:280+36*1.6*2+13+'px',width:16*1.3+'px',height:36*1.6-24+'px',opacity:t<3.75?0:blink(t-3.75)})},
+  2(t){
+    const s=screenAt('build',follow(t,[[5.05,1.25],[5.9,3.3],[6,3.5],[6.25,4.3],[6.35,4.45],[7.49,4.46],[7.5,5.3],[8.1,5.46],[8.125,5.8],[8.4,6.1],[8.95,6.43],[9,6.44]]));
+    const edit=t<6.25?0:find(s,/edit src/)-1,run=t<7.5?edit:find(s,/npm test/)-1;
+    const row=t<7.5?mix(0,edit,ramp(t,6.25,6.6)):mix(edit,run,ramp(t,7.5,7.95));
+    paint(s,{row,lit:t<7.5?[/^ ?\+ |^ ?`\$|edit src/,/Pion:/]:[/✔|passed|Both tests|\$ npm/,/Pion:/],dim:.55*(t<7.5?ramp(t,6.6,6.8)*(1-ramp(t,7.35,7.5)):ramp(t,8.3,8.5))})},
+  3(t){
+    const s=screenAt('ask',follow(t,[[10.05,1.6],[10.65,2.7],[10.8,2.85],[11.2,3.15],[11.25,3.3],[12.49,4],[12.5,7.81],[13.12,8],[13.125,8.95],[13.4,9.3],[13.9,9.7]]));
+    if(t>=11.25&&t<13.125)paint(s,{pin:1,row:28,lit:[/Allow read|outside/,/→/,t<12.5?/Allow for this session/:/→/,/Pion:/],dim:.62*ramp(t,11.5,11.8)});
+    else paint(s,{row:0,lit:[/orders/i,/Allowed read/,/Pion:/],dim:t<13.125?0:.55*ramp(t,14,14.2)})},
+  4(t){
+    const s=screenAt('full',follow(t,[[15.05,1.35],[15.7,2.3],[15.85,2.68],[15.875,2.75],[17.49,3],[17.5,5.8],[17.55,6.9],[18,8.8],[18.05,9.05],[18.125,9.3],[18.43,9.5],[18.4375,10.03],[18.65,10.33],[19,10.87]]));
+    if(t>=15.875&&t<17.5)paint(s,{row:27,lit:[/Switch this repo/,/DuckDuckGo search/,/→ Yes/,/^ *No *$/,/Pion:/],dim:.68*ramp(t,16.1,16.4)});
+    else paint(s,{row:7*ramp(t,18.65,18.95),lit:[/Put the field/,/rfc-editor.org/,/web_search/,/Pion:/],dim:t<18.2?0:.5*ramp(t,19.05,19.25)})},
+  5(t){ // the three refusals, one after the other
+    const typing=t<20.85,s=typing?screenAt('full',follow(t,[[20.05,11.4],[20.8,13.4]])):screenAt('full');
+    const at=r=>r<7?20.85:r<9?21.1:r<19?21.25:r<21?22.3:r<30?22.5:r<32?23.55:23.75;
+    paint(s,{row:typing?0:mix(mix(2,7,ramp(t,21.95,22.3)),18,ramp(t,23.15,23.55)),seen:r=>r>=s.foot?1:typing||r<3||r>37?0:ramp(t,at(r),at(r)+.08),lit:[/\$ /,/not *$|ermitted/,/Test your/,/Pion:/],dim:.7})},
+  6(t){ // the window turns into the logo; it locks at 27.5
+    const k=clamp((t-26.1)/1.4)**2.1,bare=1-ramp(t,25.75,26.1);
+    const s=screenAt('full'),size=mix(1,.72,k);
+    paint(s,{row:18,seen:r=>r>=s.foot?bare*(r===43?0:1):r<=32?1:0,lit:[/\$ /,/not *$|ermitted/,...(t<25.75?[/Pion:/]:[])],dim:.7,zoom:size,y:mix(90,70,k),show:(1-.35*Math.min(k/.4,1))*clamp((.5-k)/.16)});
+    css('term',{left:mix(726,896,k)+'px',top:mix(102,150,k)+'px',width:mix(1120,780,k)+'px',height:mix(876,780,k)+'px',borderWidth:mix(3,79.6,k)+'px',borderRadius:mix(30,252,k)+'px',borderColor:`rgba(245,245,247,${mix(.3,1,ramp(t,25.75,26.2))})`});
+    document.querySelector('#term header').style.opacity=bare;
+    // The cursor starts where the terminal has it, stays clear of the frame, and grows once the text has faded.
+    fade('mcur',t<27.5?1:0);
+    css('mcur',{left:mix(764,1105.6,k**1.217)+'px',top:mix(771,433.9,k*k)+'px',width:mix(16,138,k*k)+'px',height:mix(33,286.5,k*k)+'px',borderRadius:mix(0,34,k*k)+'px'})},
+};
+const blink=t=>t<0?1:t%(2*BEAT)<BEAT*1.15?1:0;
+function seek(t){
+  const shot=CUTS.findLastIndex(c=>c<=t+1e-6);
+  // captions
+  for(let i=0;i<=6;i++){const from=CUTS[i],to=CUTS[i+1],a=i?out(t,from,from+.45):1,b=i===6?ramp(t,29.65,29.9):ramp(t,to-.14,to);
+    fade('c'+i,shot===i?a*(1-b):0);$('c'+i).style.transform=`translateY(${mix(30,0,a)-(i===6?0:14*b)}px)`}
+  $('cur').style.opacity=blink(t);
+  fade('code',.5*(1-ramp(t,2.2,2.6)));$('code').style.transform=`translateY(${-t*13}px)`;
+  // the window
+  const inn=out(t,2.5,3.1);
+  css('term',{left:726+140*(1-inn)+'px',top:'102px',width:'1120px',height:'876px',borderWidth:'3px',borderRadius:'30px',borderColor:'#f5f5f74d',background:shot<6?'linear-gradient(#17181d,#0b0b0e)':`linear-gradient(${tint('#17181d',ramp(t,25.75,26.2))},${tint('#0b0b0e',ramp(t,25.75,26.2))})`});
+  document.querySelector('#term header').style.opacity=1;
+  fade('term',shot===0||t>=27.5?0:inn);fade('pick',0);fade('mcur',0);
+  if(shot>0&&t<27.5){SHOTS[shot](t);if(shot===1)$('pick').style.visibility='visible';
+    if(shot>1&&shot<6)$('screen').style.opacity=1-ramp(t,CUTS[shot+1]-.1,CUTS[shot+1])*(shot===5?0:1);
+    if(shot===1)$('screen').style.opacity=1-ramp(t,4.9,5)}
+  fade('brand',ramp(t,2.6,3)*(1-ramp(t,27,27.4)));
+  fade('note',ramp(t,5.1,5.5)*(1-ramp(t,26.1,26.5)));
+  // the logo
+  if(t>=27.5){const hit=t-27.5,punch=1+.035*Math.exp(-hit*7)*Math.cos(hit*16),k=ramp(t,29.8,30.55),p=$('place').getBoundingClientRect();
+    const size=mix(780,p.width*73.5/76,k),x=mix(896+390,p.x+p.width/2,k),y=mix(150+390,p.y+p.height/2,k);
+    css('box',{left:x-size/2+'px',top:y-size/2+'px',width:size+'px',height:size+'px',transform:`scale(${punch})`,filter:`drop-shadow(0 0 ${60}px rgba(245,245,247,${.11*(1-k)+.35*Math.exp(-hit*4)}))`});
+    const off=(from)=>t>from&&t<from+.32;document.querySelector('#box .bar').style.opacity=off(28.75)||off(31.875)||off(33.125)?0:1}
+  fade('box',t>=27.5?1:0);
+  fade('end',shot===7?1:0);
+  [['#end h1',30.45],['#end p',30.75],['#end small',31.3]].forEach(([q,from])=>{const a=out(t,from,from+.5);Object.assign(document.querySelector(q).style,{opacity:a,transform:`translateY(${24*(1-a)}px)`})});
+}
+/** A colour on its way to the logo's dark inside. */
+function tint(hex,k){const n=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),a=n(hex),b=n('#0c0c0f');return`rgb(${a.map((v,i)=>mix(v,b[i],k)).join(',')})`}
+async function setup(){for(const n of ['setup','build','ask','full'])takes[n]=await(await fetch(`takes/${n}.json`)).json();await document.fonts.ready;seek(0)}
+</script></body></html>
