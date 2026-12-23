@@ -2,3 +2,5 @@ node_modules/
 .DS_Store
 *.tgz
 .superpowers/
+# The website keeps the demo video, so installs stay small.
+promo-video/*.mp4
