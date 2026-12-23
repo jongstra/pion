@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="294" viewBox="0 0 900 294" role="img" aria-label="Pion and its subagents use the same model and session permissions. Prompts and tool results go to the model outside the sandbox. The OS sandbox runs agent commands with internet access closed by default.">
 <style>
   svg { fill: none; stroke: #828991; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
-  .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
+  .panel, .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
   .blue { stroke: #3276bd } .sky { fill: #e5f1ff } .amber { stroke: #ac630a } .sand { fill: #fff2dd }
   .dots { fill: #3276bd } .cursor { fill: #d9850b }
   text { stroke: none; fill: #1d232a; font: 600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; letter-spacing: -.3px; text-anchor: middle }
@@ -13,7 +13,7 @@
     .compact text { font-size: 32px; font-weight: 500 }
   }
   @media (prefers-color-scheme: dark) {
-    svg { stroke: #96a0ac } .face { fill: #0d1117 } .side { fill: #202833 } .rule { stroke: #46505c } .ink { stroke: #f0f3f6 }
+    svg { stroke: #96a0ac } .panel { fill: #1c2632 } .face { fill: #0d1117 } .side { fill: #202833 } .rule { stroke: #46505c } .ink { stroke: #f0f3f6 }
     .blue { stroke: #80bbff } .sky { fill: #142a42 } .amber { stroke: #f5b04c } .sand { fill: #382919 }
     .dots { fill: #80bbff } .cursor { fill: #f5b04c }
     text { fill: #f0f3f6 } .sub { fill: #bec7d1 }
@@ -62,7 +62,7 @@
     <path d="M87 66l6 6 10-12" class="blue" stroke-width="2.5"/>
   </g>
 </defs>
-<rect class="face" width="100%" height="100%" rx="16" stroke="none"/>
+<rect class="panel" width="100%" height="100%" rx="16" stroke="none"/>
 
 <use href="#agents" transform="translate(49 48) scale(1.34)"/>
 <text x="146" y="217">Pion and its subagents</text>
