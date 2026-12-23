@@ -1,6 +1,6 @@
 # What changed
 
-## Unreleased
+## 0.5.2 (December 2026)
 
 - **First start.** A new install now points to oMLX on a Mac that can run it,
   and to Unsloth Studio on other machines, until you run `pion setup`. That was
