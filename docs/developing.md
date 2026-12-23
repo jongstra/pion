@@ -108,7 +108,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 - **Demo video.** The README plays a copy uploaded to GitHub, so the video is not
   in the repository. To replace it, drop the new file into the text box of a new
   issue and put the link it gives you in the README. You don't have to post the
-  issue. `promo-video/` has the files to make the video.
+  issue. The `<img>` inside the `<video>` tag is for GitLab, which drops the tag
+  and turns an image that ends in `.mp4` into a player. It plays the website's
+  copy, so replace that one too. `promo-video/` has the files to make the video.
 
 ## Commands
 
