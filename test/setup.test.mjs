@@ -9,9 +9,11 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
+import { seedConfig } from "../lib/config-home.mjs";
 import { loadEndpoints } from "../lib/endpoints.mjs";
 import { storedApiKey } from "../lib/provider-models.mjs";
-import { MODELS, SERVERS, checkToolCall, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
+import { checkToolCall } from "../lib/model-check.mjs";
+import { MODELS, SERVERS, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
 import { SetupStopped, setup, typedAddress } from "../lib/setup.mjs";
 import { noLocalServer, tempFolder } from "./home-fixture.mjs";
 
@@ -22,10 +24,11 @@ const MAC = { mac: true, omlx: true, emulatesBf16: false, memory: 64, container:
 const LINUX = { mac: false, omlx: false, emulatesBf16: false, memory: 16, container: false };
 const FILES = ["models.json", "auth.json", "settings.json"];
 
-/** A config folder as a first install leaves it. */
-function agentFolder() {
+/** A config folder as a first install leaves it. The servers are never the
+ * real addresses: something may run there on the machine that tests. */
+function agentFolder(machine = LINUX, servers = only("", "")) {
   const dir = tempFolder("pion-setup-");
-  cpSync(templates, dir, { recursive: true });
+  seedConfig(dir, templates, { machine, servers });
   return dir;
 }
 /** @param {string} dir @param {string} name */
@@ -120,13 +123,44 @@ test("a typed address is completed, and one with a password or a query is refuse
   for (const text of ["", "http://me:pw@host/v1", "http://host/v1?key=1", "ftp://host", "not an address"]) assert.equal(typedAddress(text), null, text);
 });
 
-test("a first setup asks for the key, tries a tool call and replaces the template's server", { skip }, async t => {
+test("a new install points to oMLX where it runs and to Unsloth Studio elsewhere, on the small Sharp Spark", () => {
+  const seeded = (/** @type {typeof MAC} */ machine, folder = templates) => {
+    const dir = tempFolder("pion-setup-"), result = seedConfig(dir, folder, { machine });
+    const { defaultProvider, defaultModel, enabledModels } = json(dir, "settings.json"), { _help, ...keys } = json(dir, "auth.json");
+    return { dir, result, start: [loadEndpoints(dir), defaultProvider, defaultModel, enabledModels, keys] };
+  };
+  const expected = (/** @type {string} */ id) => {
+    const { baseUrl, model } = SERVERS.find(server => server.id === id) ?? assert.fail(id);
+    return [[{ id, baseUrl }], id, model, [`${id}/**`], { [id]: { type: "api_key", key: "unused" } }];
+  };
+  const mac = seeded(MAC);
+  assert.deepEqual(mac.start, expected("omlx"));
+  assert.deepEqual(seeded(LINUX).start, expected("unsloth"));
+  assert.deepEqual(seeded({ ...MAC, omlx: false }).start, expected("unsloth"), "an Intel Mac or an old macOS");
+  // The template by itself is right for a machine Pion knows nothing about.
+  assert.deepEqual([loadEndpoints(templates), json(templates, "settings.json").defaultModel], [expected("unsloth")[0], expected("unsloth")[2]]);
+  assert.ok(MODELS.filter(uncensored).every(model => SERVERS.every(server => !isModel(model, server.model))), "nobody starts with an uncensored model without being told");
+  assert.match(readFileSync(join(mac.dir, "models.json"), "utf8"), /^\/\/ Pion LLM endpoints/, "comments stay");
+  assert.equal(statSync(join(mac.dir, "auth.json")).mode & 0o077, 0);
+  // Once there is a file, it is the user's. An organization's templates are copied as they are.
+  const before = contents(mac.dir);
+  assert.equal(seedConfig(mac.dir, templates, { machine: LINUX }).fresh, false);
+  assert.deepEqual(contents(mac.dir), before);
+  const own = tempFolder("pion-templates-");
+  cpSync(templates, own, { recursive: true });
+  writeFileSync(join(own, "models.json"), '{ "providers": { "org": { "baseUrl": "https://models.example/v1" } } }');
+  const organization = seeded(MAC, own);
+  assert.equal(organization.result.fresh, false);
+  assert.deepEqual(contents(organization.dir), contents(own));
+});
+
+test("a first setup asks for the key, tries a tool call and replaces the template's model", { skip }, async t => {
   const key = "!se$HOME$$cret";
   const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key, models: [
     { id: "Muse-Glimmer-1.5-30B-DFlash2-MLX-4bit" }, { id: "Other-7B" }, { id: "Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX" },
     { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-Q6-MLX" }, { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", max_model_len: 1048576 }] });
-  const dir = agentFolder(), run = script(["", "wrong", key, ""]);
-  await setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers: only("omlx", baseUrl) });
+  const servers = only("omlx", baseUrl), dir = agentFolder(MAC, servers), run = script(["", "wrong", key, ""]);
+  await setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers });
   assert.deepEqual(json(dir, "settings.json"), { ...json(templates, "settings.json"),
     defaultProvider: "omlx", defaultModel: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", enabledModels: ["omlx/**"] });
   assert.deepEqual(loadEndpoints(dir), [{ id: "omlx", baseUrl }]);
@@ -173,21 +207,21 @@ test("a later setup keeps the user's other servers, comments, keys and model lis
   assert.deepEqual(json(dir, "settings.json").enabledModels, ["omlx/org/New-Model"]);
 });
 
-test("the template's LM Studio stays for someone who uses it", { skip }, async t => {
+test("the first server stays for someone who uses it", { skip }, async t => {
   const { baseUrl } = await modelServer(t, { probe: OMLX, models: [{ id: "m" }] });
   /** @type {Record<string, (dir: string) => void>} */
   const uses = {
     "a saved chat": dir => { mkdirSync(join(dir, "sessions/--work--"), { recursive: true }); writeFileSync(join(dir, "sessions/--work--/1.jsonl"), "{}\n"); },
     "another default model": dir => writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...json(dir, "settings.json"), defaultModel: "mine" })),
-    "a key": dir => writeFileSync(join(dir, "auth.json"), JSON.stringify({ lmstudio: { type: "api_key", key: "mine" } })),
+    "a key": dir => writeFileSync(join(dir, "auth.json"), JSON.stringify({ unsloth: { type: "api_key", key: "mine" } })),
   };
   const after = async (/** @type {(dir: string) => void} */ prepare) => {
     const dir = agentFolder();
     prepare(dir);
-    await setup({ agentDir: dir, templates, io: script(["1", "1"]).io, machine: MAC, servers: only("omlx", baseUrl) });
+    await setup({ agentDir: dir, templates, io: script(["1", "1"]).io, machine: LINUX, servers: only("omlx", baseUrl) });
     return [loadEndpoints(dir).map(({ id }) => id).sort(), json(dir, "settings.json").enabledModels];
   };
-  for (const [name, use] of Object.entries(uses)) assert.deepEqual(await after(use), [["lmstudio", "omlx"], ["lmstudio/**", "omlx/**"]], name);
+  for (const [name, use] of Object.entries(uses)) assert.deepEqual(await after(use), [["omlx", "unsloth"], ["unsloth/**", "omlx/**"]], name);
   assert.deepEqual(await after(dir => mkdirSync(join(dir, "sessions/--work--"), { recursive: true })), [["omlx"], ["omlx/**"]], "an empty folder is no chat");
 });
 

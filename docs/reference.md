@@ -125,29 +125,33 @@ namespaces**.
 - If they are blocked, use a host that supports the sandbox, or ask IT to
   allow Bubblewrap under the host's security policy.
 
-### Dev containers and LM Studio on Windows
+### Dev containers and a model server on the host
 
 Inside a container (e.g. a VS Code
 dev container), `localhost` is the container itself: a `localhost` baseUrl
 can never reach the host, and WSL mirrored networking doesn't help (it shares
 localhost between WSL and Windows, not with containers). `install.sh` handles
 this when it seeds `models.json`: in a container (detected via `/.dockerenv` /
-`/run/.containerenv`) it **probes** candidate URLs and takes the first whose
-`/models` answers: the **pion relay** (next paragraph) on the container's own
-gateway, the relay on the docker default-bridge gateway `172.17.0.1` (also
-reachable from compose/custom networks), then Docker Desktop's
-`host.docker.internal:1234` host proxy. It probes rather than detects because
+`/run/.containerenv`) it looks for a running oMLX, Unsloth Studio or LM Studio
+on the host, in that order, and takes the first that answers. It tries Docker
+Desktop's `host.docker.internal` host proxy, and for LM Studio also the **pion
+relay** (next paragraph), on the container's own gateway and on the docker
+default-bridge gateway `172.17.0.1` (also reachable from compose/custom
+networks). It probes rather than detects because
 name-based detection lies: Docker Desktop's Windows hosts-file entry for
 `host.docker.internal` leaks through WSL DNS even when the engine is
-docker-in-WSL. If nothing answers (LM Studio off during install) it defaults
-to the relay URL and prints a note. Set `PION_LMSTUDIO_URL` to force any URL
-instead; an existing `models.json` is never modified (edit the baseUrl by
-hand). Verify from inside the
-container with `curl <baseUrl minus /v1>/v1/models` before launching pion.
+docker-in-WSL. If nothing answers (the server was off during install) it
+chooses Unsloth Studio at `host.docker.internal:8888` and prints a note. Set
+`PION_LMSTUDIO_URL` to use LM Studio at an address of your own. An existing
+`models.json` is never modified: run `pion setup` and choose *Another address*,
+or edit the baseUrl by hand. Verify from inside the
+container with `curl <baseUrl>/models` before launching pion: any answer
+from the server will do, also that it wants a key.
 Only the LLM endpoint is involved: pi calls it from the host process, so no
 sandbox/mode change is needed or effective for it.
 
-The relay (engine-in-WSL case) is a one-time setup in the WSL distro that
+**LM Studio on Windows with the engine in WSL** needs a relay. It is a one-time
+setup in the WSL distro that
 runs the docker engine, and lets LM Studio stay **loopback-only**: "Serve on
 Local Network" stays off, nothing is exposed to the LAN, no firewall rule:
 
@@ -293,8 +297,8 @@ offers the
 [regular Glimmer](https://huggingface.co/Shiftedx/Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX)
 (18.7 GB). Pion's sandbox and permission questions are the same for both.
 
-On a new install your choice replaces the LM Studio entry from Pion's
-templates. Once you have a saved chat, or have changed the server, the model
+Until you run setup, a new install points to the suggested server at its usual
+address, with the small Sharp Spark as its model. Your choice replaces that. Once you have a saved chat, or have changed the server, the model
 or the key yourself, it is added to what you already have. Choosing a server allows
 all its models, unless `enabledModels` already covers the one you picked: then
 that list stays as it is. Stopping setup saves nothing. In a container or
@@ -349,8 +353,8 @@ recognizes Unsloth from its model list, or from a provider name that contains
 
 ### Set up LM Studio
 
-Without `pion setup`, Pion looks for [LM Studio](https://lmstudio.ai) at
-`http://localhost:1234/v1`. The recommended default model is
+Install [LM Studio](https://lmstudio.ai), get a model and start its server as
+below. Then run `pion setup` and choose LM Studio. A good first model is
 **Sharp-Spark-X2.6-4B**, a small, fast coding model.
 
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai).
@@ -368,8 +372,7 @@ Without `pion setup`, Pion looks for [LM Studio](https://lmstudio.ai) at
    *Running*). If you have LM Studio's `lms` command, `pion` starts the local
    server for the `lmstudio` provider automatically.
 
-Until you choose another model, Pion starts with `sharp-spark-x2.6-4b`.
-Updates keep your saved choice.
+Updates keep the model you chose in setup.
 If it's unavailable, Pion warns you and names the model it picked for this
 session. Open `/model`, highlight a model and press **Ctrl+S** to make it
 your default, or **Enter** to use it just for this session.
@@ -437,7 +440,7 @@ Run LM Studio on Windows only. No second copy inside WSL is needed.
    `curl` check with the new address and restart `pion`.
 
 Running inside a dev container instead? See
-[dev containers](#dev-containers-and-lm-studio-on-windows).
+[dev containers](#dev-containers-and-a-model-server-on-the-host).
 
 ### Other common problems
 
@@ -485,14 +488,16 @@ config home, separate from a personal `~/.pi/agent`.
 
 | File | Holds | Default after install |
 |---|---|---|
-| `models.json` | endpoint URLs, one provider per URL | `lmstudio` at `localhost:1234` |
-| `auth.json` | one API key per provider | `"unused"` for `lmstudio` |
-| `settings.json` | the default model and the list of allowed models | `lmstudio` / `sharp-spark-x2.6-4b`, only your endpoints allowed |
+| `models.json` | endpoint URLs, one provider per URL | `omlx` at `localhost:8000` on a Mac that can run oMLX, otherwise `unsloth` at `localhost:8888` |
+| `auth.json` | one API key per provider | `"unused"` for that server, until you enter its key |
+| `settings.json` | the default model and the list of allowed models | the small Sharp Spark on that server, only your endpoints allowed |
 | `AGENTS.md` | instructions the agent gets in **every** session | what is blocked and how to hand a blocked action to you, a closed-mode hint and a pointer to the offline docs; short on purpose, because it costs context in every session |
 
 [`pion setup`](#use-pion-setup) fills in the first three. The defaults come from
-[`templates/agent/`](../templates/agent/) and work with a local LM Studio
-server. The launcher adds any file that is missing and never
+[`templates/agent/`](../templates/agent/), which name Unsloth Studio because it
+runs everywhere. On a Mac that can run oMLX, Pion puts oMLX in its place. If you
+edit the server in the templates for your organization, Pion copies them as
+they are. The launcher adds any file that is missing and never
 overwrites one, so a checkout run through `$PION_DIR` works without
 `install.sh`.
 
@@ -529,7 +534,7 @@ uses what the server offers. Unlike plain pi, you do **not** list models.
 // models.json
 {
   "providers": {
-    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
+    "unsloth": { "baseUrl": "http://localhost:8888/v1" },
     "your_endpoint": { "baseUrl": "https://your-endpoint.internal/v1" }
   }
 }
@@ -597,13 +602,13 @@ One entry per provider in `models.json`:
 
 ```json
 {
-  "lmstudio": { "type": "api_key", "key": "unused" },
+  "unsloth": { "type": "api_key", "key": "sk-unsloth-..." },
   "your_endpoint": { "type": "api_key", "key": "sk-your-key-here" }
 }
 ```
 
-- pi wants a key that is not empty. A local LM Studio server ignores it, hence
-  `"unused"`.
+- pi wants a key that is not empty. For a server that asks for none, such as a
+  local LM Studio, use `"unused"`.
 - A key may be a **`!command`**: pi runs it and uses its output, for example
   `"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or
   any secret-manager command.
@@ -627,9 +632,9 @@ the warning goes to standard error so it stays out of the reply. Use
 
 ```json
 {
-  "defaultProvider": "lmstudio",
-  "defaultModel": "sharp-spark-x2.6-4b",
-  "enabledModels": ["lmstudio/**"],
+  "defaultProvider": "unsloth",
+  "defaultModel": "peculiar-ragdoll/Sharp-Spark-X2.6-4B-GGUF",
+  "enabledModels": ["unsloth/**"],
   "httpIdleTimeoutMs": 10800000,
   "retry": {
     "enabled": true,
@@ -642,7 +647,7 @@ the warning goes to standard error so it stays out of the reply. Use
 ```
 
 - **`defaultProvider` and `defaultModel`** choose the model at start. pi needs
-  both. `defaultModel` is the bare model id, without the `lmstudio/` prefix,
+  both. `defaultModel` is the bare model id, without the `unsloth/` prefix,
   as `pion --list-models` shows it. For LM Studio that is the model's **API
   Model Identifier** (in its server panel, or `lms ps`). The server must
   be running with the model loaded or available on demand.

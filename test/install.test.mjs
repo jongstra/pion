@@ -99,7 +99,7 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
 });
 
 // An organization's own template: a guessed address must not become an endpoint.
-test('the installer changes LM Studio\'s address, and never adds LM Studio to a template without it', t => {
+test('a given LM Studio address is used by a new install, and never added to an organization\'s template', t => {
   const f = fixture(t), copy = join(f.dir, 'copy'), models = join(copy, 'templates/agent/models.json');
   for (const name of ['bin', 'lib', 'templates', 'org-config.json', 'package.json']) cpSync(join(root, name), join(copy, name), { recursive: true });
   symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
@@ -109,12 +109,39 @@ test('the installer changes LM Studio\'s address, and never adds LM Studio to a 
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   };
-  assert.match(prepare(f.agent), /lmstudio baseUrl -> http:\/\/relay:11234\/v1/);
-  assert.deepEqual(loadEndpoints(f.agent).find(({ id }) => id === 'lmstudio')?.baseUrl, 'http://relay:11234/v1');
+  assert.match(prepare(f.agent), /Model server: LM Studio at http:\/\/relay:11234\/v1\./);
+  assert.deepEqual(loadEndpoints(f.agent), [{ id: 'lmstudio', baseUrl: 'http://relay:11234/v1' }]);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.agent, 'settings.json'), 'utf8')).enabledModels, ['lmstudio/**']);
   writeFileSync(models, '{ "providers": { "your_org": { "baseUrl": "https://models.example/v1" } } }\n');
   const other = join(f.dir, 'other');
-  assert.doesNotMatch(prepare(other), /lmstudio/);
+  assert.doesNotMatch(prepare(other), /Model server/);
   assert.deepEqual(readFileSync(join(other, 'models.json')), readFileSync(models));
+});
+
+// The marker file and the servers are stand-ins: whether a real engine passes
+// these addresses on to the host is not seen here.
+test('in a container a new install takes the server that runs on the host, and Unsloth Studio there when none does', t => {
+  const f = fixture(t), preload = join(f.dir, 'container.mjs');
+  writeFileSync(preload, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const exists = fs.existsSync, answers = JSON.parse(process.env.PION_TEST_ANSWERS);
+fs.existsSync = path => path === '/.dockerenv' || exists(path);
+syncBuiltinESMExports();
+globalThis.fetch = async url => { if (url in answers) return Response.json(answers[url]); throw new Error('off'); };
+`);
+  const chosen = (/** @type {Record<string, unknown>} */ answers) => {
+    const agent = join(f.dir, `agent-${Object.keys(answers).length}-${Object.keys(answers)[0]?.length}`);
+    const result = spawnSync(process.execPath, [`--import=${pathToFileURL(preload).href}`, join(root, 'bin/prepare-config.mjs')], { encoding: 'utf8',
+      env: { ...process.env, HOME: f.home, PI_CODING_AGENT_DIR: agent, PION_LMSTUDIO_URL: '', PION_TEST_ANSWERS: JSON.stringify(answers) } });
+    assert.equal(result.status, 0, result.stderr);
+    return [...loadEndpoints(agent).map(({ id, baseUrl }) => `${id} ${baseUrl}`), /NOTE: no model server/.test(result.stderr)];
+  };
+  const host = 'http://host.docker.internal';
+  assert.deepEqual(chosen({}), [`unsloth ${host}:8888/v1`, true]);
+  assert.deepEqual(chosen({ [`${host}:8888/api/health`]: { service: 'Unsloth UI Backend' } }), [`unsloth ${host}:8888/v1`, false]);
+  assert.deepEqual(chosen({ [`${host}:8000/health`]: { engine_pool: {} }, [`${host}:1234/api/v0/models`]: { data: [] } }), [`omlx ${host}:8000/v1`, false]);
+  assert.deepEqual(chosen({ 'http://172.17.0.1:11234/api/v0/models': { data: [] } }), ['lmstudio http://172.17.0.1:11234/v1', false]);
+  assert.deepEqual(chosen({ [`${host}:8000/health`]: { status: 'some other program' } }), [`unsloth ${host}:8888/v1`, true]);
 });
 
 test('an existing settings file is given Pion\'s request settings at a reinstall, once, and keeps everything else', t => {
@@ -134,11 +161,12 @@ test('an existing settings file is given Pion\'s request settings at a reinstall
   const second = run(f, 'install.sh', [], extra);
   assert.match(second.stdout, /settings\.json exists, leaving untouched/);
   assert.equal(readFileSync(settings, 'utf8'), before);
-  // A first install copies the template, which has them.
+  // A first install has them from the template.
   const fresh = fixture(t);
   const seeded = run(fresh, 'install.sh', [], stubInstaller(fresh));
   assert.doesNotMatch(seeded.stdout, /settings\.json exists/);
-  assert.equal(readFileSync(join(fresh.agent, 'settings.json'), 'utf8'), readFileSync(join(root, 'templates/agent/settings.json'), 'utf8'));
+  const { httpIdleTimeoutMs, retry, _pionRequestDefaults } = JSON.parse(readFileSync(join(root, 'templates/agent/settings.json'), 'utf8'));
+  assert.partialDeepStrictEqual(JSON.parse(readFileSync(join(fresh.agent, 'settings.json'), 'utf8')), { httpIdleTimeoutMs, retry, _pionRequestDefaults });
 });
 
 test('only a first install without a given server address starts setup, and what is still needed comes last', t => {

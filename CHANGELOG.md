@@ -1,5 +1,12 @@
 # What changed
 
+## Unreleased
+
+- **First start.** A new install now points to oMLX on a Mac that can run it,
+  and to Unsloth Studio on other machines, until you run `pion setup`. That was
+  LM Studio, which you can still choose in setup. In a container, the installer
+  now finds any of the three on the host. Existing settings stay as they are.
+
 ## 0.5.1 (December 2026)
 
 - **Model setup.** On a Mac with an M1 or M2, `pion setup` now tells you when

@@ -2,15 +2,16 @@
 // For install.sh: fill Pion's config folder from the templates and say what
 // was done with each file. Every start does part of this too (config-home.mjs):
 // missing files, the request settings and the profile. Only here: a newer
-// default AGENTS.md, and LM Studio's address in a container.
+// default AGENTS.md, and a model server outside the container Pion runs in.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { refreshAgentInstructions } from '../lib/agent-instructions.mjs';
-import { CONFIG_FILES, seedConfig } from '../lib/config-home.mjs';
-import { loadEndpoints, saveEndpoint } from '../lib/endpoints.mjs';
+import { CONFIG_FILES, seedConfig, startWith } from '../lib/config-home.mjs';
+import { loadEndpoints } from '../lib/endpoints.mjs';
 import { materializeProfile } from '../lib/mode.mjs';
+import { SERVERS, recognize } from '../lib/model-servers.mjs';
 import { agentDirectory, inContainer } from '../lib/paths.mjs';
 import { refreshNotes, refreshRequestSettings } from '../lib/settings.mjs';
 
@@ -30,7 +31,7 @@ else {
 }
 
 say(`==> Copying config templates from templates/agent/ into ${agentDir} (edit these)`);
-const added = seedConfig(agentDir, templates);
+const { added, fresh } = seedConfig(agentDir, templates);
 for (const name of CONFIG_FILES) {
   const path = file(name), template = join(templates, name);
   try {
@@ -48,30 +49,36 @@ for (const name of CONFIG_FILES) {
   } catch { console.error(`    WARNING: could not bring ${path} up to date; compare it with ${template} by hand.`); }
 }
 
-// In a container "localhost" is the container itself, so the template's address
-// never reaches LM Studio on the host. An existing models.json stays as it is,
-// and so does a template without LM Studio: this never adds an endpoint.
-const lmStudio = added.includes('models.json') && loadEndpoints(agentDir).some(({ id }) => id === 'lmstudio') &&
-  (process.env.PION_LMSTUDIO_URL || inContainer() && await lmStudioOnHost());
-if (lmStudio) {
-  if (!saveEndpoint(agentDir, 'lmstudio', lmStudio)) throw new Error(`Could not save ${lmStudio} in ${file('models.json')}.`);
-  say(`    lmstudio baseUrl -> ${lmStudio} (container/override detected)`);
+// Only for a new install with Pion's own templates: this never adds a server to
+// the user's settings or to an organization's.
+if (fresh) {
+  if (process.env.PION_LMSTUDIO_URL) startWith(agentDir, { ...known('lmstudio'), baseUrl: process.env.PION_LMSTUDIO_URL });
+  else if (inContainer()) await useServerOnHost();
+  const [{ id, baseUrl }] = loadEndpoints(agentDir);
+  say(`    Model server: ${known(id).name} at ${baseUrl}. To choose another: pion setup`);
 }
 
-/** Which address reaches the host depends on the engine (Docker Desktop or
- * docker-in-WSL) and the container's network, and names lie: Docker Desktop's
- * entry for host.docker.internal leaks through WSL DNS even when the engine is
- * docker-in-WSL. So try them: the relay (templates/lmstudio-relay.service) on
- * the container's own gateway, the relay on docker's default bridge (also
- * reachable from compose and custom networks), then Docker Desktop's proxy. */
-async function lmStudioOnHost() {
+/** @param {string} id @returns {import('../lib/model-servers.mjs').Server} */
+function known(id) { return /** @type {any} */ (SERVERS.find(server => server.id === id)); }
+
+/** In a container "localhost" is the container itself. Which address reaches the
+ * host depends on the engine (Docker Desktop or docker-in-WSL) and the
+ * container's network, and names lie: Docker Desktop's entry for
+ * host.docker.internal leaks through WSL DNS even when the engine is
+ * docker-in-WSL. So try them: Docker Desktop's proxy for every server, and for
+ * LM Studio also the relay (templates/lmstudio-relay.service), on the
+ * container's own gateway and on docker's default bridge (also reachable from
+ * compose and custom networks). */
+async function useServerOnHost() {
   const gateway = /^default via (\S+)/m.exec(spawnSync('ip', ['route'], { encoding: 'utf8' }).stdout ?? '')?.[1];
-  const relay = `http://${gateway ?? '172.17.0.1'}:11234/v1`;
-  for (const url of [relay, 'http://172.17.0.1:11234/v1', 'http://host.docker.internal:1234/v1']) {
-    if (await fetch(`${url}/models`, { signal: AbortSignal.timeout(1500) }).then(({ ok }) => ok, () => false)) return url;
-  }
-  // LM Studio or the relay may only be off right now: the relay is the documented setup.
-  console.error('    NOTE: no LM Studio endpoint answered from this container; defaulting to the relay URL.\n' +
-    "          See docs/reference.md 'Dev containers and LM Studio on Windows' for the host relay setup + verification.");
-  return relay;
+  const onHost = (/** @type {string} */ url) => url.replace('localhost', 'host.docker.internal');
+  const candidates = SERVERS.flatMap(server => [onHost(server.baseUrl),
+    ...(server.id === 'lmstudio' ? [`http://${gateway ?? '172.17.0.1'}:11234/v1`, 'http://172.17.0.1:11234/v1'] : [])].map(baseUrl => ({ ...server, baseUrl })));
+  const states = await Promise.all(candidates.map(server => recognize(server, server.baseUrl)));
+  const found = candidates[states.indexOf('running')];
+  if (found) return startWith(agentDir, found);
+  // It may only be off right now.
+  startWith(agentDir, { ...known('unsloth'), baseUrl: onHost(known('unsloth').baseUrl) });
+  console.error('    NOTE: no model server on the host answered from this container. Pion will look for Unsloth Studio there.\n' +
+    "          See docs/reference.md 'Dev containers and a model server on the host'.");
 }

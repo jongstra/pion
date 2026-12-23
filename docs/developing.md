@@ -28,10 +28,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   To let an agent edit Pion itself, run the installed `pion` in the checkout
   without that override. The sandbox protects the running runtime and docs
   store against writes.
-- **Manual testing runs against LM Studio.** The shipped config points at a
-  local [LM Studio](https://lmstudio.ai) server (`localhost:1234`). The test
-  suites need no live model; an interactive session needs the server running
-  with a [model loaded](reference.md#set-up-lm-studio). With the `lms` command
+- **Manual testing needs a model server.** The test suites need no live model.
+  For an interactive session, choose a server and a model with
+  [`pion setup`](reference.md#use-pion-setup). With LM Studio's `lms` command
   installed the launcher starts the local `lmstudio` provider (override its
   name with `PION_LMS_PROVIDER`, disable with `PION_AUTOSTART_LMS=0`).
 - **When you change `templates/agent/AGENTS.md`,** add the outgoing version's
@@ -71,7 +70,7 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   is a suggested model the user picks from the menu, which names its size.
   Save only after the last question, and add to what the user has. The
   template's server is replaced only on an install nobody has used
-  (`untouched`): someone can work with the template's LM Studio for months
+  (`untouched`): someone can work with the first server for months
   without changing a file, so a saved chat counts as use. Recognize a server
   through a route that needs no key before asking for one, since ports 8000
   and 8888 are common. The tool call it tries goes through the same model
@@ -79,7 +78,14 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   the suggestions, and a test compares it with the table in the reference.
   Say it wherever setup suggests an uncensored model, and name a regular one
   beside it: an uncensored model follows a harmful instruction in a file or
-  web page more easily. Containers and scripts keep the LM Studio templates.
+  web page more easily.
+- **A new install points to oMLX or Unsloth Studio before setup is run.** The
+  templates name Unsloth Studio, which runs everywhere. `seedConfig`
+  (`lib/config-home.mjs`) puts the server from `preferredServer` in its place,
+  only when it adds all three files and the templates are Pion's own. In a
+  container, `bin/prepare-config.mjs` looks for a server on the host instead.
+  Each server's `model` is the name it gives Sharp Spark. Never make an
+  uncensored model the start: nothing tells the user at that point.
 - **The oMLX download in setup uses routes that are not a public API.** An
   oMLX update can change them without notice. `download` in
   `lib/model-servers.mjs` calls the ones behind oMLX's own dashboard, with the
