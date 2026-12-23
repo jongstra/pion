@@ -104,7 +104,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   footer. Keep all diagrams self-contained.
 - **Banner and logo** are in `docs/brand/`. `banner.png` is `banner.svg` rendered at
   2560×800 on a Mac (it uses the system font). `logo-p` is a spare: a P of code
-  lines, for a logo that stands alone.
+  lines, for a logo that stands alone. `demo.jpg` is the picture in the README that
+  opens the demo video on YouTube.
 
 ## Commands
 
