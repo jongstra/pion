@@ -28,17 +28,18 @@ export default function (pi: ExtensionAPI) {
       if (matchesDeniedPath(root, ctx.cwd, denies)) throw new Error('Pion: listing path denied by policy');
       const names = await listInSandbox(root, ctx.cwd, signal);
       const roots = new Map<string, string[]>();
-      const entries = names.filter(name => {
-        try { return !matchesDeniedPath(join(root, name), ctx.cwd, denies, roots); } catch { return false; }
-      }).sort();
       const limit = Math.max(1, Math.min(2000, Math.floor(params.limit ?? 500)));
       const notice = '\n[Pion: listing truncated; narrow the path or raise the entry limit.]';
+      const maxBytes = 50 * 1024 - Buffer.byteLength(notice);
       const lines: string[] = [];
-      let bytes = 0, truncated = entries.length > limit;
-      for (const line of entries.slice(0, limit)) {
+      let bytes = 0, truncated = false;
+      // Stop at the first visible entry that won't fit. A hidden entry
+      // consumes no space and must never trigger the truncation notice.
+      for (const line of names.sort()) {
+        try { if (matchesDeniedPath(join(root, line), ctx.cwd, denies, roots)) continue; }
+        catch { continue; }
         const size = Buffer.byteLength(line) + (lines.length ? 1 : 0);
-        // Keep complete UTF-8 names and reserve room for the truncation notice.
-        if (bytes + size > 50 * 1024 - Buffer.byteLength(notice)) { truncated = true; break; }
+        if (lines.length >= limit || bytes + size > maxBytes) { truncated = true; break; }
         lines.push(line); bytes += size;
       }
       return { content: [{ type: 'text', text: lines.join('\n') + (truncated ? notice : '') || '(empty)' }], details: {} };

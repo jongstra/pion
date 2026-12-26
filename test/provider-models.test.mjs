@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeModelLimits, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
+import { discoverModels, mergeModelLimits, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
 test("either listing can exclude an embedding or reranking model, unknown types remain usable", () => {
   const models = parseModelList({ data: [
@@ -78,6 +78,28 @@ test("nativeModelsUrl derives LM Studio's /api/v0/models from a /v1 baseUrl", ()
   assert.equal(nativeModelsUrl("http://localhost:1234/v1"), "http://localhost:1234/api/v0/models");
   assert.equal(nativeModelsUrl("http://localhost:1234/v1/"), "http://localhost:1234/api/v0/models");
   assert.equal(nativeModelsUrl("https://org.internal/llm"), null);
+});
+
+test("discovery cancels pending metadata when the primary list fails or is empty", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  for (const { primary, code } of [
+    { primary: new Response(null, { status: 401 }), code: "refused" },
+    { primary: Response.json({ data: [] }), code: "empty" },
+  ]) {
+    let cancelled = false;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith("/v1/models")) return primary;
+      const onAbort = () => { cancelled = true; };
+      options?.signal?.addEventListener("abort", onAbort);
+      await new Promise(resolve => setImmediate(resolve));
+      options?.signal?.removeEventListener("abort", onAbort);
+      return Response.json({ data: [] });
+    };
+    const result = await discoverModels("https://models.example/v1");
+    assert.equal(result.code, code);
+    assert.ok(cancelled, code);
+  }
 });
 
 test("native metadata fills gaps by ID and the lower output limit wins", () => {

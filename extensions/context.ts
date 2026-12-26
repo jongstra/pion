@@ -1,5 +1,7 @@
 import { parseArguments } from "../lib/arguments.mjs";
+import { visible } from "../lib/display.mjs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { SearchResult } from "@neuledge/context";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -18,6 +20,8 @@ const PKG_ROOT = join(import.meta.dirname, "..");
 const CONTEXT_BIN = join(PKG_ROOT, "node_modules", ".bin", "context");
 
 const REGISTRY_URL = "https://github.com/neuledge/context/tree/main/registry";
+const NO_DOCS = "No offline docs installed. Use /context install to choose a package.";
+const OUTPUT_LIMIT = 65536;
 
 // Curated language/library catalog (templates/context-catalog.txt): the
 // primary management UX. Users think "install java docs", not "research a
@@ -65,11 +69,26 @@ const SUBCOMMAND_HELP: Record<string, { blurb: string; usage?: string }> = {
     blurb: "search installed docs (the agent does this on its own)",
     usage:
       "Usage: /context query <package> <topic>\n" +
-      "  e.g. /context query python/docs@main 'asyncio task groups'\n" +
+      "  e.g. /context query python/docs@main asyncio task groups\n" +
       "Installed packages: {installed}",
   },
 };
 const SUBCOMMANDS = Object.keys(SUBCOMMAND_HELP);
+
+// Context returns JSON in relevance order. Show the snippets as text and
+// keep the CLI output intact if a future version changes that format.
+function queryResults(text: string): string {
+  try {
+    const { library, results, message }: SearchResult & { message?: string } = JSON.parse(text);
+    if (!Array.isArray(results)) return text;
+    if (!results.length) return typeof message === "string" ? message : text;
+    if (typeof library !== "string" || !results.every(r =>
+      [r.title, r.source, r.content].every(value => typeof value === "string"))) return text;
+    return [library, ...results.map(({ title, source, content }, i) =>
+      `${i + 1}. ${title} · ${source}\n${content}`)].join("\n\n");
+  } catch { /* Plain text or incomplete output. */ }
+  return text;
+}
 
 /**
  * Names of installed doc packages, e.g. "python/docs@main" (empty on any
@@ -119,9 +138,9 @@ export default function (pi: ExtensionAPI) {
       // Package-name completion: installed set for remove/query, catalog for
       // install. Values carry the full "subcommand name" (the editor replaces
       // the whole argument prefix); labels show just the name.
-      const argPrefix = rest.join(" ");
+      if (rest.length > 1) return []; // Already typing a topic or options.
       return packageChoices(head)
-        .filter(({ label }) => label.startsWith(argPrefix))
+        .filter(({ label }) => label.startsWith(rest[0]))
         .map(item => ({ ...item, value: `${head} ${item.label}` }));
     },
     handler: async (args, ctx) => {
@@ -169,22 +188,22 @@ export default function (pi: ExtensionAPI) {
         );
         if (!choice) return showUsage();
         subArgs.push(choice.split(" · ")[0]);
-      } else if (sub === "remove" && subArgs.length === 0) {
-        const choice = await ctx.ui.select("Remove doc package", installedPackages());
+      } else if ((sub === "remove" || sub === "query") && subArgs.length === 0) {
+        const packages = installedPackages();
+        if (!packages.length) { ctx.ui.notify(NO_DOCS, "info"); return; }
+        const choice = await ctx.ui.select(sub === "remove" ? "Remove doc package" : "Query docs of", packages);
         if (!choice) return showUsage();
         subArgs.push(choice);
-      } else if (sub === "query" && subArgs.length < 2) {
-        const pkg =
-          subArgs[0] ?? (await ctx.ui.select("Query docs of", installedPackages()));
-        if (!pkg) return showUsage();
-        const topic = await ctx.ui.input("Search topic", "e.g. asyncio task groups");
-        if (!topic) return showUsage();
-        subArgs.length = 0;
-        subArgs.push(pkg, topic);
       } else if (help?.usage && subArgs.length === 0 && sub !== "list") {
         // Free-form subcommands (search, add): nothing to enumerate — teach.
         showUsage();
         return;
+      }
+      if (sub === "query" && !subArgs.includes("--")) {
+        const words = subArgs.splice(1);
+        const topic = words.length ? words.join(" ") : await ctx.ui.input("Search topic", "e.g. asyncio task groups");
+        if (!topic?.trim()) return showUsage();
+        subArgs.push(topic);
       }
       if (!existsSync(CONTEXT_BIN)) {
         ctx.ui.notify(
@@ -200,26 +219,34 @@ export default function (pi: ExtensionAPI) {
       // picker above, so rebuild the arg list rather than reusing argv.)
       // `search` is Pion's name for the CLI's `browse` verb.
       const cliSub = sub === "search" ? "browse" : sub;
-      const recipe = sub === "install" ? resolveCatalog(CATALOG, subArgs[0] ?? "") : undefined;
+      const catalogHit = resolveCatalog(CATALOG, subArgs[0] ?? "");
+      // Bare names default to npm in Context. Use the same registry as install.
+      if (sub === "search" && catalogHit?.args[0] === "install" && catalogHit.args[1]) subArgs[0] = catalogHit.args[1];
+      const recipe = sub === "install" ? catalogHit : undefined;
       if (recipe && recipe.args[0] !== "install" && subArgs.length > 1) {
         ctx.ui.notify(`${recipe.names[0]} uses a source recipe. Use /context install ${recipe.names[0]} alone or /context add with your own tag.`, "error");
         return;
       }
       const runArgs = recipe ? [...recipe.args, ...subArgs.slice(1)] : [cliSub, ...subArgs];
-      // Source builds can take minutes; announce start, then report the tail.
-      ctx.ui.notify(
-        `context ${runArgs.join(" ")}: running (installs may take a few minutes)…`,
-        "info",
-      );
+      const lookup = ["query", "list", "browse"].includes(cliSub);
+      if (cliSub === "browse") ctx.ui.notify("Searching the docs registry…", "info");
+      if (sub === "install" || sub === "add") ctx.ui.notify(visible(`Running context ${runArgs.join(" ")} (this may take a few minutes)…`), "info");
       await new Promise<void>((resolve) => {
         const child = spawn(CONTEXT_BIN, runArgs, { stdio: ["ignore", "pipe", "pipe"] });
-        let out = "";
-        for (const stream of [child.stdout, child.stderr]) {
-          stream.setEncoding("utf8").on("data", chunk => { out = (out + chunk).slice(-65536); });
-        }
+        // The end of an install log matters. For lookups the best hits come
+        // first, and a warning on stderr must not break the JSON response.
+        let out = "", log = "";
+        const appendLog = (chunk: string) => { log = (log + chunk).slice(-OUTPUT_LIMIT); };
+        child.stderr.setEncoding("utf8").on("data", appendLog);
+        child.stdout.setEncoding("utf8").on("data", lookup ? chunk => {
+          if (out.length <= OUTPUT_LIMIT) out = (out + chunk).slice(0, OUTPUT_LIMIT + 1);
+        } : appendLog);
         child.on("close", (code) => {
           if (child.pid === undefined) return; // The spawn error was already reported.
-          let tail = out.trim().split("\n").slice(-20).join("\n") || "(no output)";
+          let result = out.length > OUTPUT_LIMIT ? out.slice(0, OUTPUT_LIMIT) + "\n[Results truncated]" : out.trim();
+          if (code === 0 && sub === "query") result = queryResults(result);
+          if (code === 0 && sub === "list" && result.startsWith("No packages installed.")) result = NO_DOCS;
+          let summary = [result, log.trim().split("\n").slice(-20).join("\n")].filter(Boolean).join("\n") || "(no output)";
           // A miss on its own is useless — answer the question the user
           // actually asked: is it in the catalog? already installed? and
           // where to look next. (The registry indexes libraries by package
@@ -229,18 +256,17 @@ export default function (pi: ExtensionAPI) {
             (sub === "install" && code !== 0 && !recipe);
           if (missed) {
             const term = (subArgs[0] ?? "").toLowerCase().replace(/^[^/]*\//, "");
-            const catalogHit = resolveCatalog(CATALOG, subArgs[0] ?? "");
             const local = term
               ? installedPackages().filter((p) => p.toLowerCase().includes(term))
               : [];
             if (catalogHit) {
-              tail += `\nIt IS in Pion's catalog: /context install ${catalogHit.names[0]} (${catalogHit.blurb})`;
+              summary += `\nIn Pion's catalog: /context install ${catalogHit.names[0]} (${catalogHit.blurb})`;
             }
             if (local.length > 0) {
-              tail += `\nAlready installed locally: ${local.join(", ")}`;
+              summary += `\nAlready installed locally: ${local.join(", ")}`;
             }
             if (!catalogHit && local.length === 0) {
-              tail +=
+              summary +=
                 "\nNot in Pion's catalog (bare '/context install' lists it), and the registry" +
                 "\nsearch can miss packages that do exist. Check the full index by name:" +
                 `\n  ${REGISTRY_URL}` +
@@ -248,7 +274,7 @@ export default function (pi: ExtensionAPI) {
                 "\nAnything else can be added from a docs repo: Enter on '/context add' shows how.";
             }
           }
-          ctx.ui.notify(tail, code === 0 ? "info" : "error");
+          ctx.ui.notify(visible(summary), code === 0 ? "info" : "error");
           resolve();
         });
         child.on("error", (err) => {

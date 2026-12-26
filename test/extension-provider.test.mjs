@@ -32,6 +32,7 @@ test("provider: a fresh session names the actual fallback and the picker's save 
   assert.equal(notices.length, 1);
   assert.equal(notices[0].level, "warning");
   assert.match(notices[0].text, /old\/org\/q:6.*other\/org\/q:6.*\/model.*Ctrl\+S/s);
+  assert.match(notices[0].text, /default provider was missing from models\.json/);
   assert.match((await diagnostics(cwd, { model: fallback })).fallbackReason, /models.json/);
   writeFileSync(keys, JSON.stringify({ "app.models.save": "ctrl+y" }));
   const { Agent } = await import("@earendil-works/pi-agent-core");
@@ -84,6 +85,7 @@ test("provider registers discovered models, fallback windows and explicit limits
       { id: "small-output", max_output_tokens: 8192 },
       { id: "large-output", max_completion_tokens: 500000 },
     ] }));
+    else if (url === "/api/v0/models") res.end(JSON.stringify({ data: [{ id: "large-output", loaded_context_length: 65536 }] }));
     else if (url === "/bare/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
     else { res.writeHead(404); res.end("{}"); } // No optional LM Studio metadata.
   });
@@ -102,6 +104,7 @@ test("provider registers discovered models, fallback windows and explicit limits
   // Pi fits each reply into the remaining window. Keep the configured ceiling.
   assert.equal(discovered.maxTokens, 250000);
   assert.equal(model("stub", "large-output")?.maxTokens, 250000);
+  assert.equal(model("stub", "large-output")?.contextWindow, 65536);
   assert.equal(model("stub", "small-output")?.maxTokens, 8192);
   assert.equal(model("capped", "small-output")?.maxTokens, 100000, "an explicit setting overrides discovery");
   assert.equal(model("bare", "nameless/model")?.maxTokens, 250000);
@@ -155,6 +158,8 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     };
     save('unauthorized', 'org/old');
     await sessionStart(provider, ctx.ui, ctx);
+    assert.match(output, /Using available\/model.*authentication rejected \(HTTP 401\)/s);
+    assert.doesNotMatch(output, /RESPONSE_SECRET/);
     assert.match((await report()).fallbackReason, /authentication rejected \(HTTP 401\)/);
     save('available', 'org/old');
     assert.match((await report()).selectionReason, /saved default changed/);

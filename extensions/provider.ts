@@ -67,7 +67,7 @@ export default async function (pi: ExtensionAPI) {
     const hint = key
       ? `Open /model, highlight a model and press ${shown(key)} to save it as the default.`
       : "Set defaultProvider and defaultModel in your Pion settings.json.";
-    const warning = `Default model ${saved} is unavailable. ${fallback}\n${hint}`;
+    const warning = `Default model ${saved} is unavailable. ${fallback}\n${choice.reason}\n${hint}`;
     if (ctx.hasUI) ctx.ui.notify(warning, "warning");
     else console.error(`Warning: ${warning}`);
   });

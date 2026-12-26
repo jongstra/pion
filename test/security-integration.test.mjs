@@ -241,9 +241,11 @@ test('registered ls marks directories and both entry and byte truncation', async
   try {
     symlinkSync(join(dir, 'b-file'), deny);
     assert.equal(await list(500), 'a-folder/');
+    assert.equal(await list(1), 'a-folder/', 'a denied last entry does not trigger a truncation notice');
     rmSync(deny);
     symlinkSync(join(dir, 'a-folder'), deny);
     assert.equal(await list(500), 'b-file');
+    assert.equal(await list(1), 'b-file', 'a denied first entry does not count towards the limit');
   } finally { rmSync(deny, { force: true }); writeFileSync(policy, prior); }
   assert.match(await list(1), /^a-folder\/\n\[Pion: listing truncated/);
   for (let i = 0; i < 280; i++) writeFileSync(join(dir, 'é'.repeat(100) + i), '');

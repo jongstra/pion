@@ -247,19 +247,26 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
   assert.equal(typeof wrapped.applyCompletion, "function", "delegation intact");
 });
 
-test('/context forwards registry arguments and refuses unsupported source options before spawning', async () => {
-  const root = join(agentDir, 'context-fixture');
+async function contextFixture() {
+  const root = mkdtempSync(join(agentDir, 'context-fixture-'));
   for (const dir of ['extensions', 'lib', 'templates', 'node_modules/.bin']) mkdirSync(join(root, dir), { recursive: true });
-  for (const file of ['extensions/context.ts', 'lib/arguments.mjs', 'lib/context-catalog.mjs', 'templates/context-catalog.txt']) {
+  for (const file of ['extensions/context.ts', 'lib/arguments.mjs', 'lib/display.mjs', 'lib/context-catalog.mjs', 'templates/context-catalog.txt']) {
     copyFileSync(join(PKG_ROOT, file), join(root, file));
   }
   const bin = join(root, 'node_modules/.bin/context');
-  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$0.log"\n', { mode: 0o700 });
+  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.log"\ncat "$0.out"\ncat "$0.err" >&2\n', { mode: 0o700 });
+  writeFileSync(bin + '.out', '');
+  writeFileSync(bin + '.err', '');
   const loaded = await discoverAndLoadExtensions([join(root, 'extensions/context.ts')], cwd, agentDir);
   assert.deepEqual(loaded.errors, []);
   const { handler } = loaded.extensions[0].commands.get('context');
   const output = [];
   const ctx = { ui: { notify: text => output.push(text) } };
+  return { handler, bin, output, ctx };
+}
+
+test('/context forwards registry arguments and refuses unsupported source options before spawning', async () => {
+  const { handler, bin, output, ctx } = await contextFixture();
   await handler('install python 3.11', ctx);
   assert.match(output.at(-1), /source recipe/);
   await handler('install py --server staging', ctx);
@@ -267,6 +274,70 @@ test('/context forwards registry arguments and refuses unsupported source option
   assert.equal(existsSync(bin + '.log'), false);
   await handler('install react 18.2.0 --server staging', ctx);
   assert.equal(readFileSync(bin + '.log', 'utf8'), 'install\nnpm/react\n18.2.0\n--server\nstaging\n');
+  for (const [name, id] of [['fastapi', 'pip/fastapi'], ['nextjs', 'npm/next'], ['npm/fastapi', 'npm/fastapi'], ['python', 'python']]) {
+    await handler(`search ${name} --server staging`, ctx);
+    assert.equal(readFileSync(bin + '.log', 'utf8'), `browse\n${id}\n--server\nstaging\n`);
+  }
+});
+
+test('/context query keeps the best matches and sends a multiword topic as one argument', async () => {
+  const { handler, bin, output, ctx } = await contextFixture();
+  const results = Array.from({ length: 6 }, (_, i) => ({
+    title: 'Topic ' + i, source: i + '.md', content: 'First line\nSecond line\x1b[2J',
+  }));
+  writeFileSync(bin + '.out', JSON.stringify({ library: 'guide@1', results }, null, 2));
+  writeFileSync(bin + '.err', 'A separate warning\n');
+  for (const topic of ['asyncio task groups', "'asyncio task groups'"]) {
+    await handler('query guide@1 ' + topic, ctx);
+    assert.equal(readFileSync(bin + '.log', 'utf8'), 'query\nguide@1\nasyncio task groups\n');
+    assert.match(output.at(-1), /^guide@1\n\n1\. Topic 0 · 0\.md\nFirst line\nSecond line.*6\. Topic 5.*A separate warning$/s);
+    assert.doesNotMatch(output.at(-1), /\x1b/);
+  }
+  writeFileSync(bin + '.err', '');
+  writeFileSync(bin + '.out', JSON.stringify({ results: [], message: 'No matches.' }));
+  await handler('query guide@1 unknown', ctx);
+  assert.equal(output.at(-1), 'No matches.');
+  writeFileSync(bin + '.out', 'Plain output');
+  await handler('query guide@1 unknown', ctx);
+  assert.equal(output.at(-1), 'Plain output');
+  await handler('query guide@1 -- --flags', ctx);
+  assert.equal(readFileSync(bin + '.log', 'utf8'), 'query\nguide@1\n--\n--flags\n');
+});
+
+test('/context keeps long listings in order and bounds oversized results and install logs', async () => {
+  const { handler, bin, output, ctx } = await contextFixture();
+  const many = Array.from({ length: 30 }, (_, i) => 'package ' + i).join('\n');
+  writeFileSync(bin + '.out', many);
+  for (const command of ['list', 'search fastapi']) {
+    await handler(command, ctx);
+    assert.equal(output.at(-1), many);
+  }
+  await handler('install react', ctx);
+  assert.equal(output.at(-1), many.split('\n').slice(-20).join('\n'));
+  writeFileSync(bin + '.out', 'first' + 'x'.repeat(70000) + 'last');
+  await handler('list', ctx);
+  assert.match(output.at(-1), /^firstx+\n\[Results truncated\]$/);
+  assert.ok(output.at(-1).length < 66000);
+});
+
+test('/context shows a next step instead of opening a picker with no packages', async () => {
+  const { handler, bin, output, ctx } = await contextFixture();
+  const home = process.env.HOME;
+  process.env.HOME = mkdtempSync(join(agentDir, 'empty-docs-'));
+  try {
+    writeFileSync(bin + '.out', 'No packages installed.\nRun: context add <package.db>');
+    for (const command of ['query', 'remove', 'list']) {
+      await handler(command, ctx);
+      assert.match(output.at(-1), /No offline docs installed.*\/context install/);
+    }
+    const packages = join(process.env.HOME, '.context/packages');
+    mkdirSync(packages, { recursive: true });
+    writeFileSync(join(packages, 'guide@1.db'), '');
+    ctx.ui.select = (_, items) => items[0];
+    ctx.ui.input = () => 'task groups';
+    await handler('query', ctx);
+    assert.equal(readFileSync(bin + '.log', 'utf8'), 'query\nguide@1\ntask groups\n');
+  } finally { process.env.HOME = home; }
 });
 
 test("/context completions: subcommand menu and package stages stay non-blocking shapes", async () => {
@@ -295,6 +366,7 @@ test("/context completions: subcommand menu and package stages stay non-blocking
     assert.ok(labels.includes("python") && labels.includes("react") && !labels.includes("node"));
     assert.deepEqual((await cmd.getArgumentCompletions("remove ")).map(item => item.label).sort(),
       ["node/docs@main", "python/docs@old"]);
+    assert.deepEqual(await cmd.getArgumentCompletions("query node/docs@main task"), []);
     await cmd.handler("install", { ui: {
       select: (_, items) => { assert.deepEqual(items.map(item => item.split(" · ")[0]), labels); },
       notify() {},

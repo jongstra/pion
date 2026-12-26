@@ -12,6 +12,13 @@
   checks the requested path. You can quit at the API key prompt with `q`.
 - **Long chats.** Pion now scans the conversation for rejected tool calls
   without copying the rest of the chat at every assistant reply.
+- **Large folders.** The `ls` tool stops checking names once it knows the
+  list is full and another visible entry exists.
+- **Offline docs.** `/context query` accepts topics without quotes and shows
+  the best matches first, with titles and sources. `/context search` uses
+  the catalog's registry for libraries such as FastAPI.
+- **Model startup.** Pion explains why it switched models. If the server
+  returns an error or no models, Pion stops waiting for optional metadata.
 
 ## 0.5.2 (December 2026)
 

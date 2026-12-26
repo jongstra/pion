@@ -644,8 +644,8 @@ Open `/model` in Pion and highlight a model. **Enter** selects it for this
 session. **Ctrl+S** selects it and saves it for future sessions. The picker
 shows your shortcut if you changed it.
 
-If a new session can't use your default, Pion names the default and the
-model it selected instead. Your saved choice stays in place. In print mode
+If a new session can't use your default, Pion explains why and names the
+model it selected. Your saved choice stays in place. In print mode
 the warning goes to standard error so it stays out of the reply. Use
 `/doctor` to check which endpoints responded.
 
@@ -1441,17 +1441,22 @@ know has changed.
   commands, so they run outside the agent's sandbox with your normal network
   access; the agent itself can only read. Tab completes: on `/context` it
   shows the subcommands, on a subcommand the packages
-  (`/context install typescript` is three Tabs). Enter on a bare subcommand
-  opens a picker.
+  (`/context install typescript` is three Tabs). Press Enter on
+  `/context install` to choose a collection. Once you have docs,
+  `/context query` and `/context remove` offer a picker too.
 - **Outside Pion: `pion-context`**, installed next to `pion`.
 
 Everyday use:
 
     /context list                                     # what's installed
-    /context query python/docs@main 'asyncio task groups'
+    /context query python/docs@main asyncio task groups
     /context query pip/pandas@main 'dataframe groupby'
 
-Query with the exact `name@version` that `list` prints. Versions are real:
+Use the `name@version` from `/context list`. In a chat, quotes around a
+multiword topic are optional. Pion shows the best matches first, with
+their section titles and source paths. In a terminal, use quotes for a
+multiword topic, as in `pion-context query python/docs@main 'asyncio task groups'`.
+
 `install <package> [version]` pins one, so a library whose API changed
 between major versions can be installed at the version your project uses.
 Without a version you get the latest the registry has.
@@ -1478,7 +1483,10 @@ Three routes, the easiest first.
        /context install pip/fastapi
        /context install react 18.2.0 --server staging
 
-   Registry aliases accept a version and a configured server name.
+   Search and install use the same registry for catalog libraries.
+   For example, `fastapi` resolves to `pip/fastapi`. An explicit registry
+   such as `npm/next` takes precedence. Registry installs accept a version
+   and a configured server name.
    Source recipes such as `python` have their own tag. To change it,
    use `/context add` with the source repository and your tag.
 
