@@ -159,7 +159,7 @@ test('a linked Pi entry stops trimming before the swap, leaving the previous run
   writeFileSync(join(f.home, 'standalone.js'), 'keep');
   writeFileSync(join(f.dir, 'stubs/npm'), `
 cd node_modules/@earendil-works/pi-coding-agent
-printf '{"version":"1.11.0"}' > package.json
+printf '{"version":"1.12.0"}' > package.json
 mkdir -p dist/bundle/chunks
 touch dist/bundle/chunks/one.js dist/bundle/cli.js dist/bundle/cli-runtime.js dist/bundle/rpc-entry.js dist/index.js dist/rpc-entry.js
 ln -s "$HOME/standalone.js" dist/bundle/index.js

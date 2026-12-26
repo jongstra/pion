@@ -31,7 +31,7 @@ Pion installs Pi from the @earendil-works packages. Their MIT license
 and copyright notice are in lib/pi.LICENSE. Pion changes Pi's interactive
 resume hint to reopen the saved session through the Pion launcher.
 The installer redirects Pi's bundled entry points to its modular build.
-https://github.com/earendil-works/pi/tree/v1.11.0
+https://github.com/earendil-works/pi/tree/v1.12.0
 
 Pion redirects the generic @google/genai entry points to the SDK's
 corresponding Node builds. The package includes its Apache-2.0 license.

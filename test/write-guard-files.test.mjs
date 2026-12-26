@@ -8,10 +8,34 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRealFile } from '../lib/paths.mjs';
+import { onDisk, present, readRealFile, resolveToolPath } from '../lib/paths.mjs';
 
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pion-write-guard-')));
 after(() => rmSync(cwd, { recursive: true, force: true }));
+
+test('a missing suffix follows the current parent, including a link that later becomes valid', () => {
+  const link = join(cwd, 'alias'), target = join(cwd, 'parent');
+  const file = join(link, 'new/file.txt');
+  assert.equal(present(link), false);
+  assert.equal(resolveToolPath(file, cwd), file);
+  symlinkSync('parent', link);
+  assert.equal(present(link), true);
+  assert.throws(() => resolveToolPath(file, cwd), /Dangling symlink/);
+  mkdirSync(target);
+  assert.equal(resolveToolPath(file, cwd), join(target, 'new/file.txt'));
+  assert.equal(onDisk(file), join(realpathSync.native(target), 'new/file.txt'));
+  writeFileSync(join(target, 'new'), 'ordinary file');
+  assert.throws(() => resolveToolPath(file, cwd), { code: 'ENOTDIR' });
+  assert.equal(present(file), false);
+});
+
+test('a symlink loop is present and cannot be resolved as a missing folder', () => {
+  const link = join(cwd, 'loop');
+  symlinkSync('loop', link);
+  assert.equal(present(join(link, 'child')), true);
+  assert.throws(() => resolveToolPath(join(link, 'child'), cwd), { code: 'ELOOP' });
+});
+
 const { default: guard } = await import('../extensions/write-guard.ts');
 /** The guard as a new process has it: it keeps nothing.
  * @returns {Record<string, (event: any, ctx: any) => Promise<any>>} */

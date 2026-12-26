@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkExtensionManifest } from '../lib/extension-check.mjs';
-import { FORWARD_LISTED, GUARDED_TOOLS, SANDBOXED_TOOLS } from '../lib/guard.mjs';
+import { GUARDED_TOOLS, SANDBOXED_TOOLS } from '../lib/guard.mjs';
 checkExtensionManifest();
 const root = fileURLToPath(new URL('../', import.meta.url));
 const fixture = mkdtempSync(join(tmpdir(), 'pion-smoke-'));
@@ -17,8 +17,7 @@ try {
   const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
   const loaded = await discoverAndLoadExtensions([root], fixture, fixture);
   if (loaded.errors.length) throw new Error(loaded.errors.map(e => `${e.path}: ${e.error}`).join('\n'));
-  const required = [...GUARDED_TOOLS, ...SANDBOXED_TOOLS].filter(name => !FORWARD_LISTED.includes(name));
-  for (const name of [...required, 'web_search', 'web_fetch', 'subagent']) {
+  for (const name of [...GUARDED_TOOLS, ...SANDBOXED_TOOLS, 'web_search', 'web_fetch', 'subagent']) {
     if (!loaded.extensions.some(e => e.tools.has(name))) throw new Error(`Missing Pion tool: ${name}`);
   }
   console.log('Pion runtime: extensions and tool registrations verified');

@@ -1,5 +1,18 @@
 # What changed
 
+## 0.6.1 (December 2026)
+
+- File checks spend less time resolving paths that do not exist. Pion
+  still resolves links and checks permissions on every decision.
+- For a server without the LM Studio API, set `"lmStudioMetadata": false`
+  beside its `baseUrl` in [models.json](docs/reference.md#endpoints-modelsjson).
+  Pion skips the optional metadata request and keeps the full timeout for
+  the primary model list. Existing configurations work as before.
+- Updated Pi to 1.12.0, minimatch to 11.0.27 and lru-cache to 11.6.8.
+  Pi now includes the semver fix Pion previously applied through an override.
+- Review mode and read-only subagents share their inspection tool list.
+  CI now tests the upgrade from 0.6.0 and the installed runtime on Node 26.
+
 ## 0.6.0 (December 2026)
 
 **Upgrading from 0.5.x.** Pion no longer bundles Context. If you used

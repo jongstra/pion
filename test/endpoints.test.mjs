@@ -80,6 +80,15 @@ test("loadEndpoints passes through numeric contextWindow/maxTokens overrides onl
   ]);
 });
 
+test("only a literal false opts a provider out of LM Studio metadata", () => {
+  const d = dir();
+  const values = [false, true, "false", 0, null, undefined];
+  writeFileSync(join(d, "models.json"), JSON.stringify({ providers: Object.fromEntries(values.map((lmStudioMetadata, i) =>
+    [`test${i}`, { baseUrl: "http://h/v1", lmStudioMetadata }])) }));
+  assert.deepEqual(loadEndpoints(d).map(e => e.lmStudioMetadata),
+    [false, undefined, undefined, undefined, undefined, undefined]);
+});
+
 test("provider discovery timeouts can only shorten the three-second startup wait", () => {
   const d = dir();
   const values = [1, 500, 3000, 0, -1, 1.5, 3001, "1000"];

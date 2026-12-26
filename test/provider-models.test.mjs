@@ -106,6 +106,8 @@ test("discovery probes LM Studio aliases but skips the native API on known non-L
   for (const id of ["lmstudio", "other", "omlx-alias", "omlx"]) {
     assert.deepEqual((await discoverModels({ id, baseUrl })).models, [{ id: "m", maxTokens: 512, contextWindow: 4096 }]);
     assert.deepEqual(requests.splice(0), [primary, native]);
+    assert.deepEqual((await discoverModels({ id, baseUrl, lmStudioMetadata: false })).models, [{ id: "m", maxTokens: 512 }]);
+    assert.deepEqual(requests.splice(0), [primary], "an explicit opt-out wins even for PION_LMS_PROVIDER");
   }
 });
 

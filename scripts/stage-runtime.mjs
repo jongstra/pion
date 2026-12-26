@@ -47,7 +47,7 @@ if (chunks.length) {
   const required = [pi + '/package.json', bundle + '/cli.js',
     ...entries.flatMap(([from, to]) => [bundle + '/' + from, dist + '/' + to])];
   if (!required.every(file => files.has(file)) ||
-      JSON.parse(readFileSync(join(modules, pi, 'package.json'), 'utf8')).version !== '1.11.0') {
+      JSON.parse(readFileSync(join(modules, pi, 'package.json'), 'utf8')).version !== '1.12.0') {
     throw new Error('Review the pinned Pi entry points before trimming the bundle.');
   }
   for (const [from, to] of entries) {

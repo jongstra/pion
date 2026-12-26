@@ -581,7 +581,7 @@ Pion asks `<baseUrl>/models` at start and uses what the server offers.
 {
   "providers": {
     "unsloth": { "baseUrl": "http://localhost:8888/v1" },
-    "your_endpoint": { "baseUrl": "https://your-endpoint.internal/v1" }
+    "your_endpoint": { "baseUrl": "https://your-endpoint.internal/v1", "lmStudioMetadata": false }
   }
 }
 ```
@@ -596,6 +596,12 @@ Pion asks `<baseUrl>/models` at start and uses what the server offers.
   To shorten the wait for a secondary server, put `"discoveryTimeoutMs": 500`
   next to its `baseUrl` (1 to 3000 milliseconds). A late model list leaves
   that provider unavailable until restart. This only affects startup.
+- If a provider has no LM Studio API, set `"lmStudioMetadata": false` on
+  that provider to skip the extra `/api/v0/models` request during discovery.
+  The primary model list keeps its configured timeout. Omit the setting for
+  LM Studio so Pion can discover model types and limits missing from that
+  list. `pion setup` still checks the identity of built-in servers without
+  a key before offering to connect.
 - With LM Studio's `lms` command installed, Pion starts the server on the
   `lmstudio` provider's port if its host is `localhost` or `127.0.0.1`.
   If you renamed that provider, set `PION_LMS_PROVIDER` to its new name.
@@ -611,9 +617,10 @@ plain `pi` for that.
 **Context window and output limit.** Pion takes the context window from the
 model list when the server reports one in `context_length`, `context_window`
 or `max_model_len`. For `/v1` addresses Pion also checks LM Studio's
-`/api/v0/models` for missing limits. It skips that request for providers
-named `omlx` or `unsloth` unless you identify one as LM Studio with
-`PION_LMS_PROVIDER`. A model that reports nothing gets 32k, Pion's own guess rather
+`/api/v0/models` for missing limits. By default it skips that request for
+providers named `omlx` or `unsloth` unless you identify one as LM Studio
+with `PION_LMS_PROVIDER`. An explicit `"lmStudioMetadata": false` wins
+even then. A model that reports nothing gets 32k, Pion's own guess rather
 than the server's: it has to leave pi room to work, not just to load, and at 8k
 pi asked for a one-token reply and compacted every turn with no error shown.
 
@@ -1832,7 +1839,7 @@ lists the main components and their upstream licenses.
 
 | Component                                                                                                        | Version | What it does in Pion                                                                                                   | License    |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.11.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
+| [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.12.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.84  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
 
 Pion also uses [minimatch](https://github.com/isaacs/minimatch) (BlueOak-1.0.0)

@@ -128,6 +128,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `platform` option or a fixture that works on both systems.
 - `npm run adversarial` runs the OS sandbox, tool and launcher checks.
   Use a real host. A nested sandbox may prevent the OS sandbox from starting.
+- `node --import ./test/isolate-home.mjs test/upgrade.mjs` installs the
+  previous release and then this checkout into a disposable home. It needs
+  the previous commit in Git history, npm access or a populated cache,
+  and this checkout's dependencies for the installed entry point checks.
 - `npm run --silent bench` runs the launcher against a scripted loopback
   server in a temporary project. It checks a ranged read, a search, an edit,
   two commands that print the same log and a failed command. Compare with
@@ -220,9 +224,13 @@ startup failure fails the check.
 - **Linux** runs in [GitHub Actions](../.github/workflows/ci.yml) on Node
   22.19.0 and 24. Each job tests a clean install, then repeats the sandbox,
   tool and launcher checks with production dependencies. An isolated home
-  also exercises a real install, upgrade and uninstall. Ubuntu restricts
+  also exercises a real install, reinstall and uninstall. Ubuntu restricts
   user namespaces, so CI loads an AppArmor profile for `/usr/bin/bwrap` on
   the disposable runner. npm and all checks run as the ordinary runner user.
+- **Node 26** runs [the upgrade check](../test/upgrade.mjs) on Linux.
+  It verifies the launcher's version, installed entry points and preservation
+  of settings, credentials, instructions, sessions and grants. When preparing
+  a release, pin the previous release commit and check its version.
 - **macOS** is run by hand.
 - The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
   registered tools and also covers project shell settings, inherited
@@ -550,10 +558,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
 - **Dependency overrides** belong to specific upstream pins. Review each
   on upgrade and remove it when upstream ships a compatible fix.
   Pion and pi must use the same minimatch for model selection and
-  authorization. Pi's 11.0.13 resolves to Pion's 11.0.21 via `$minimatch`.
+  authorization. Pi's 11.0.13 resolves to Pion's 11.0.27 via `$minimatch`.
   Remove the override when both pins match and verify the shared copy.
-  The override for pi's semver 7.8.5 fixes
-  [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
   The sandbox runtime declares Zod 3 but imports only [`zod/v3`](https://zod.dev/library-authors).
   An override scoped to 0.0.84 lets the SDKs share Zod 4.6.7 and keeps the
   runtime on that compatibility API. The [collection size fix](https://github.com/colinhacks/zod/pull/6652)
@@ -568,8 +574,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   - `test/tool-coverage.test.mjs`: every built-in tool pi ships must have a
     Pion verdict (`GUARDED_TOOLS` / `SANDBOXED_TOOLS` / `EXCLUDED_TOOLS` in
     `lib/guard.mjs`). A pi bump that adds a tool fails here instead of
-    silently leaving it unguarded. `FORWARD_LISTED` holds names added ahead
-    of a known bump and retires itself when the pin catches up.
+    silently leaving it unguarded. The three lists together must match
+    Pi's actual tool names exactly once each.
   - `test/pin-invariants.test.mjs` checks the engine pin and helper behavior.
   - `test/sandbox-acceptance.mjs` drives the actual registered tools against
     fake secrets on the real OS sandbox. Engine-only drills are not sufficient.
@@ -905,6 +911,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
 
 ### Model requests and sandbox startup
 
+- Per-provider `lmStudioMetadata: false` suppresses the optional LM Studio
+  request during model discovery, including in setup. It takes precedence
+  over `PION_LMS_PROVIDER`. Keep setup's separate unauthenticated server
+  identification step before asking for a key.
 - The mandatory `lib/runtime.mjs` preload filters the pinned ModelRuntime and
   wraps prepareRequest before and after authentication composition. Both
   stream entry points must use this method. Pi swallows request-hook errors;

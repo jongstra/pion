@@ -388,6 +388,16 @@ test("another address gets a name of its own, or the one it already has", { skip
   assert.deepEqual(loadEndpoints(dir).map(({ id }) => id), ["office", "work"]);
 });
 
+test("setup respects a custom provider's metadata opt-out and keeps it on save", { skip }, async t => {
+  const { baseUrl, seen } = await modelServer(t, { models: [{ id: "m" }] });
+  const dir = agentFolder();
+  const providers = { office: { baseUrl, lmStudioMetadata: false } };
+  writeFileSync(join(dir, "models.json"), JSON.stringify({ providers }));
+  await setup({ agentDir: dir, templates, io: script(["1", baseUrl, "1"]).io, machine: MAC, servers: [] });
+  assert.deepEqual(seen.map(call => call.url), ["/v1/models", "/v1/chat/completions"]);
+  assert.deepEqual(json(dir, "models.json").providers, providers);
+});
+
 test("without a terminal the installer's offer is silent, and pion setup says what to do", () => {
   const run = (/** @type {string[]} */ ...args) => spawnSync(process.execPath, [join(root, "bin/setup.mjs"), ...args], { encoding: "utf8", input: "", timeout: 30000 });
   const offer = run("--offer");

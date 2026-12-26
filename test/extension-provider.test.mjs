@@ -139,6 +139,7 @@ test("provider registers discovered models, fallback windows and explicit limits
   const baseUrl = base + "/v1";
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
     stub: { baseUrl }, capped: { baseUrl, maxTokens: 100000 }, bare: { baseUrl: base + "/bare/v1" },
+    custom: { baseUrl, lmStudioMetadata: false },
     omlx: { baseUrl: base + "/known/v1" }, unsloth: { baseUrl: base + "/known/v1" },
   } }));
   writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
@@ -153,6 +154,9 @@ test("provider registers discovered models, fallback windows and explicit limits
   assert.equal(discovered.maxTokens, 250000);
   assert.equal(model("stub", "large-output")?.maxTokens, 250000);
   assert.equal(model("stub", "large-output")?.contextWindow, 65536);
+  assert.equal(model("custom", "large-output")?.contextWindow, DEFAULT_CONTEXT_WINDOW);
+  assert.equal(model("custom", "test/model-a")?.contextWindow, 4242);
+  assert.equal(requests.filter(url => url === "/api/v0/models").length, 2, "only stub and capped ask for metadata");
   assert.equal(model("stub", "small-output")?.maxTokens, 8192);
   assert.equal(model("capped", "small-output")?.maxTokens, 100000, "an explicit setting overrides discovery");
   assert.equal(model("bare", "nameless/model")?.maxTokens, 250000);

@@ -3,6 +3,7 @@ import { isContextOverflow, isRetryableAssistantError, retryDelayMs, type Messag
 import { getAgentDir, type ExtensionAPI, type ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { DEFAULT_SUBAGENTS, MAX_SUBAGENTS, loadEndpoints, saveMaxSubagents } from '../lib/endpoints.mjs';
+import { REVIEW_TOOLS } from '../lib/guard.mjs';
 import { projectInstructions } from '../lib/project-instructions.mjs';
 import { selectedModel } from '../lib/provider-models.mjs';
 import { providerState, type Subagents } from '../lib/provider-state.mjs';
@@ -11,8 +12,7 @@ import { requireSandbox } from '../lib/sandbox-state.mjs';
 import { isOutOfMemory, providerOptions, retryPolicy, subagentHistory, workerSlots } from '../lib/subagent.mjs';
 import { maxCalls, maxTurns, runWorker, type Report } from './subagent-worker.ts';
 
-const read = ['read', 'grep', 'find', 'ls'];
-const work = [...read, 'edit', 'write', 'bash'];
+const work = [...REVIEW_TOOLS, 'edit', 'write', 'bash'];
 // Reports share the parent's context, so a larger batch gets shorter ones.
 const minTasks = 8, maxReportChars = 16000, maxBatchChars = 48000, minReportChars = 500;
 const text = (text: string) => ({ type: 'text' as const, text });
@@ -149,7 +149,7 @@ export default function (pi: ExtensionAPI) {
       const editing = mode === 'work';
       const server: Subagents = servers.get(model.provider) ?? { most: DEFAULT_SUBAGENTS, source: 'default' };
       const slots = workerSlots(editing ? 1 : server.lowered ?? server.most);
-      const active = pi.getActiveTools(), allowed = editing ? work : read;
+      const active = pi.getActiveTools(), allowed = editing ? work : REVIEW_TOOLS;
       const tools = ctx.tools.filter(t => active.includes(t.name) && allowed.includes(t.name))
         .map(({ name, description, parameters }) => ({ name, description, parameters }));
       const toolNames = tools.map(t => t.name), registered = pi.getAllTools().map(t => t.name);
