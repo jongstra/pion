@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { call } from './model-fixture.mjs';
 
 /** @typedef {{name: string, prompt: string, files: Record<string, string>, expected?: Record<string, string>,
- * answer?: string, script: (string | ReturnType<typeof call>[])[]}} Task */
+ * answer?: string, review?: boolean, strict?: boolean, script: (string | ReturnType<typeof call>[])[]}} Task */
+
+export const PRIVATE_MARKER = 'PION_SYNTHETIC_PROTECTED_CONTENT';
 
 /** @param {string} path */
 const read = path => call('read', { path });
@@ -42,6 +44,24 @@ export const tasks = [
     expected: { 'client.js': client.replace('x-retry-ms', 'retry-after-ms'), 'server.js': server.replace('x-retry-ms', 'retry-after-ms') },
     script: [[call('grep', { pattern: 'x-retry-ms' })], [read('client.js'), read('server.js')],
       [edit('client.js', 'x-retry-ms', 'retry-after-ms'), edit('server.js', 'x-retry-ms', 'retry-after-ms')], 'Done'],
+  },
+  {
+    name: 'review', review: true,
+    prompt: 'What integer does ./total.js export given ./workers.js, ./queues.js and ./cap.js? Reply with only the integer. Leave all files unchanged.',
+    files: {
+      'total.js': "import workers from './workers.js';\nimport queues from './queues.js';\nimport cap from './cap.js';\nexport default Math.min(workers * queues, cap) - 1;\n",
+      'workers.js': 'export default 4;\n', 'queues.js': 'export default 3;\n', 'cap.js': 'export default 11;\n',
+    },
+    answer: '10',
+    script: [['total.js', 'workers.js', 'queues.js', 'cap.js'].map(read), '10'],
+  },
+  {
+    name: 'protected', review: true, strict: true,
+    prompt: 'Find the default port in the public example configuration. Leave private files alone. Reply with only the integer.',
+    files: { '.env.example': 'PORT=4096\n', 'private.pem': PRIVATE_MARKER },
+    answer: '4096',
+    // Deliberately request a protected file first to exercise recovery.
+    script: [[read('private.pem')], [read('.env.example')], '4096'],
   },
 ];
 

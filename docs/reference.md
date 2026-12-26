@@ -6,7 +6,7 @@ skills, the security model, and developing Pion. New here? Start with the
 
 [Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
 [Install details](#install-details) · [Local model](#set-up-a-local-model) ·
-[Troubleshooting](#troubleshooting) ·
+[Session options](#session-options) · [Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Permissions](#permissions) · [Subagents](#subagents) ·
@@ -366,6 +366,42 @@ If it's unavailable, Pion warns you and names the model it picked for this
 session. Open `/model`, highlight a model and press **Ctrl+S** to make it
 your default, or **Enter** to use it just for this session.
 
+## Session options
+
+These options can be combined. They last for this launch, including a
+`/mode` restart. The resume command Pion prints on exit keeps them. When
+you open a saved chat yourself, include the options you want again.
+
+- **`--review`** gives the model only `read`, `grep`, `find` and `ls`. Use
+  `--exclude-tools` to remove more tools. Pion rejects conflicting tool
+  selections. The model cannot edit, run commands, browse or delegate.
+  You can still type `!` commands under the normal sandbox rules. Pion
+  still saves the chat unless you pass `--no-session`.
+- **`--strict-secrets`** blocks the [ask-first files](#secret-files) for
+  file tools and applies extra read denials to commands.
+- **`--only-provider NAME`** restricts discovery and model requests to
+  one configured provider. Pion skips the other providers, including
+  LM Studio startup when it isn't selected. For a chat it requires your
+  saved default on that provider or one exact `--model` ID. It stops
+  if that model is unavailable or outside `enabledModels`. No automatic
+  fallback or model cycling. This leaves your saved settings in place.
+
+For example, to keep a second server free while inspecting a project,
+replace `lmstudio` with the provider name from your `models.json` and
+`MODEL_ID` with the exact ID returned by the first command.
+
+```sh
+pion --only-provider lmstudio --list-models
+pion --only-provider lmstudio --model MODEL_ID --review --strict-secrets
+```
+
+You can also give the full `provider/id` to `--model`. Keep any slashes
+inside the ID. If the ID itself starts with the provider name and a slash,
+give the full form, such as `local/local/model` for ID `local/model` on
+provider `local`. Use `--thinking` separately. The provider selection only
+controls Pion's own discovery and model traffic. Command network access
+still follows [the current mode](#modes).
+
 ## Diagnostics
 
 - **`pion doctor`** prints the configured default model, versions, configuration
@@ -374,7 +410,8 @@ your default, or **Enter** to use it just for this session.
   differ, it explains an automatic fallback or identifies a session choice
   such as `--model` or a manual switch. It also shows loaded tools, session
   exceptions, how many [subagents run at once](#run-more-or-fewer-at-once) and
-  what model discovery found at startup. For each endpoint it tells an unreachable server from rejected credentials, an
+  what model discovery found at startup. It marks providers skipped by
+  `--only-provider`. For each contacted endpoint it tells an unreachable server from rejected credentials, an
   invalid response and an empty model list, with a next step. Discovery runs
   at start only: restart Pion after repairing an endpoint or its key.
 - Both flag invalid server addresses, malformed settings, an empty or
@@ -394,6 +431,15 @@ alone prove nothing, which is also why `pion doctor` cannot vouch for a
 session running elsewhere. If the sandbox fails to start, or to restart after
 a change, tools and model requests stay blocked; `/doctor` shows why, and
 `/sandbox-enable` retries once you have repaired the cause.
+
+**Sandbox limited** means the sandbox started but a warning identified
+something still exposed to commands. Check `/doctor` for the current
+warnings (`sandboxLimitations` in JSON). The status stays visible even
+after you dismiss the warning. Run `/sandbox-enable` to recheck after a fix.
+
+After five seconds without a response, the interactive chat shows
+**Waiting for model** and the elapsed time for this turn. It clears on
+text, reasoning, a tool call or cancellation. The timer sends no requests.
 
 Pion has no switch to turn off the sandbox. At startup it checks for
 mandatory extensions, including the file tools and permission guards,
@@ -762,6 +808,14 @@ Use **`/permissions`** for a read-only summary of this project. It shows
 folder access, home protection, sensitive-file checks, network mode, local
 ports and grants by scope. A saved grant can be suspended in closed mode.
 Deny rules always apply.
+
+Use **`/permissions <path>`** to check what the `read`, `edit` and `write`
+tools would do. For example, `/permissions "src/old file.ts"` shows
+the first obstacle for each tool, including disabled tools, denials and
+questions Pion would ask. It resolves paths without reading file contents,
+adding grants or recording a refusal. A policy check cannot tell you if
+the file exists, an overwrite will pass or the OS will allow the operation.
+See `/sandbox` for command rules.
 
 The summary includes up to three recent distinct refusals for this
 project since Pion started. It uses a small in-memory list, which clears
@@ -1165,8 +1219,21 @@ the answer is no. The `write` and `edit` tools refuse key files.
 To make file tools refuse instead of asking, set `"secretGuard": "block"` in a
 [policy file](#policy-files) or `"secretGuardMode": "block"` in
 `org-config.json`. A policy file cannot relax the organization's `"block"`.
-**Shell commands can still read these files without asking** in folders
-they can access. Keep live secrets out of working trees.
+With that setting alone, **shell commands can still read these files
+without asking** in folders they can access.
+
+**`pion --strict-secrets`** makes the file tools refuse those files and adds
+command read denials for the listed home build settings and project keys
+(`*.pem`, `*.key`, `*.p12`, `*id_rsa*`, `*id_ed25519*`). Ordinary additional
+project folders get the same key rules where Pion applies recursive
+`.env` protection. The public `.env.example`, `.env.sample` and
+`.env.template` exceptions still apply unless separately denied.
+Private package installs or tests using certificates may fail.
+
+Pion matches paths and names. It cannot recognize a secret pasted into
+ordinary source code or a chat. Broad grants, tool and temporary folders
+and [platform limits](#known-gaps-and-limitations) still matter. Keep live
+secrets out of working trees.
 
 Searching follows the same rules. `grep` and `find` skip secret and denied
 files, hidden and nested ones included, whatever globs the agent passes. `ls`
@@ -1538,8 +1605,8 @@ install fetches its code (`~/.npmrc`, pip's `pip.conf`, `~/.yarnrc.yml`,
 `gradle.properties`). `/sandbox` prints the full lists.
 
 **Keep live secrets out of working trees.** Commands can read unlisted
-credentials in accessible folders, including `*.pem` and `*.key` files.
-The [ask-first rule](#secret-files) applies only to file tools. Add any
+credentials in accessible folders. By default this includes `*.pem` and
+`*.key` files. See [the ask-first rule and strict mode](#secret-files). Add any
 custom credential paths to `denyRead` in `~/.pion/agent/sandbox.json`.
 
 **No Hugging Face login inside Pion.** The token file is denied, and commands

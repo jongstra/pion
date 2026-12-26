@@ -141,7 +141,8 @@ test('only the completion chain replaces the editor', () => {
 // decision somewhere else.
 test('one function decides about a file tool call, and one extension calls it', () => {
   // context-files.mjs is no tool call: it asks the same question about what pi loads at start.
-  assert.deepEqual(using(/\bauthorizeFile\(/), ['extensions/guard.ts', 'lib/authorize.mjs', 'lib/context-files.mjs']);
+  // /permissions <path> previews the same verdict without granting anything.
+  assert.deepEqual(using(/\bauthorizeFile\(/), ['extensions/guard.ts', 'lib/authorize.mjs', 'lib/context-files.mjs', 'lib/permission-overview.mjs']);
 });
 
 // The check and the opening of a file are two moments. The second one belongs

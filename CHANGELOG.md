@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Session options.** `--review` limits the agent to inspection tools.
+  `--only-provider NAME` skips unrelated model servers and requires one
+  exact model. `--strict-secrets` adds file and command read denials for
+  build credentials and project keys. The printed resume command keeps
+  these options.
+- **Permissions.** `/permissions <path>` previews read, edit and write
+  decisions. If the sandbox leaves paths exposed, its status stays
+  limited and `/doctor` lists the warnings. Public environment templates
+  now work in macOS project paths containing brackets or question marks.
+- **Tool performance.** File checks reuse resolved rules within a single
+  decision. New chats use a shorter Pi guide and give more specific
+  guidance after a missing file or a refused read. Interactive chats
+  show elapsed time after five seconds waiting for the model.
 - **Smaller installs.** Pion and its vendored Pi command share the modular
   runtime. The installer also trims duplicate sources, type declarations,
   maps, tests and selected assets from dependencies. The checkout keeps them.

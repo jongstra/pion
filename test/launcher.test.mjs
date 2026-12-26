@@ -45,11 +45,11 @@ test("LM Studio only starts for its own loopback endpoint, regardless of provide
   mkdirSync(f.agentHome);
   const log = join(f.repo, 'lms.log');
   writeFileSync(join(f.pkg, 'lms'), '#!/bin/sh\necho "$*" >> "$LMS_LOG"\n', { mode: 0o700 });
-  const starts = (/** @type {Record<string, object>} */ providers, provider = '', enabled = '1') => {
+  const starts = (/** @type {Record<string, object>} */ providers, provider = '', enabled = '1', /** @type {string[]} */ args = []) => {
     writeFileSync(log, '');
     writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers }));
     const result = runLauncher(f, { PATH: f.pkg + ':' + process.env.PATH, LMS_LOG: log,
-      PION_AUTOSTART_LMS: enabled, PION_LMS_PROVIDER: provider });
+      PION_AUTOSTART_LMS: enabled, PION_LMS_PROVIDER: provider }, args);
     assert.equal(result.status, 0, result.stderr);
     return readFileSync(log, 'utf8').trim();
   };
@@ -59,7 +59,52 @@ test("LM Studio only starts for its own loopback endpoint, regardless of provide
   assert.equal(starts({ omlx }), '');
   assert.equal(starts({ omlx, custom: lmstudio }, 'custom'), 'server start --port 4321');
   assert.equal(starts({ lmstudio }, '', '0'), '');
+  assert.equal(starts({ omlx, lmstudio }, '', '1', ['--only-provider', 'omlx', '--model', 'test']), '');
+  assert.equal(starts({ omlx, lmstudio }, '', '1', ['--only-provider', 'lmstudio', '--list-models']), 'server start --port 4321');
   assert.equal(starts({ lmstudio: { baseUrl: 'https://models.example/v1' } }), '');
+});
+
+test('review, strict secrets and an exact model survive a mode switch without resending the prompt', () => {
+  const f = fixture();
+  mkdirSync(f.agentHome);
+  const envFile = join(f.repo, 'env.json'), flag = join(f.repo, 'start');
+  writeFileSync(flag, '');
+  writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers: { local: { baseUrl: 'http://localhost:9000/v1' } } }));
+  writeFileSync(join(f.agentHome, 'settings.json'), JSON.stringify({ defaultProvider: 'local', defaultModel: 'org/m' }));
+  const { status, runs, stderr } = runLauncher(f, { PI_STUB_ENV: envFile, PI_STUB_FLAG: flag, PI_STUB_SESSION: 'sid' },
+    ['-p', '--only-provider', 'local', '--review', '--strict-secrets', 'once']);
+  assert.equal(status, 0, stderr);
+  assert.equal(runs.length, 2);
+  assert.match(runs[0], /-p once$/);
+  assert.doesNotMatch(runs[1], /once/);
+  for (const run of runs) {
+    assert.match(run, /--tools read,grep,find,ls/);
+    assert.doesNotMatch(run, /--review|--only-provider|--strict-secrets/);
+  }
+  const env = json(envFile);
+  assert.equal(env.PION_ONLY_PROVIDER, 'local');
+  assert.equal(env.PION_ONLY_MODEL, 'org/m');
+  assert.equal(env.PION_STRICT_SECRETS, '1');
+  assert.equal(env.PION_REVIEW, '1');
+});
+
+test('launcher restrictions respect option values, positional arguments and incompatible flags', () => {
+  const f = fixture();
+  for (const args of [['--only-provider'], ['--only-provider', 'missing', '--model', 'a'],
+    ['--only-provider', 'a', '--provider', 'b'], ['--only-provider', 'a', '--only-provider', 'b'],
+    ['--only-provider', 'a', '--models', 'b'], ['--review', '-t', 'bash'], ['--no-tools', '--review'], ['--review=false']]) {
+    const result = runLauncher(f, {}, args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /ERROR: .*--(review|only-provider)/);
+    assert.deepEqual(result.runs, []);
+  }
+  const envFile = join(f.repo, 'env.json');
+  const args = ['--name', '--review', '--system-prompt', '--strict-secrets', '--', '--only-provider', 'anything', '--review'];
+  const result = runLauncher(f, { PI_STUB_ENV: envFile }, args);
+  assert.ok(result.runs[0].endsWith(args.join(' ')));
+  assert.doesNotMatch(result.runs[0], /--tools/);
+  assert.equal(json(envFile).PION_ONLY_PROVIDER, undefined);
+  assert.equal(json(envFile).PION_STRICT_SECRETS, undefined);
 });
 
 test("pion setup runs with the config home in place and never starts pi", () => {

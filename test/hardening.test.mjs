@@ -184,7 +184,7 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
   mkdirSync(agent);
   writeFileSync(join(agent, 'models.json'), '{"providers":{"test":{"baseUrl":"http://127.0.0.1:1/v1"}}}');
   writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["test/**"]}');
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const quit = (/** @type {Record<string, string>} */ options = {}) => spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { SessionManager } from './node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js';
     import { InteractiveMode, formatResumeCommand } from './node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js';
@@ -195,7 +195,7 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
     assert.equal(formatResumeCommand(SessionManager.inMemory(process.cwd())), undefined);
     assert.match(formatResumeCommand(saved), /^pi /);
     const path = process.argv[1];
-    process.argv[1] = process.argv[2];
+    process.argv.splice(1, 2, process.argv[2], '--api-key', 'hidden', '--exclude-tools', 'powershell,grep');
     await import('./lib/runtime.mjs');
     const unsafe = SessionManager.open(path + '\\nline.jsonl');
     unsafe.appendMessage({ role: 'user', content: 'hello', timestamp: Date.now() });
@@ -204,9 +204,16 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
       sessionManager: saved, stop() {}, themeController: { disableAutoSync() {} },
       ui: { terminal: { drainInput() {} } }, runtimeHost: { dispose() {} },
     });
-  `, file, PI_CLI], { cwd: root, env: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  `, file, PI_CLI], { cwd: root, env: { ...process.env, ...options, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  const result = quit();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim().split('\n').at(-1), "pion --session '" + file.replaceAll("'", "'\\''") + "'");
+  const session = " --session '" + file.replaceAll("'", "'\\''") + "'";
+  assert.equal(result.stdout.trim().split('\n').at(-1), "pion" + session);
+  const limited = quit({ PION_REVIEW: '1', PION_STRICT_SECRETS: '1', PION_ONLY_PROVIDER: 'test', PION_ONLY_MODEL: 'group/a b' });
+  assert.equal(limited.status, 0, limited.stderr);
+  assert.equal(limited.stdout.trim().split('\n').at(-1),
+    "pion --review --exclude-tools grep --strict-secrets --only-provider test --model 'test/group/a b'" + session);
+  assert.doesNotMatch(limited.stdout, /hidden|--api-key/);
 });
 
 // The preload is what makes the security extensions mandatory. A manifest that

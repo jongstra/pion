@@ -201,6 +201,20 @@ try {
   let credentialOutput = '';
   await run('cat "$HOME/.netrc"', { onData(chunk) { credentialOutput += chunk.toString(); } });
   assert.doesNotMatch(credentialOutput, /NEW_PRIVATE_VALUE/); // Linux masks reads; macOS rejects them.
+  // Strict sessions protect the same synthetic build settings and project keys
+  // in the shell that normally trigger a question in the file tools.
+  writeFileSync(join(home, '.npmrc'), 'BUILD_SETTING');
+  writeFileSync(join(cwd, 'nested', 'test.pem'), 'TEST_CERT');
+  writeFileSync(join(cwd, 'nested', '.env.example'), 'EXAMPLE');
+  const checkFiles = 'cat "$HOME/.npmrc" private.key nested/test.pem nested/.env.example 2>/dev/null || true';
+  assert.match(text(await bash(checkFiles)), /BUILD_SETTING.*PION_PRIVATE_VALUE.*TEST_CERT.*EXAMPLE/s);
+  process.env.PION_STRICT_SECRETS = '1';
+  for (const handler of ext('sandbox').handlers.get('session_start')) await handler({}, ctx);
+  const filtered = text(await bash(checkFiles));
+  assert.doesNotMatch(filtered, /BUILD_SETTING|PION_PRIVATE_VALUE|TEST_CERT/);
+  assert.match(filtered, /EXAMPLE/);
+  assert.equal(await blocked('read', { path: 'nested/test.pem' }), true);
+  assert.equal(await blocked('read', { path: 'nested/.env.example' }), false);
   // Exercise teardown through the same manager used by the registered tool.
   await stopSandbox();
   assert.throws(() => tool('bash').execute('acceptance', { command: 'true' }, undefined, undefined, ctx), /blocked/);

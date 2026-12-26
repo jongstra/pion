@@ -23,6 +23,7 @@ import { statSync } from 'node:fs';
 
 /** Messages shown at one refresh. */
 const MAX_NOTICES = 8;
+const noticeLine = (message: string) => visible(message.replaceAll('\n', '\\n'));
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 /** What a tool printed, as text. */
 const outputOf = (event: ToolResultEvent) => event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
@@ -53,13 +54,17 @@ export default function (pi: ExtensionAPI) {
       // Once each, and a few at a time, with what stays open first (fewNotices).
       const fresh = [...notices].filter(message => !noticed.has(message));
       for (const message of fresh) noticed.add(message);
-      for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(visible(message), 'warning');
-      await startSandbox(runtime, ctx.cwd);
-      ctx.ui.setStatus('sandbox', 'sandbox on');
+      for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(noticeLine(message), 'warning');
+      // The toast is shown once. The status and /doctor reflect every refresh,
+      // even when a warning was already shown in this session.
+      const limitations = fewNotices([...staysOpen], staysOpen, MAX_NOTICES).map(noticeLine);
+      await startSandbox(runtime, ctx.cwd, limitations);
+      ctx.ui.setStatus('sandbox', limitations.length ? 'sandbox limited · /doctor' : config.strictSecrets ? 'sandbox on · strict secrets' : 'sandbox on');
       watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];
       nestedRepositories(ctx);
     } catch (error) {
       sandboxState.ready = false;
+      sandboxState.limitations = [];
       sandboxState.failure = error instanceof Error ? error.message : String(error);
       ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
       throw error;

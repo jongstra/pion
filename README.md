@@ -70,6 +70,11 @@ regressions before editing.”* Run `/doctor` to check the sandbox, endpoints
 and active model. In `/model`, press **Enter** to switch for this session or
 **Ctrl+S** to save a new default.
 
+For an inspection, try `pion --review`. The agent gets only `read`, `grep`,
+`find` and `ls`. To [use just one server](docs/reference.md#session-options)
+while another is busy, run `pion --only-provider NAME --model ID` with
+the provider name from `models.json` and the exact model ID.
+
 ## How it works
 
 ![Pion and its subagents use the same model and session permissions. Prompts and tool results go to the model outside the sandbox. The OS sandbox runs agent commands with internet access closed by default.](docs/overview.svg)
@@ -88,14 +93,17 @@ and active model. In `/model`, press **Enter** to switch for this session or
   `restricted` adds web search and services such as GitHub and PyPI.
   `open` allows public hosts and page fetching. Allowed hosts can receive uploads.
 - **Permissions.** Check `/permissions` before reusing a project path.
+  Try `/permissions src/main.ts` to preview file access without a grant.
   Pion remembers saved grants and the mode by path. Use
   `/revoke` to remove a grant. A project's [policy](docs/reference.md#policy-files)
   can only tighten the rules.
 
 **Keep live secrets out of your working tree.** Pion checks paths and filenames.
 By default the `read` tool asks before opening a file like `client.pem` or
-`server.key`. A shell command can read those files without asking in any folder
-it can access. See [sandbox limits and exceptions](docs/reference.md#known-gaps-and-limitations).
+`server.key`. A shell command can normally read them without asking.
+[`pion --strict-secrets`](docs/reference.md#secret-files) also blocks
+project keys and sensitive build settings for commands. This can break
+private installs and tests that need certificates.
 
 For an interactive version of the diagram, open
 [`docs/how-pion-works.html`](docs/how-pion-works.html) locally in your browser.

@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { getReadmePath, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { instructionsReminder, instructionsUpdate, takesLaterPrompt } from '../lib/project-instructions.mjs';
 
 // AGENTS.md and CLAUDE.md that changed since the conversation began: the
@@ -12,7 +12,7 @@ export default function (pi: ExtensionAPI) {
   let apart: ReturnType<typeof instructionsUpdate>['apart'];
   pi.on('before_agent_start', (event, ctx) => {
     const { message, notice, apart: found } = instructionsUpdate(ctx.sessionManager.buildSessionProjection().messages,
-      event.systemPromptOptions, () => event.systemPrompt, takesLaterPrompt(ctx.model));
+      event.systemPromptOptions, () => event.systemPrompt, takesLaterPrompt(ctx.model), getReadmePath());
     apart = found;
     if (!message) return;
     if (notice) ctx.ui.notify(notice, 'info');

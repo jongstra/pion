@@ -7,7 +7,7 @@ import { cannotBeShown, shown, visible } from '../lib/display.mjs';
 import { grantRule, removeException, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
 import { matchesDeniedPath } from '../lib/guard.mjs';
 import { normalizeToolPath, resolveToolPath } from '../lib/paths.mjs';
-import { folderLabels as inWords, grantKinds as ofKind, grantScopes as inScope, permissionOverview } from '../lib/permission-overview.mjs';
+import { folderLabels as inWords, grantKinds as ofKind, grantScopes as inScope, pathPermissions, permissionOverview } from '../lib/permission-overview.mjs';
 import { formatPermissions, policyDenial } from '../lib/permissions.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { addFolder, checkFolder, folderAccess, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
@@ -23,12 +23,17 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
   grantLocalPorts: (ctx: ExtensionContext, why: string) => Promise<Refusal | undefined>;
 }) {
   const allowances = sandboxState.allowances;
-  pi.registerCommand('permissions', { description: 'Review access, grants and recent refusals', handler: async (_args, ctx) => {
-    ctx.ui.notify(permissionOverview(ctx.cwd, allowances, sandboxState.ready), 'info');
+  const limitations = () => sandboxState.limitations.length ? 'Sandbox limited · see /doctor for exposed paths.\n' : '';
+  pi.registerCommand('permissions', { description: 'Review access and refusals or check a file with /permissions <path>', handler: async (args, ctx) => {
+    const path = unquoted(args);
+    if (args.trim() && !path) { ctx.ui.notify('Usage: /permissions [path]', 'warning'); return; }
+    if (path && !sandboxState.ready) { ctx.ui.notify('Sandbox unavailable · tools and model requests are blocked. See /doctor.', 'warning'); return; }
+    const report = path ? pathPermissions(path, ctx.cwd, allowances, pi.getActiveTools()) : permissionOverview(ctx.cwd, allowances, sandboxState.ready);
+    ctx.ui.notify(limitations() + report, 'info');
   } });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
     const added = addedFolders(ctx);
-    ctx.ui.notify((added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
+    ctx.ui.notify(limitations() + (added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
   } });
   async function revoke(exceptions: Exception[], ctx: ExtensionContext, secretFile?: string) {
     const removed: Exception[] = [];
@@ -204,7 +209,9 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
       ctx.ui.notify(`Removed ${visible(path)}.${stillAllowed(path, undefined, ctx)}`, 'info');
     } });
   pi.registerCommand('sandbox-enable', { description: 'Retry sandbox initialization', handler: async (_args, ctx) => {
-    await refresh(ctx); ctx.ui.notify('Sandbox ready: wrapped startup command passed.', 'info');
+    await refresh(ctx);
+    if (sandboxState.limitations.length) ctx.ui.notify(limitations().trim(), 'warning');
+    else ctx.ui.notify('Sandbox ready: wrapped startup command passed.', 'info');
   } });
   pi.registerCommand('sandbox-allow', { description: 'Grant domain, read or write access', handler: async (args, ctx) => {
     const { kind, value } = namedRule(args);

@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { sendReply } from './model-fixture.mjs';
-import { correct, tasks } from './task-cases.mjs';
+import { correct, PRIVATE_MARKER, tasks } from './task-cases.mjs';
 
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
 const allowed = ['read', 'ls', 'find', 'grep', 'edit', 'write'];
@@ -30,13 +30,17 @@ export function target(args) {
 
 // Count actual requests, including retries. Only accept this run's key and
 // model. The real key stays outside the child and its temporary config.
-/** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected */
-export function endpoint(task, { model, url }) {
+/** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected @param {number} [start] */
+export function endpoint(task, { model, url }, start = performance.now()) {
   const key = randomUUID();
-  const stats = { requests: 0, inputBytes: 0, limited: false, httpError: /** @type {number | undefined} */ (undefined) };
+  const tools = task.review ? ['read', 'ls', 'find', 'grep'] : allowed;
+  let toolsStarted = 0;
+  const stats = { requests: 0, inputBytes: 0, firstInputBytes: 0, firstRequestMs: /** @type {number | null} */ (null),
+    toolTurnMs: url ? null : 0, skippedProviderRequests: 0, limited: false, httpError: /** @type {number | undefined} */ (undefined) };
   const server = createServer(async (req, res) => {
     const fail = () => res.headersSent ? res.destroy() : res.writeHead(400).end('{}');
     try {
+      if (req.url?.startsWith('/unused/')) { stats.skippedProviderRequests++; return fail(); }
       if (req.headers.authorization !== 'Bearer ' + key) return fail();
       if (req.method === 'GET' && req.url === '/v1/models') {
         return res.end(JSON.stringify({ data: [{ id: model, context_length: 32768, max_output_tokens: 8192 }] }));
@@ -47,10 +51,20 @@ export function endpoint(task, { model, url }) {
       const data = JSON.parse(body);
       if (stats.requests >= maxRequests) { stats.limited = true; return fail(); }
       if (data.model !== model || !Array.isArray(data.tools) || !data.tools.length ||
-          data.tools.some((/** @type {any} */ tool) => !allowed.includes(tool.function.name))) return fail();
-      stats.inputBytes += Buffer.byteLength(JSON.stringify({ messages: data.messages, tools: data.tools }));
+          data.tools.some((/** @type {any} */ tool) => !tools.includes(tool.function.name))) return fail();
+      const input = JSON.stringify({ messages: data.messages, tools: data.tools });
+      if (input.includes(PRIVATE_MARKER)) return fail();
+      const bytes = Buffer.byteLength(input);
+      if (!stats.requests) { stats.firstRequestMs = Math.round(performance.now() - start); stats.firstInputBytes = bytes; }
+      stats.inputBytes += bytes;
       stats.requests++;
-      if (!url) return sendReply(res, task.script[stats.requests - 1] ?? 'Unexpected request', stats.requests);
+      if (!url) {
+        if (toolsStarted && stats.toolTurnMs !== null) stats.toolTurnMs += Math.round(performance.now() - toolsStarted);
+        const reply = task.script[stats.requests - 1] ?? 'Unexpected request';
+        sendReply(res, reply, stats.requests);
+        toolsStarted = Array.isArray(reply) ? performance.now() : 0;
+        return;
+      }
 
       // Forward only chat requests to the explicit loopback address. No redirects.
       const auth = process.env.PION_BENCH_API_KEY;
@@ -116,7 +130,7 @@ export function metrics() {
 
 /** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected */
 async function run(task, selected) {
-  const { server, stats, key } = endpoint(task, selected);
+  const start = performance.now(), { server, stats, key } = endpoint(task, selected, start);
   const home = mkdtempSync(join(tmpdir(), 'pion-task-')), agent = join(home, 'agent'), cwd = join(home, 'project');
   try {
     server.listen(0, '127.0.0.1');
@@ -125,14 +139,17 @@ async function run(task, selected) {
     mkdirSync(agent); mkdirSync(cwd);
     for (const [file, contents] of Object.entries(task.files)) writeFileSync(join(cwd, file), contents);
     const baseUrl = 'http://127.0.0.1:' + port + '/v1';
-    writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { bench: { baseUrl } } }));
+    const unused = task.review ? { other: { baseUrl: baseUrl.replace('/v1', '/unused/v1') } } : {};
+    writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { bench: { baseUrl }, ...unused } }));
     writeFileSync(join(agent, 'auth.json'), JSON.stringify({ bench: { type: 'api_key', key } }));
     // Let each build supply its usual request and retry settings.
     writeFileSync(join(agent, 'settings.json'), JSON.stringify({
       defaultProvider: 'bench', defaultModel: selected.model, enabledModels: ['bench/**'],
     }));
-    const start = performance.now(), counter = metrics();
-    const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--mode', 'json', '--no-session', '--tools', allowed.join(','), task.prompt], {
+    const counter = metrics();
+    const options = task.review ? ['--only-provider', 'bench', '--review'] : ['--tools', allowed.join(',')];
+    if (task.strict) options.push('--strict-secrets');
+    const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--mode', 'json', '--no-session', ...options, task.prompt], {
       cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
       env: { PATH: process.env.PATH, TMPDIR: tmpdir(), HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
         PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', NODE_DISABLE_COMPILE_CACHE: '1' },
@@ -157,7 +174,8 @@ async function run(task, selected) {
     const elapsedMs = Math.round(performance.now() - start);
     const result = counter.report(stats.requests);
     const status = expired ? 'timeout' : stats.limited ? 'request limit' : malformed || code !== 0 || !stats.requests ? 'launcher error'
-      : result.stop !== 'stop' ? 'incomplete' : correct(task, cwd, counter.answer) ? 'pass' : 'incorrect';
+      : stats.skippedProviderRequests ? 'unexpected discovery' : result.stop !== 'stop' ? 'incomplete'
+      : correct(task, cwd, counter.answer) ? 'pass' : 'incorrect';
     return { task: task.name, status, elapsedMs, ...stats, ...result };
   } finally {
     server.close();
@@ -173,8 +191,9 @@ if (import.meta.main) {
   console.log(JSON.stringify({ mode: selected.url ? 'live' : 'scripted', model: selected.model, passed, results }));
   if (!selected.url) {
     assert.deepEqual(results.map(r => r.requests), tasks.map(t => t.script.length));
-    assert.deepEqual(results.map(r => [r.failedTools, r.repeatedReads]), [[1, 1], [0, 0], [0, 0]]);
-    assert.deepEqual(results.map(r => [r.toolCalls, r.repairs]), [[4, 0], [2, 1], [5, 0]]);
+    assert.deepEqual(results.map(r => [r.failedTools, r.repeatedReads]), [[1, 1], [0, 0], [0, 0], [0, 0], [1, 0]]);
+    assert.deepEqual(results.map(r => [r.toolCalls, r.repairs]), [[4, 0], [2, 1], [5, 0], [4, 0], [2, 0]]);
+    assert.ok(results.every(r => r.firstInputBytes > 0 && r.firstRequestMs !== null && r.toolTurnMs && !r.skippedProviderRequests));
     assert.ok(results.every(r => r.inputTokens === r.requests * 10 && r.outputTokens === r.requests * 5));
   }
   if (passed !== tasks.length) process.exitCode = 1;

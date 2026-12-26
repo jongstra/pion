@@ -2,7 +2,7 @@
 // or ask for a grant. Checks run in a fixed order; the first obstacle wins.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
 
@@ -86,9 +86,26 @@ test("paths outside the granted folders ask for a grant of the right kind", () =
 test("a symlink is judged by its target as well as its name", () => {
   writeFileSync(join(cwd, ".env"), "SECRET=fake\n");
   mkdirSync(join(cwd, "linked"));
-  const { symlinkSync } = /** @type {typeof import("node:fs")} */ (process.getBuiltinModule("node:fs"));
   symlinkSync(join(cwd, ".env"), join(cwd, "linked/settings.txt"));
   assert.equal(decide("read", "linked/settings.txt").verdict, "deny");
+});
+
+test("a deny rule follows its current target on every decision, including after a question", () => {
+  const link = join(cwd, "denied-folder");
+  for (const dir of ["one", "two"]) mkdirSync(join(cwd, dir));
+  symlinkSync("one", link);
+  const allowances = session(), policy = effectivePolicy(cwd);
+  policy.filesystem.denyRead.push(link);
+  const read = (/** @type {string} */ name) => authorizeFile("read", name, cwd, policy, allowances);
+  assert.equal(read("one/file").verdict, "deny");
+  const first = read("two/test.pem");
+  assert.equal(first.verdict, "ask-secret");
+  allowances.secretPaths.push(first.key);
+  unlinkSync(link);
+  symlinkSync("two", link);
+  assert.equal(read("two/test.pem").verdict, "deny");
+  assert.equal(read("one/file").verdict, "allow");
+  assert.equal(read("denied-folder/file").verdict, "deny");
 });
 
 // A rule the user wrote to keep a folder unread must hold for every file

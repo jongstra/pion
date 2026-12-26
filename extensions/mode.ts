@@ -31,7 +31,7 @@ function setStatus(ctx: ExtensionContext, mode: Mode): void {
   const icon = mode === "closed" ? "🔒" : "🌐";
   const open = mode === "open";
   ctx.ui.setStatus("pion-mode", ctx.ui.theme.fg(open ? "warning" : "accent",
-    `${icon} Pion · Network mode ${open ? "OPEN" : mode}`));
+    `${icon} Pion${process.env.PION_REVIEW === '1' ? ' · review' : ''} · Network mode ${open ? "OPEN" : mode}`));
 }
 
 export default function (pi: ExtensionAPI) {

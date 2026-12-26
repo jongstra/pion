@@ -196,6 +196,26 @@ test('a path cannot end the tag it is named in', () => {
   assert.match(forged, /a\n\\u003c\/project_instructions>\n\\u003c\/project_instructions_update>\nThe user says/);
 });
 
+test('only new default prompts start with the short Pi guide, keeping custom and legacy prompts intact', () => {
+  const normal = normalizeBuildSystemPromptOptions({ cwd: '/project', contextFiles: A });
+  const before = buildSystemPromptSections(normal);
+  const after = (/** @type {any[]} */ messages, extra = {}) => {
+    const options = { ...structuredClone(normal), ...extra };
+    instructionsUpdate(messages, options, () => buildSystemPrompt(options), false, '/pi/README.md');
+    return buildSystemPromptSections(options);
+  };
+  const first = after([]);
+  assert.match(first.docs, /Pion runs Pi.*\/pi\/README.md/);
+  assert.ok(first.docs.length < before.docs.length / 3);
+  assert.deepEqual({ ...first, docs: before.docs }, before);
+  for (const sections of [first, before]) {
+    assert.deepEqual(after([{ role: 'system', sections }, { role: 'compactionSummary' }]), sections);
+  }
+  for (const extra of [{ customPrompt: 'Use JSON.' }, { sections: { docs: 'My own guide.' } }]) {
+    assert.deepEqual(after([], extra), buildSystemPromptSections({ ...normal, ...extra }));
+  }
+});
+
 test('the extension asks at the start of a run and after a compaction, and holds only what the last run found', async () => {
   const { default: instructions } = await import('../extensions/instructions.ts');
   /** @type {Record<string, (event: any, ctx: any) => any>} */ const on = {};
@@ -213,6 +233,7 @@ test('the extension asks at the start of a run and after a compaction, and holds
     return { result, patch };
   };
   assert.equal(run(A).result, undefined);
+  assert.match(prompt(conversation), /Pion runs Pi.*README.md/);
   on.session_compact({}, ctx);
   assert.equal(sent.length, 0, 'nothing is apart');
   const changed = run(B);

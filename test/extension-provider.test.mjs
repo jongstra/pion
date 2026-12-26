@@ -11,6 +11,51 @@ import { join } from "node:path";
 import { PKG_ROOT, cwd, agentDir, discoverAndLoadExtensions, ext, sessionStart } from "./extension-fixture.mjs";
 import { noLocalServer } from "./home-fixture.mjs";
 
+test("the TUI times only silent model waits and detaches the listener after the first output", t => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  const handlers = ext("provider.ts").handlers;
+  const messages = [];
+  const ctx = { mode: "tui", ui: { setWorkingMessage: text => messages.push(text) } };
+  const emit = (type, event = {}) => {
+    for (const handle of [...(handlers.get(type) ?? [])]) handle({ type, ...event }, ctx);
+  };
+  const begin = () => emit("turn_start", { timestamp: Date.now() });
+  const update = (type, delta) => emit("message_update", { assistantMessageEvent: { type, ...(delta !== undefined && { delta }) } });
+  begin();
+  t.mock.timers.tick(4000);
+  update("text_delta", "fast");
+  assert.deepEqual(messages, []);
+  for (const first of ["text_delta", "thinking_delta", "toolcall_start"]) {
+    begin();
+    update("start");
+    update("text_start");
+    update("text_delta", "");
+    t.mock.timers.tick(5000);
+    assert.equal(messages.at(-1), "Waiting for model · 5s");
+    t.mock.timers.tick(56000);
+    assert.equal(messages.at(-1), "Waiting for model · 1m 1s");
+    update(first, "ok");
+    assert.equal(messages.at(-1), undefined);
+    assert.ok(!handlers.has("message_update"));
+    messages.length = 0;
+  }
+  for (const event of ["agent_end", "turn_end", "session_shutdown"]) {
+    begin();
+    t.mock.timers.tick(5000);
+    emit(event);
+    assert.equal(messages.at(-1), undefined);
+    messages.length = 0;
+    assert.ok(!handlers.has("message_update"));
+  }
+  for (const mode of ["rpc", "print", "json"]) {
+    ctx.mode = mode;
+    begin();
+    t.mock.timers.tick(10000);
+    assert.deepEqual(messages, []);
+    assert.ok(!handlers.has("message_update"));
+  }
+});
+
 test("provider: a fresh session names the actual fallback and the picker's save shortcut", async t => {
   const settings = join(agentDir, "settings.json"), keys = join(agentDir, "keybindings.json");
   t.after(() => { rmSync(settings, { force: true }); rmSync(keys, { force: true }); });

@@ -1,12 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { GUARDED_TOOLS } from "../lib/guard.mjs";
+import { GUARDED_TOOLS, REVIEW_TOOLS } from "../lib/guard.mjs";
 import { toolPath } from "../lib/paths.mjs";
-import { authorizeFile } from "../lib/authorize.mjs";
+import { authorizeFile, fileToolPath } from "../lib/authorize.mjs";
 import { addException } from "../lib/exceptions.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { requireSandbox, sandboxState } from "../lib/sandbox-state.mjs";
 import { shown } from "../lib/display.mjs";
-import { resolveReadPath } from "../lib/pi-tools.mjs";
 import { audit } from "../lib/audit.mjs";
 
 // The only place a file tool call is authorized: lib/authorize.mjs decides,
@@ -17,6 +16,9 @@ export default function (pi: ExtensionAPI) {
   const block = (reason: string) => ({ block: true as const, reason: reason.startsWith("Pion:") ? reason : `Pion: ${reason}` });
 
   pi.on("tool_call", async (event, ctx) => {
+    if (process.env.PION_REVIEW === '1' && !REVIEW_TOOLS.includes(event.toolName)) {
+      return block(`Tool "${event.toolName}" is unavailable in --review. Use only the inspection tools.`);
+    }
     // The mode in force: a policy file that forbids open mode turns a saved "open" into "restricted".
     if (event.toolName === "web_fetch" && effectivePolicy(ctx.cwd).mode !== "open") {
       return block("web_fetch requires open mode. The user can review /mode open; a domain exception does not enable this tool.");
@@ -27,10 +29,7 @@ export default function (pi: ExtensionAPI) {
     const named = toolPath(input);
     const allowances = sandboxState.allowances;
     try {
-      // Pick Pi's spelling before authorization. Keep the link name so the
-      // policy checks both it and its target. Writes always use the given name.
-      const given = named !== undefined && (event.toolName === "read" || event.toolName === "edit")
-        ? resolveReadPath(named, ctx.cwd) : named ?? ".";
+      const given = named === undefined ? "." : fileToolPath(event.toolName, named, ctx.cwd);
       // Each answered question is followed by a fresh decision; two questions
       // (secret, then grant) are the most one call can need.
       for (let asked = 0; asked < 4; asked++) {
@@ -47,7 +46,7 @@ export default function (pi: ExtensionAPI) {
         }
         if (result.verdict === "ask-secret") {
           // No UI (print/RPC modes): fail closed rather than silently allowing.
-          if (!ctx.hasUI) return block(`"${named}" matches a secret pattern and no UI is available to ask, so access is refused.`);
+          if (!ctx.hasUI) return block(`"${named}" matches a secret pattern and no UI is available to ask, so access is refused. Use a public example or ask for redacted input.`);
           const ok = await ctx.ui.confirm(
             "Secret file access",
             `The agent wants to ${event.toolName} ${shown(result.path)}, which matches a secret pattern.\n` +

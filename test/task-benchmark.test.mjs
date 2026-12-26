@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { noLocalServer, tempFolder } from './home-fixture.mjs';
 import { endpoint, metrics, target } from './task-benchmark.mjs';
-import { tasks, correct } from './task-cases.mjs';
+import { tasks, correct, PRIVATE_MARKER } from './task-cases.mjs';
 
 test('task benchmarking requires a model and an explicit literal loopback URL to leave scripted mode', () => {
   assert.deepEqual(target([]), { model: 'fixture' });
@@ -51,6 +51,31 @@ test('task costs include cache reads and only report tokens with complete usage'
   assert.equal(count.report(2).inputTokens, null);
   assert.equal(count.report(2).outputTokens, null);
 });
+
+test('review tasks reject edits and protected content before counting a request, and detect unrelated probes',
+  { skip: await noLocalServer() }, async t => {
+    const task = tasks.find(t => t.strict);
+    assert.ok(task);
+    const { server, stats, key } = endpoint(task, target([]));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    const base = 'http://127.0.0.1:' + /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+    const post = (tool = 'read', content = 'test') => fetch(base + '/v1/chat/completions', {
+      method: 'POST', headers: { authorization: 'Bearer ' + key },
+      body: JSON.stringify({ model: 'fixture', messages: [{ content }], tools: [{ function: { name: tool } }] }),
+    });
+    assert.equal((await fetch(base + '/unused/v1/models')).ok, false);
+    assert.equal(stats.skippedProviderRequests, 1);
+    assert.equal((await post('edit')).ok, false);
+    assert.equal((await post('read', PRIVATE_MARKER)).ok, false);
+    assert.equal(stats.requests, 0);
+    assert.equal(stats.firstRequestMs, null);
+    assert.equal((await post()).ok, true);
+    assert.ok(stats.firstInputBytes > 0);
+    assert.equal(stats.firstInputBytes, stats.inputBytes);
+    assert.notEqual(stats.firstRequestMs, null);
+  });
 
 test('the benchmark forwards only authorized chat requests for the selected model, with a hard cap and no redirects',
   { skip: await noLocalServer() }, async t => {

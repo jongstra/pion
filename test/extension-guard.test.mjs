@@ -30,6 +30,25 @@ test("guard: gates every path-taking tool, not just read/edit/write", async () =
   }
 });
 
+test("guard: review keeps inspection tools gated and refuses all other model tools", async () => {
+  const before = process.env.PION_REVIEW;
+  process.env.PION_REVIEW = '1';
+  try {
+    for (const name of ['read', 'ls', 'find', 'grep']) {
+      assert.equal(await fireToolCall(name, { path: "src" }), undefined);
+      assert.equal((await fireToolCall(name, { path: ".env" }))?.block, true);
+    }
+    for (const name of ['edit', 'write', 'bash', 'web_search', 'web_fetch', 'subagent', 'unknown']) {
+      const result = await fireToolCall(name, { path: "src" });
+      assert.equal(result?.block, true);
+      assert.match(result.reason, /--review/);
+    }
+  } finally {
+    if (before === undefined) delete process.env.PION_REVIEW;
+    else process.env.PION_REVIEW = before;
+  }
+});
+
 test("guard: finds the path under file_path as well as path", async () => {
   // pi's coding-agent tools use `path`; its harness/beta tools use `file_path`.
   // Reading only one key would let the other walk straight past the guard.
@@ -48,6 +67,7 @@ test("guard: fails closed when there is no UI to ask", async () => {
   const res = await fireToolCall("read", { path: "~/.npmrc" });
   assert.equal(res?.block, true);
   assert.match(res.reason, /access is refused/, "a UI-less mode must refuse, never silently allow");
+  assert.match(res.reason, /redacted input/);
 });
 
 test("only tool results share the output budget, fresh on the next turn", async () => {

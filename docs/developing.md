@@ -136,7 +136,7 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   The token estimate sums pi's text estimate for that JSON across requests.
   Elapsed time includes startup and tools. These numbers tell you how much
   Pion sends for this script. Model quality and inference speed need a live test.
-- `npm run --silent bench:tasks` grades [three coding tasks](../test/task-cases.mjs)
+- `npm run --silent bench:tasks` grades [five coding tasks](../test/task-cases.mjs)
   in separate temporary projects. It uses scripted replies by default.
   See [Comparing coding runs](#comparing-coding-runs) for the live option.
 - `sh install.sh` deploys the checkout to `~/.pion/dist`. Check
@@ -150,9 +150,14 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
 ### Comparing coding runs
 
-The tasks trace a calculation across files, fix an off-by-one comparison
-and rename a header in two places. The grader checks the requested answer
-or the exact file contents, including untouched files. It never executes
+The first three tasks trace a calculation across files, fix an off-by-one
+comparison and rename a header in two places. Two more run in `--review`
+with `--only-provider`. They check a four-file calculation and the port
+in a public template. The scripted port task first attempts a private
+key read under `--strict-secrets`. The fixture rejects requests containing
+that file's marker and counts any contact with the unselected provider.
+The grader checks the requested answer and exact file contents, including
+untouched files. It never executes
 generated code. An incomplete reply or a failed check makes the command
 exit with a nonzero status.
 
@@ -168,7 +173,7 @@ npm run --silent bench:tasks -- --url "http://127.0.0.1:$BENCH_PORT/v1" --model 
 Set `PION_BENCH_API_KEY` in the environment if the server requires a key.
 The benchmark ignores personal Pion settings and sessions. A temporary
 loopback server exposes just the chosen model with a 32,768-token window,
-an 8,192-token reply cap and six file tools. It forwards only chat requests
+an 8,192-token reply cap and six file tools (four for review). It forwards only chat requests
 and stops at 16 requests or five minutes per task. The key stays in the
 benchmark process and goes only to the supplied loopback address.
 
@@ -179,6 +184,11 @@ and elapsed time including startup. Missing usage gives `null` for tokens.
 `repeatedReads` counts identical inspection calls since the last edit or
 write attempt. Some repeats are intentional. `failedTools` counts error
 results and `repairs` counts follow-ups after a tool call arrived as text.
+`firstInputBytes` counts messages and tool schemas on the first request,
+and `firstRequestMs` includes the fixture setup and launch. In scripted
+runs `toolTurnMs` sums the intervals from a batch of tool calls to the
+next request, including the round trip through Pi. It is `null` on live
+runs. Compare repeated runs of the same tasks on the same host.
 
 ### Test isolation
 
@@ -442,7 +452,10 @@ exercise the resulting behavior, including which refusals Pion remembers.
   rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
 - **Interactive resume.** The terminal's automatic resume token stays
   disabled. Pi's separate copyable hint uses `pion --session` with the
-  absolute transcript path. After a project switch, the process directory
+  absolute transcript path. The preload carries over review and its tool
+  exclusions, strict secrets and the selected provider and exact model.
+  Never copy the full argument list, which can include prompts and keys.
+  After a project switch, the process directory
   can differ from the active session. Use `ctx.cwd` in extension handlers
   and `this.sessionManager.getCwd()` in the `/share` guard and audit.
 
@@ -502,7 +515,7 @@ exercise the resulting behavior, including which refusals Pion remembers.
 - **Runtime policy patch:** `npm ci` runs `lib/runtime-patches.mjs` on
   `@anthropic-ai/sandbox-runtime` 0.0.84. It makes `?` and brackets
   literal in policy paths (glob-pattern.js parser, containsGlobChars, static
-  prefix splits) and removes the built-in project-dotfile, .vscode/.idea and
+  prefix splits and macOS sample paths) and removes the built-in project-dotfile, .vscode/.idea and
   any-depth git denies. Explicit Pion policy remains. The optional Linux log
   monitor stays off, so `sandbox-manager.js` needs only a hash check.
   Version and whole-file hashes must match.
@@ -606,6 +619,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Session instructions
 
+- **Pi documentation.** For a new default prompt, `instructionsUpdate`
+  replaces the long Pi documentation list with a pointer to the installed
+  guide. Keep the same choice across turns and compaction. Preserve the
+  original list in older sessions and leave custom prompts alone. Never
+  copy prompt text out of a transcript to rebuild the section.
 - **`/project-add`** (`lib/project-folders.mjs`): the grant in the project's
   `sandbox.json` allows, `folders.json` only lists. The agent hears of the folders
   in a message (`foldersMessage`): when it starts on a prompt and there is
@@ -822,6 +840,13 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   Keep the short guide in `lib/help.mjs` available before startup checks.
   Leading help flags and help for setup and doctor must work without a
   configured server. Later arguments can be prompt text or option values.
+- **Session restrictions.** `launchOptions` removes Pion options once,
+  respecting Pi option values and the `--` separator. A restart passes the
+  same restrictions to the next Pi process. Review narrows the active tool
+  set and the tool guard enforces it. With `--only-provider`, filter before
+  LM Studio startup, credential lookup and discovery. The preload must
+  also intersect saved approvals with the selected provider and exact ID
+  on every request. Listing models needs only the provider restriction.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Upstream's `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
   own private ModelRuntime. The preload cannot patch that copy, and an
@@ -897,7 +922,9 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   the probe. `/doctor` reads the same session allowances and reports startup
   discovery outcomes; the standalone doctor does not contact endpoints or
   claim another process passed its sandbox check. Both default to readable
-  text and support `--json` for full diagnostics.
+  text and support `--json` for full diagnostics. Keep warnings about
+  what remains exposed in `sandboxState.limitations` until the next refresh
+  resolves them. A warning already shown can still mean limited protection.
 - `lib/policy.mjs` computes effective policy for tools, shell and web; denies
   survive grants. Retractions become network denials, including in open mode.
   Closed mode suspends saved/session domain exceptions without deleting them;
@@ -972,8 +999,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
 
 - Each secret pattern in `lib/guard.mjs` belongs to exactly one list.
   `DENIED_PATTERNS` blocks access. `ASK_FIRST_PATTERNS` triggers a file-tool
-  prompt by default. Shell commands can read ask-first files in accessible
-  folders. See [secret files](reference.md#secret-files).
+  prompt by default. Shell commands can normally read ask-first files in
+  accessible folders. `--strict-secrets` adds read denials to the effective
+  policy for this launch only. Saving them into a profile would make them
+  permanent. See [secret files](reference.md#secret-files).
 
 - **One file authorizer.** `authorizeFile` in `lib/authorize.mjs` is the only
   decision about a file tool call (fixed order: unresolvable, Pion config,
@@ -982,7 +1011,11 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   drops write grants inside read-denied paths. `extensions/guard.ts` asks the
   user and reads the effective policy again after each answer, including
   the secret guard setting. `lib/context-files.mjs` uses the same decision
-  without prompts. `extensions/sandbox.ts` checks shell commands and owns
+  without prompts. `/permissions <path>` previews the same decision with
+  the active tool set. Resolved deny roots may be shared within one
+  synchronous check or listing in a single working directory. Resolve
+  them again after every question. Never cache grants or verdicts.
+  `extensions/sandbox.ts` checks shell commands and owns
   the grant dialog (`sandboxState.grant`). It registers the permission commands
   in `extensions/sandbox-commands.ts` with that same dialog and session.
   Add checks to `authorizeFile`.

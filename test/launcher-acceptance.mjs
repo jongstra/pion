@@ -34,6 +34,7 @@ writeFileSync(join(fixture, '.agents/skills/personal/SKILL.md'), '---\nname: per
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
+let otherRequests = 0;
 let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let alternatives = [];
 let overflow = false;
@@ -41,7 +42,11 @@ let respond = () => 'PION_SMOKE_OK';
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', chunk => { body += chunk; });
-  if (req.url === '/v1/models') {
+  if (req.url.startsWith('/unused/')) {
+    otherRequests++;
+    res.writeHead(404);
+    res.end('{}');
+  } else if (req.url === '/v1/models') {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [model, ...alternatives] }));
   } else if (req.url === '/api/v0/models' && model.id === 'vectors') {
@@ -80,7 +85,8 @@ json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
 async function launch(settings, extraArgs = ['--no-session'], cwd = repo) {
   json('settings.json', settings);
   const before = requests;
-  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', ...extraArgs, 'Reply with the smoke marker'], {
+  const args = extraArgs.includes('--list-models') ? extraArgs : ['-p', ...extraArgs, 'Reply with the smoke marker'];
+  const child = spawn('/bin/sh', [join(root, 'bin/pion'), ...args], {
     cwd, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -156,7 +162,42 @@ async function checks() {
   // Check the tool list in the prompt itself, separate from the callable schema.
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);
+  assert.match(prompt(), /Pion runs Pi.*README.md/);
+  assert.doesNotMatch(prompt(), /Before implementing harness changes|tool means closed mode/);
   assert.doesNotMatch(prompt(), /inspect PI_\*/, 'Pion strips session variables from the command environment');
+  const reviewNames = ['find', 'grep', 'ls', 'read'];
+  const active = () => JSON.parse(lastRequest).tools.map(t => t.function.name).sort();
+  json('models.json', { providers: { other: { baseUrl: baseUrl.replace('/v1', '/unused/v1') }, audit: { baseUrl } } });
+  const only = ['--no-session', '--only-provider', 'audit'];
+  const both = { ...settings, enabledModels: ['other/**', 'audit/**'] };
+  const review = await launch(both, [...only, '--review']);
+  assert.equal(review.code, 0, review.output);
+  assert.doesNotMatch(review.output, /No models match pattern/);
+  assert.deepEqual(active(), reviewNames);
+  assert.doesNotMatch(prompt(), /^- (?:subagent|edit|write|bash|web_search):/m);
+  const otherDefault = { ...both, defaultProvider: 'other' };
+  const list = await launch(otherDefault, [...only, '--list-models']);
+  assert.equal(list.code, 0, list.output);
+  assert.match(list.stdout, /audit.*fixture/, list.output);
+  assert.doesNotMatch(list.output, /No models match pattern/);
+  assert.equal(list.sent, 0);
+  const explicit = await launch(otherDefault, [...only, '--model', 'audit/fixture']);
+  assert.equal(explicit.code, 0, explicit.output);
+  assert.equal(explicit.sent, 1);
+  model = { id: 'audit/group/model:high' };
+  const literalId = await launch(otherDefault, [...only, '--model', 'audit/' + model.id]);
+  assert.equal(literalId.code, 0, literalId.output);
+  assert.equal(JSON.parse(lastRequest).model, model.id);
+  model = { id: 'fixture' };
+  for (const [config, args] of [[otherDefault, only], [{ ...both, defaultModel: 'missing' }, only],
+    [both, [...only, '--model', 'fixt']], [{ ...both, enabledModels: ['other/**'] }, only]]) {
+    const refused = await launch(config, args);
+    assert.equal(refused.sent, 0, refused.output);
+    assert.notEqual(refused.code, 0, refused.output);
+    if (args.includes('fixt')) assert.match(refused.stderr, /--only-provider requires the exact model audit\/fixt.*--list-models/);
+  }
+  assert.equal(otherRequests, 0, 'unselected endpoints must not receive discovery, metadata or chat requests');
+  json('models.json', { providers: { audit: { baseUrl } } });
 
   model = { id: 'vectors' };
   alternatives = [{ id: 'fixture' }];
@@ -303,6 +344,10 @@ async function checks() {
   await resume('restricted', ['web_search']);
   await resume('open', ['web_search'], '--tools', '-web_fetch');
   await resume('open', ['web_fetch', 'web_search']);
+  await resume('open', [], '--review');
+  assert.deepEqual(active(), reviewNames);
+  await resume('open', [], '--review', '--exclude-tools', 'grep');
+  assert.deepEqual(active(), ['find', 'ls', 'read']);
   await resume('closed', []);
 
   // Launch real subagents. The parent already knows the file, the worker doesn't.

@@ -15,6 +15,45 @@ writeFileSync(join(agent, 'auth.json'), JSON.stringify({ google: { type: 'api_ke
 const approved = loadModelPolicy();
 after(() => rmSync(agent, { recursive: true, force: true }));
 
+test('provider and exact model restrictions intersect saved approvals at both request checks', async () => {
+  const config = join(agent, 'models.json'), settings = join(agent, 'settings.json');
+  const saved = [readFileSync(config), readFileSync(settings)];
+  const first = { provider: 'one', id: 'm', baseUrl: 'http://localhost:1/v1' };
+  const other = { provider: 'two', id: 'm', baseUrl: 'http://localhost:2/v1' };
+  const similar = { ...first, id: 'm-large' };
+  try {
+    writeFileSync(config, JSON.stringify({ providers: { one: { baseUrl: first.baseUrl }, two: { baseUrl: other.baseUrl } } }));
+    writeFileSync(settings, JSON.stringify({ enabledModels: ['one/**', 'two/**'] }));
+    process.env.PION_ONLY_PROVIDER = 'one';
+    process.env.PION_ONLY_MODEL = 'm';
+    class Fake {
+      getModels() { return [first, similar, other]; }
+      getModel() { return other; }
+      getAvailableSnapshot() { return [first, similar, other]; }
+      async getAvailable() { return [first, similar, other]; }
+      async prepareRequest() { return { model: other }; }
+    }
+    enforceModelPolicy(Fake, loadModelPolicy(), () => {});
+    writeFileSync(settings, JSON.stringify({ enabledModels: ['two/**'] }));
+    assert.ok(!loadModelPolicy()([first, other])(first));
+    delete process.env.PION_ONLY_PROVIDER;
+    delete process.env.PION_ONLY_MODEL;
+    const runtime = new Fake();
+    assert.deepEqual(await runtime.getAvailable(), [first]);
+    assert.deepEqual(runtime.getAvailableSnapshot(), [first]);
+    assert.deepEqual(runtime.getModels(), [first]);
+    assert.equal(runtime.getModel(), undefined);
+    await assert.rejects(() => runtime.prepareRequest(similar), /not approved/);
+    await assert.rejects(() => runtime.prepareRequest(other), /not approved/);
+    await assert.rejects(() => runtime.prepareRequest(first), /unapproved destination/);
+  } finally {
+    delete process.env.PION_ONLY_PROVIDER;
+    delete process.env.PION_ONLY_MODEL;
+    writeFileSync(config, saved[0]);
+    writeFileSync(settings, saved[1]);
+  }
+});
+
 test('model endpoints reject credentials and query or fragment delimiters, including empty ones', () => {
   const file = join(agent, 'models.json'), saved = readFileSync(file);
   try {

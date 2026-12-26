@@ -222,6 +222,7 @@ test('an .env template is only written where commands may write by now', { skip:
 
 test('failures carry the usual codes', async () => {
   await assert.rejects(() => readInSandbox(join(cwd, 'missing'), cwd), { code: 'ENOENT' });
+  await assert.rejects(() => run('read', { path: join(cwd, 'missing') }), /ENOENT.*parent directory/);
   await assert.rejects(() => readInSandbox(cwd, cwd), { code: 'EISDIR' });
   await assert.rejects(() => writeInSandbox(cwd, 'x', cwd), { code: 'EISDIR' });
   await assert.rejects(() => run('edit', { path: join(cwd, 'missing'), edits: [{ oldText: 'a', newText: 'b' }] }), /Could not edit file.*ENOENT/);
