@@ -85,6 +85,7 @@ test('the benchmark forwards only authorized chat requests for the selected mode
     assert.equal((await post(undefined, undefined, 'wrong')).ok, false);
     assert.equal(seen.length, 0);
     assert.equal((await post()).ok, false);
+    assert.equal(stats.httpError, 307);
     assert.deepEqual(seen, [['POST', '/v1/chat/completions', 'Bearer test-secret']]);
     for (let i = 1; i < 16; i++) assert.equal(await (await post()).text(), 'data: [DONE]\n\n');
     assert.equal((await post()).ok, false);

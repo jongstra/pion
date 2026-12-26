@@ -33,7 +33,7 @@ export function target(args) {
 /** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected */
 export function endpoint(task, { model, url }) {
   const key = randomUUID();
-  const stats = { requests: 0, inputBytes: 0, limited: false };
+  const stats = { requests: 0, inputBytes: 0, limited: false, httpError: /** @type {number | undefined} */ (undefined) };
   const server = createServer(async (req, res) => {
     const fail = () => res.headersSent ? res.destroy() : res.writeHead(400).end('{}');
     try {
@@ -57,7 +57,11 @@ export function endpoint(task, { model, url }) {
       const upstream = request(url, { method: 'POST', agent: false, headers: {
         'content-type': 'application/json', ...(auth && { authorization: 'Bearer ' + auth }),
       } }, reply => {
-        if (reply.statusCode !== 200) { reply.destroy(); return fail(); }
+        if (reply.statusCode !== 200) {
+          stats.httpError = reply.statusCode;
+          reply.destroy();
+          return fail();
+        }
         reply.on('error', fail).pipe(res.writeHead(200, { 'content-type': 'text/event-stream' }));
       });
       res.on('close', () => upstream.destroy());
@@ -123,9 +127,9 @@ async function run(task, selected) {
     const baseUrl = 'http://127.0.0.1:' + port + '/v1';
     writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { bench: { baseUrl } } }));
     writeFileSync(join(agent, 'auth.json'), JSON.stringify({ bench: { type: 'api_key', key } }));
+    // Let each build supply its usual request and retry settings.
     writeFileSync(join(agent, 'settings.json'), JSON.stringify({
       defaultProvider: 'bench', defaultModel: selected.model, enabledModels: ['bench/**'],
-      retry: { enabled: false, provider: { maxRetries: 0 } },
     }));
     const start = performance.now(), counter = metrics();
     const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--mode', 'json', '--no-session', '--tools', allowed.join(','), task.prompt], {
