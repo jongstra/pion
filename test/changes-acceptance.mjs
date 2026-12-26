@@ -87,6 +87,14 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   for (const path of ['large', 'binary']) assert.match(await show(path), /^Cannot show this comparison/);
   for (let i = 0; i < 251; i++) put('extra' + i, '');
   assert.match(await show(), /Git status unavailable.*Pion wrote or edited/s);
+  assert.match(await show(odd), /-initial\n\+earlier\n\+updated/);
+  assert.match(await show('old'), /-old/);
+  assert.match(await show('both'), /-base\n\+staged\n\+unstaged/);
+  assert.match(await show('.env'), /Read access is required/);
+  put('extra*', 'literal\n');
+  assert.match(await show('extra*'), /\+literal/);
+  assert.match(await show('extra?'), /No listed Git change/);
+  assert.equal(await gitStatus(cwd, join(root, 'outside')), undefined);
   assert.deepEqual(readFileSync(join(root, '.git/index')), index);
   for (const dir of [root, cwd]) for (const name of ['INJECTED', 'CALLED', 'MONITOR']) {
     assert.ok(!existsSync(join(dir, name)), name);

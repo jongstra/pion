@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enforceModelPolicy, loadModelPolicy } from '../lib/model-policy.mjs';
+import { modelRules, singleModelRule } from '../lib/pi-models.mjs';
 import { ModelRuntime } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js';
 import { resolveModelScopeFromModels, resolveModelScopeWithDiagnostics, findInitialModel } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/model-resolver.js';
 const agent = mkdtempSync(join(tmpdir(), 'pion-model-policy-'));
@@ -99,6 +100,24 @@ test('request authorization checks readiness and final auth-composed endpoint be
   ready = false;
   await assert.rejects(() => runtime.prepareRequest(good), /not ready/);
   assert.equal(calls, 2);
+});
+
+test('new single-model approvals cannot turn into wildcards when a model disappears', () => {
+  for (const [id, similar] of [
+    ['instruct[1m]', 'instruct1'], ['org/m:high', 'org/m'], ['model*', 'modelB'],
+    ['q{1,2}', 'q1'], ['q?', 'q2'], ['*', 'any'],
+  ]) {
+    const model = { provider: 'local', id };
+    const other = { provider: 'local', id: similar };
+    const pattern = singleModelRule('local', id);
+    const rules = modelRules([pattern], ['local']);
+    for (const catalog of [[model, other], [other]]) {
+      const expected = catalog.includes(model) ? [model] : [];
+      assert.deepEqual(catalog.filter(rules(catalog)), expected, pattern);
+      assert.deepEqual(resolveModelScopeFromModels([pattern], catalog).scopedModels.map(s => s.model), expected, pattern);
+    }
+    assert.ok(!rules([model])({ provider: 'local', id: 'local/' + id }), pattern);
+  }
 });
 
 test('literal model IDs win over patterns and thinking levels across the picker and requests', async () => {

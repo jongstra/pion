@@ -74,7 +74,8 @@ pion --review --max-requests 12 --max-duration 5m -p "Trace the checkout flow"
 ```
 
 If a limit stops the run, Pion explains why on stderr and exits with
-**124**. Runs that allow edits can leave partial changes.
+**124**. Pion [saves ordinary files atomically](docs/reference.md#saving-files).
+A stopped run can still leave completed edits and shell changes.
 
 ## How it works
 

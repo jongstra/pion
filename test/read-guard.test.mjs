@@ -108,6 +108,32 @@ test('keep short runs, controls, blank lines and lines that differ in spacing or
   }
 });
 
+test('oversized failed commands keep the diagnostic, exit code and permission note within the shared budget', () => {
+  const usage = { contextWindow: 8192, tokens: 2072 }; // 1,000 tokens
+  const batch = outputBudget(usage, ui, 2);
+  const log = Array.from({ length: 500 }, (_, i) => 'Setup step ' + i + '\n').join('') +
+    'FAIL src/app.ts:37\nCommand exited with code 7';
+  const note = '\n[Pion: check /permissions]';
+  const result = batch([...text(log), ...text(note)], true, 'bash')?.[0].text ?? '';
+  assert.match(result, /^Setup step 0.*tool failed, output trimmed.*FAIL src\/app\.ts:37/s);
+  assert.ok(result.endsWith('Command exited with code 7' + note));
+  assert.doesNotMatch(result, /Setup step 50\b/);
+  const next = batch(text('y'.repeat(10000)), true, 'bash')?.[0].text ?? '';
+  assert.ok(next.includes('tool failed'));
+  assert.ok(estimateTextTokens(result) + estimateTextTokens(next) <= 1000);
+});
+
+test('a very long last line, a long permission note and a tiny budget still report failure', () => {
+  const content = [...text('x'.repeat(6000) + ' END'), ...text('note'.repeat(2000))];
+  for (const tokens of [0, 4, 10, 23, 100, 1000]) {
+    const guard = outputBudget({ contextWindow: 8192, tokens: 3072 - tokens }, ui);
+    const result = guard(content, true, 'bash')?.[0].text ?? '';
+    assert.match(result, /tool failed/);
+    if (tokens >= 10) assert.ok(result.endsWith(' END'));
+    assert.ok(estimateTextTokens(result) <= Math.max(4, tokens));
+  }
+});
+
 test('a command prefix never displaces the original tail or a later result', () => {
   const usage = { contextWindow: 8192, tokens: 2972 }; // 100 tokens
   const details = { commandStart: 'x'.repeat(200) };

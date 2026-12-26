@@ -104,7 +104,7 @@ test('a write that would replace unseen content is refused once, with the reason
   const first = await attempt(path);
   assert.match(first, /^Pion: write refused \(file of 16 bytes, last changed \d{4}-\d\d-\d\dT[\d:.]+Z\): /);
   assert.match(first, /already exists, and you have not seen in full what is in it now/);
-  assert.match(first, /send the same write again/);
+  assert.match(first, /send another write for this file/);
   assert.equal(await attempt(path), '', 'told once: it knows what it replaces');
   assert.equal(await attempt(path), '');
   // Changed since it was told: another version of the file, told of again.

@@ -23,7 +23,7 @@ test("writeRefusal names the file and teaches read-first + the overlap recovery"
   assert.ok(/overlap/i.test(msg), "should mention the non-overlapping-edit recovery");
   // Without a version there is nothing to be told of: no way past it but reading.
   assert.ok(msg.startsWith('Pion: write refused: "/repo/datasets.md" already exists, and you have not seen in full what is in it now'));
-  assert.doesNotMatch(msg, /send the same write again/);
+  assert.doesNotMatch(msg, /send another write for this file/);
 });
 
 test("a refusal carries the version of the file, before anything the model chose, and toldOf finds it again", () => {
@@ -31,7 +31,7 @@ test("a refusal carries the version of the file, before anything the model chose
   assert.equal(version, "file of 12 bytes, last changed 2026-11-26T01:51:34.120Z");
   const refusal = writeRefusal("/f", version);
   assert.ok(refusal.startsWith(`Pion: write refused (${version}): "/f" already exists, and you have not seen in full what is in it now`));
-  assert.match(refusal, /send the same write again/);
+  assert.match(refusal, /send another write for this file/);
   const call = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: input }] });
   const ended = (/** @type {string} */ id, /** @type {string} */ text, isError = true) => ({ role: "toolResult", toolCallId: id, isError, content: [{ type: "text", text }] });
   const told = (/** @type {any[]} */ messages, /** @type {string | undefined} */ current = undefined) =>

@@ -289,10 +289,13 @@ offers the
 
 Until you run setup, a new install points to the suggested server at its usual
 address, with the small Sharp Spark as its model. Your choice replaces that. Once you have a saved chat, or have changed the server, the model
-or the key yourself, it is added to what you already have. Choosing a server allows
-all its models, unless `enabledModels` already covers the one you picked: then
-that list stays as it is. Stopping setup saves nothing. In a container or
-without a terminal, the installer doesn't offer it.
+or the key yourself, it is added to what you already have. If `enabledModels`
+already covers your choice, setup keeps that list. Otherwise a new server
+allows all its models. On a configured server, setup asks whether to add
+the selected ID or allow all its models. For a single ID, setup escapes
+wildcards so they cannot match other models if that ID disappears.
+Stopping setup saves nothing. In a container or without a terminal, the
+installer doesn't offer it.
 
 ### Turn off Unsloth's own tools
 
@@ -378,6 +381,9 @@ you open a saved chat yourself, include the options you want again.
   selections. The model cannot edit, run commands, browse or delegate.
   You can still type `!` commands under the normal sandbox rules. Pion
   still saves the chat unless you pass `--no-session`.
+- **`--tools LIST`** selects tools by name or pattern, for example
+  `--tools read,grep`. Use `--no-tools` to start with tools disabled
+  or `--no-builtin-tools` to disable Pi's built-in tools.
 - **`--exclude-tools LIST`** removes tools by name or pattern. Separate
   names with commas. Pion combines repeated lists, even outside review
   mode. For example, `--exclude-tools bash,subagent` disables the shell
@@ -429,6 +435,22 @@ run, explains why on stderr and exits with **124**. Check the exit code
 even if stdout contains an answer. Pion doesn't undo edits or other
 effects of tools. Review the working tree before trying again.
 
+## Saving files
+
+`edit` and `write` save ordinary project files atomically. Pion checks
+the replacement in the same folder before renaming it into place. If a
+save stops halfway, the original stays intact. A forced stop can leave a
+hidden `.pion-*.tmp` file beside it. Earlier saves and changes made by
+shell commands can remain.
+
+The folder must allow writes. A grant for just one file may prevent
+replacement. Pion refuses to break hard links. It preserves ordinary
+permission bits, including executable bits. File identity changes and
+custom metadata such as extended attributes may be lost.
+
+The [environment templates](#secret-files) `.env.example`, `.env.sample`
+and `.env.template` keep their separate, in-place write with link checks.
+
 ## Review changes
 
 Type `/changes` in a chat. It lists files that Pion or its work subagents
@@ -450,7 +472,8 @@ without sending it to the model, staging files or undoing work.
 If Git is unavailable, the starting snapshot is missing or `HEAD` changed,
 Pion says so. It keeps up to 250 distinct file-tool paths per session
 and project. A Git check stops after three seconds or 128 KiB of output
-and skips listings over 250 paths. Diffs are limited to 128 KiB and
+and skips listings over 250 paths. You can still compare a named file
+with `/changes <path>` if the listing is too large. Diffs are limited to 128 KiB and
 2,000 lines per side. Saved sessions keep the file-tool paths and a
 starting commit with hashes of changed names. No extra file contents
 are saved for this view.
@@ -1302,6 +1325,9 @@ secrets out of working trees.
 Searching follows the same rules. `grep` and `find` skip secret and denied
 files, hidden and nested ones included, whatever globs the agent passes. `ls`
 leaves protected entries out. Search does not follow links to folders.
+In a Git repository, filename filters such as `*.js` and `src/**/*.js`
+still respect `.gitignore`. An explicit file path can select an ignored
+file if read permissions allow it.
 `grep` counts matches separately from context lines. Both searches stop
 once an extra result or the 50,000-byte output limit proves they must
 truncate. Narrow the search when the result says it was cut short.
@@ -1406,9 +1432,9 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   read, by a write of its own, or by its own edits to a content it had seen. A
   partial read does not count. Otherwise Pion refuses the write once and says
   why: the model has not seen in full what is in the file now, because it did
-  not read all of it or because it changed since. The same write in a later
-  message then goes through: the model has to know what it replaces, not to
-  read it. A file whose size or time changes after that is told of again.
+  not read all of it or because it changed since. A later message can
+  replace that version of the file, even with different proposed contents.
+  If the size or modification time changes, Pion warns again.
   What the model has seen and was told is taken from the
   conversation, so it holds after a restart or a resume, and ends where a
   compaction summed it up. Creating new files is always allowed. This guards
@@ -1425,6 +1451,8 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   The full log, when available, stays unchanged. For failed commands,
   Pion can also include up to 4 KB from the start if the tail still fits.
   In a batch, only the last result gets this extra space.
+  If the log still exceeds the available space, Pion gives priority to the
+  final diagnostic and exit code and keeps a permission note when it fits.
   When several calls to the same tool in one turn return identical text of
   at least 1,024 characters, Pion can point to the earlier result. This
   applies to complete, successful `bash`, `grep`, `find` and `ls` output.

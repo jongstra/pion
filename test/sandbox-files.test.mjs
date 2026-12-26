@@ -2,7 +2,7 @@
 // replaced by a plain shell. What the real sandbox refuses: test/adversarial.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -225,6 +225,10 @@ test('failures carry the usual codes', async () => {
   await assert.rejects(() => run('read', { path: join(cwd, 'missing') }), /ENOENT.*parent directory/);
   await assert.rejects(() => readInSandbox(cwd, cwd), { code: 'EISDIR' });
   await assert.rejects(() => writeInSandbox(cwd, 'x', cwd), { code: 'EISDIR' });
+  try {
+    rewrite = () => 'echo "Read-only file system" >&2; exit 1';
+    await assert.rejects(writeInSandbox(join(cwd, 'locked'), 'x', cwd), /EROFS.*writable parent folder/);
+  } finally { rewrite = command => command; }
   await assert.rejects(() => run('edit', { path: join(cwd, 'missing'), edits: [{ oldText: 'a', newText: 'b' }] }), /Could not edit file.*ENOENT/);
 });
 
@@ -239,12 +243,72 @@ test('a read that stops before the end is an error, so an edit never cuts a file
   assert.equal(statSync(path).size, 8000);
 });
 
+test('writes replace complete files and retain executable bits, including zero-length replacements', async () => {
+  const path = join(cwd, 'file with spaces');
+  writeFileSync(path, 'old');
+  chmodSync(path, 0o751);
+  const old = statSync(path, { bigint: true });
+  const bytes = Buffer.from('字🌳\0'.repeat(50000));
+  await writeInSandbox(path, bytes, cwd);
+  assert.notEqual(statSync(path, { bigint: true }).ino, old.ino);
+  assert.deepEqual(readFileSync(path), bytes);
+  await writeInSandbox(path, '', cwd);
+  assert.equal(statSync(path).mode & 0o777, 0o751);
+  assert.equal(statSync(path).size, 0);
+});
+
+test('a short pipe, a file-size limit and a cancelled run keep the original file intact', async () => {
+  const dir = join(cwd, 'interrupt');
+  mkdirSync(dir);
+  const path = join(dir, 'saved'), old = 'Original contents\n', next = 'Updated contents\n'.repeat(1024);
+  writeFileSync(path, old);
+  const inode = statSync(path, { bigint: true }).ino;
+  for (const kind of ['write', 'edit']) {
+    const save = () => kind === 'edit' ? editOperations(cwd, path).writeFile(path, next) : writeInSandbox(path, next, cwd);
+    const intact = () => {
+      assert.equal(readFileSync(path, 'utf8'), old);
+      assert.equal(statSync(path, { bigint: true }).ino, inode);
+      assert.deepEqual(readdirSync(dir), ['saved']);
+    };
+    const cancel = new AbortController();
+    let timer;
+    try {
+      rewrite = command => 'head -c 10 | (' + command + ')';
+      await assert.rejects(save(), /Incomplete file contents/);
+      intact();
+      rewrite = command => 'ulimit -c 0; ulimit -f 1 || exit 3; ' + command;
+      await assert.rejects(save(), /File too large/i);
+      intact();
+      sandboxState.runSignal = cancel.signal;
+      rewrite = command => '(head -c 1; sleep 10) | (' + command + ')';
+      timer = setTimeout(() => cancel.abort(), 150);
+      await assert.rejects(save(), /abort/i);
+      intact();
+    } finally {
+      clearTimeout(timer);
+      sandboxState.runSignal = undefined;
+      rewrite = command => command;
+    }
+  }
+});
+
+test('a save never breaks a hard link or follows a replacement link', async () => {
+  const path = join(cwd, 'linked'), alias = join(cwd, 'second-name'), soft = join(cwd, 'soft');
+  writeFileSync(path, 'original');
+  linkSync(path, alias);
+  symlinkSync(path, soft);
+  await assert.rejects(writeInSandbox(path, 'new', cwd), /multiple hard links/);
+  await assert.rejects(writeInSandbox(soft, 'new', cwd), /regular file/);
+  assert.throws(() => writeTemplate(path, 'new'), /multiple hard links/);
+  for (const file of [path, alias]) assert.equal(readFileSync(file, 'utf8'), 'original');
+});
+
 test('a file over the limit is refused with the way out', async () => {
   writeFileSync(join(cwd, 'large'), Buffer.alloc(3 * 1024 * 1024));
   await assert.rejects(() => readInSandbox(join(cwd, 'large'), cwd, undefined, 2 * 1024 * 1024), /larger than 2 MB. Use bash/);
 });
 
-test('Linux: a granted path that does not exist yet is made, and only such a path', { skip: noClosedHome() }, () => {
+test('Linux: make only granted folders, never empty placeholders for file-only grants', { skip: noClosedHome() }, () => {
   const home = realpathSync(mkdtempSync(join(tempOutsideWriteFolders(), 'pion-granted-')));
   const file = join(home, 'granted', 'new.txt'), folder = join(home, 'granted-folder');
   sandboxState.allowances.writePaths.push(file, folder);
@@ -253,11 +317,12 @@ test('Linux: a granted path that does not exist yet is made, and only such a pat
     assert.ok(!existsSync(file), 'macOS needs nothing');
     prepareGrantedTarget(join(home, 'not-granted', 'x'), cwd, 'linux');
     assert.ok(!existsSync(join(home, 'not-granted')));
-    prepareGrantedTarget(file, cwd, 'linux');
-    assert.equal(readFileSync(file, 'utf8'), '');
+    assert.throws(() => prepareGrantedTarget(file, cwd, 'linux'), /writable parent/);
+    assert.ok(!existsSync(file));
     prepareGrantedTarget(join(folder, 'a', 'b.txt'), cwd, 'linux');
     assert.ok(statSync(folder).isDirectory());
     assert.ok(!existsSync(join(folder, 'a')), 'the rest is made in the sandbox');
+    mkdirSync(join(home, 'granted'));
     writeFileSync(file, 'kept');
     prepareGrantedTarget(file, cwd, 'linux');
     assert.equal(readFileSync(file, 'utf8'), 'kept');
@@ -310,6 +375,47 @@ test('newlines in grep paths do not count as matches and a dash is a real file',
     assert.ok(found.includes(name + ':2:hit'), found);
     assert.ok(found.endsWith(name + '-3-after'), found);
   }
+});
+
+test('filename and path filters narrow the Git-aware search for find and grep', async () => {
+  const path = join(cwd, 'ignored');
+  for (const dir of ['.git', 'src/nested', 'out', 'node_modules/lib']) mkdirSync(join(path, dir), { recursive: true });
+  writeFileSync(join(path, '.gitignore'), 'local.js\nout/\nnode_modules/\n*.built.js\n!keep.built.js\n');
+  writeFileSync(join(path, 'src/.gitignore'), 'compiled.js\n');
+  const visible = ['src/keep.built.js', 'src/main.js', 'src/nested/part.js', 'src/nested/text:1.ts', 'top.js'];
+  for (const name of [...visible, 'local.js', 'src/compiled.js', 'src/nested/other.built.js', 'out/out.js',
+    'node_modules/lib/ignored.js', 'src/.env']) writeFileSync(join(path, name), 'hit\n');
+  for (const [glob, expected] of /** @type {[string, string[]][]} */ ([
+    ['*.js', [visible[0], visible[1], visible[2], visible[4]]],
+    ['**/*.{js,ts}', visible], ['src/*.js', visible.slice(0, 2)], ['./src/**/*.js', visible.slice(0, 3)],
+    ['**/text:1.ts', [visible[3]]], ['./top.js', [visible[4]]], ['{src/main.js,top.js}', [visible[1], visible[4]]],
+  ])) {
+    for (const kind of ['find', 'grep']) {
+      const filter = kind === 'find' ? { pattern: glob } : { pattern: 'hit', glob };
+      const out = (await run(kind, { path, ...filter, limit: expected.length })).content[0].text;
+      assert.deepEqual(out.split('\n').map((/** @type {string} */ name) => name.replace(/^\.\//, '').replace(/:1:hit$/, '')).sort(),
+        expected, kind + ' ' + glob);
+    }
+  }
+  const all = (await run('find', { path, pattern: '*' })).content[0].text;
+  assert.doesNotMatch(all, /local\.js|compiled\.js|node_modules|out\.js|\.env|other\.built/);
+  assert.match((await run('grep', { path: join(path, 'local.js'), pattern: 'hit' })).content[0].text, /local\.js:1:hit/);
+  const negative = (await run('grep', { path, pattern: 'hit', glob: '!*.ts' })).content[0].text;
+  assert.match(negative, /main\.js/);
+  assert.doesNotMatch(negative, /\.ts|local\.js|compiled\.js|ignored\.js/);
+});
+
+test('rejected paths, long lines and their context separators cost no result space', () => {
+  const output = searchResults('grep', 1, 1, path => path.startsWith('./src/'));
+  const file = './src/line\n🌳.js\0';
+  const before = Buffer.from('./other.js\0' + '1:' + 'a'.repeat(80000));
+  assert.equal(output.push(before), false);
+  const body = '\n--\n' + file + '1-before\n' + file + '2:hit\n' + file + '3-after\n--\n./skip.js\0' + '4:more\n';
+  for (const byte of Buffer.from(body)) assert.equal(output.push(Buffer.from([byte])), false);
+  assert.deepEqual(output.finish(), { text: './src/line\n🌳.js-1-before\n./src/line\n🌳.js:2:hit\n./src/line\n🌳.js-3-after', truncated: false });
+  const names = searchResults('find', 1, 0, path => path === 'keep');
+  assert.equal(names.push(Buffer.from('skip\0'.repeat(20000) + 'keep\0')), false);
+  assert.deepEqual(names.finish(), { text: 'keep', truncated: false });
 });
 
 test('grep limits matches while keeping surrounding context and ignoring hidden credentials', async () => {

@@ -65,8 +65,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   pi's other retry (`retry.provider`, before a response starts) shows nothing
   on screen and multiplies with this one: it stays off.
 - **`pion setup` (`lib/setup.mjs`) is for the user, on the host.** It may
-  change `enabledModels`, because choosing a server there is the user's
-  approval; nothing else in Pion may. It installs nothing. The only download
+  change `enabledModels` when the user chooses a server. Share the
+  literal-first matcher in `lib/pi-models.mjs` with runtime policy. Use
+  only the catalog already listed in setup. Preserve covered choices and
+  ask before extending an existing server's list. It installs nothing. The only download
   is a suggested model the user picks from the menu, which names its size.
   Save only after the last question, and add to what the user has. The
   template's server is replaced only on an install nobody has used
@@ -468,8 +470,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
   rejects `--session-id` with `--resume`, and a kept prompt is re-sent.
 - **Interactive resume.** The terminal's automatic resume token stays
   disabled. Pi's separate copyable hint uses `pion --session` with the
-  absolute transcript path. The preload carries over review and its tool
-  exclusions, strict secrets and the selected provider and exact model.
+  absolute transcript path. The preload carries over review, tool selections
+  and exclusions, strict secrets and the selected provider and exact model.
+  Review supplies its own tool list. Omit that generated list from the hint.
   Never copy the full argument list, which can include prompts and keys.
   After a project switch, the process directory
   can differ from the active session. Use `ctx.cwd` in extension handlers
@@ -509,7 +512,7 @@ exercise the resulting behavior, including which refusals Pion remembers.
   with the runtime.
 
 - **Pi imports.** Prefer public exports. Keep private imports in
-  [pi-tools.mjs](../lib/pi-tools.mjs), [pi-session.mjs](../lib/pi-session.mjs)
+  [pi-models.mjs](../lib/pi-models.mjs), [pi-tools.mjs](../lib/pi-tools.mjs), [pi-session.mjs](../lib/pi-session.mjs)
   and [pi-credentials.mjs](../lib/pi-credentials.mjs). The extension loader
   rewrites imports of `@earendil-works/pi-ai`, including subpaths, so test
   with pi's loader as well as Node. Keep path constants in
@@ -877,8 +880,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   and edits, including worker tool results. The first potentially mutating
   tool waits for one shared snapshot. `lib/changes.mjs` runs Git through the
   sandbox with a temporary Git directory so status cannot use repository
-  filters or a filesystem monitor. Keep the index read-only. Recheck access
-  before displaying a diff. Session entries are metadata, never commands
+  filters or a filesystem monitor. Keep the index read-only. Use a single
+  literal pathspec for a named diff, independent of the summary limit.
+  Share resolved deny roots within one synchronous listing and recheck
+  access after each await. Session entries are metadata, never commands
   or a source of file permissions.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Upstream's `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
@@ -994,8 +999,11 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   the OS filename fix as removing that upstream loader limitation.
 - Domain wildcards match strict subdomains, not the apex or IP literals, in both
   web tools and sandbox prompts. Tests compare this with the pinned proxy matcher.
-- `extensions/search.ts` overrides recursive search. Required exclusions must
-  follow user globs and match literal punctuation as well as nested secrets.
+- `extensions/search.ts` overrides recursive search. Positive ripgrep
+  `--glob` rules override Git ignores. Narrow the walk with file types
+  and check path patterns on NUL-delimited names before counting results.
+  Required exclusions follow user filters and match literal punctuation
+  as well as nested secrets.
   Count matches separately from context lines using ripgrep's NUL filename
   separator. Stop once output is known to exceed the limit. Only that internal
   stop is a success. Report file-access errors as incomplete results, propagate
@@ -1068,8 +1076,8 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   `extensions/files.ts` and, for `ls`, `extensions/search.ts`). `authorizeFile` approves a path and the tool opens it
   later, by name: a command still running (on macOS a background process
   outlives its command) can swap a folder for a symlink in between. So read,
-  write and edit use pi's tools with operations that run `/bin/cat` and
-  `/bin/mkdir` through `runSandboxed`, and the OS applies the same rules to
+  write and edit use pi's tools with operations that run `/bin/cat`,
+  `/bin/mkdir` or the file writer through `runSandboxed`. The OS applies the same rules to
   what is really opened. The check still decides and asks; the sandbox does
   not know grants for reading. Costs about 90 ms per operation on macOS.
   - Use one open for access, image detection and content. Stream text to
@@ -1077,12 +1085,17 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
     verify the random end marker even for a request for one line.
     `waitForChildProcess` may give up on a slow pipe. Images, unusual ranges
     and edits need all the bytes. A cut-off edit would cut the file.
-  - A write takes no abort signal and no timeout: half a file is worse.
+  - `lib/save-file.mjs` receives the bytes through stdin in the sandbox.
+    Before replacing a regular file, check its writability, link count,
+    identity and change time. Create a private sibling exclusively, check
+    its size, retain ownership and ordinary permission bits, sync, then
+    rename. A hard stop can leave a temporary sibling. Never fall back to
+    truncating the destination when replacement fails.
   - `.env.example`, `.env.sample` and `.env.template` are opened for writing on
     the host, with no link followed anywhere (`writeTemplate`): the runtime's
     write denies have no exceptions, and `.env.*` is one.
-  - Linux can only bind an existing path, so a granted path that is missing is
-    made first (`prepareGrantedTarget`).
+  - Linux can only bind an existing path. `prepareGrantedTarget` creates
+    missing granted folders. A single-file mount cannot be renamed over.
   - `ls` lists with bash alone (`listInSandbox`): a NUL after each name, because
     a name can hold a newline.
 - **Context files are judged where they really are** (`lib/context-files.mjs`,
@@ -1145,7 +1158,7 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   Nothing has to be forgotten when a file changes: the write is allowed at
   once only when the file is, byte for byte, one of the contents the model has
   seen. Otherwise it is refused once (`toldOf`): the refusal begins with the
-  file's size and time (`fileVersion`, a regular file only), and the same
+  file's size and time (`fileVersion`, a regular file only), and a later
   write goes through when the conversation holds such a refusal for the file
   as it is now, from an earlier message than the one this call is in (two
   writes in one message were both sent before either answer could be read).

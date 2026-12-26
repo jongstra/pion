@@ -71,7 +71,7 @@ export function registerChanges(pi: ExtensionAPI) {
         const path = resolve(ctx.cwd, name);
         const readable = () => pi.getActiveTools().includes('read') && !cannotBeShown(path) && allowed()(path);
         if (!readable()) return ctx.ui.notify('Read access is required. Check /permissions <path>.', 'warning');
-        const now = await gitStatus(ctx.cwd);
+        const now = await gitStatus(ctx.cwd, path);
         if (!now) return ctx.ui.notify('Git status unavailable. Cannot compare this file.', 'warning');
         if (!now.files.has(relative(ctx.cwd, path))) return ctx.ui.notify('No listed Git change for this file.', 'warning');
         if (!readable()) return ctx.ui.notify('Read access changed. Check /permissions <path>.', 'warning');

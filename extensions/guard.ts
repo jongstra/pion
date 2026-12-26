@@ -60,8 +60,11 @@ export default function (pi: ExtensionAPI) {
         }
         // A grant restarts the sandbox with the new rule; refusals above need no sandbox.
         requireSandbox();
+        const reason = result.kind === "write"
+          ? "Atomic saves need a writable folder. Edit rule can allow the whole folder, including its other files."
+          : undefined;
         const failure = sandboxState.grant
-          ? await sandboxState.grant(result.kind, result.path, ctx)
+          ? await sandboxState.grant(result.kind, result.path, ctx, reason)
           : { reason: `Permission required for ${result.kind} "${result.path}", but the sandbox extension is not loaded.` };
         if (failure) return block(failure.reason);
       }

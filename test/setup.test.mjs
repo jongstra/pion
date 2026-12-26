@@ -210,6 +210,71 @@ test("a later setup keeps the user's other servers, comments, keys and model lis
   assert.deepEqual(json(dir, "settings.json").enabledModels, ["omlx/org/New-Model"]);
 });
 
+test("reselecting a covered model keeps the list, including bare IDs, suffixes and literal globs", { skip }, async t => {
+  const models = ["m", "instruct[1m]", "instruct1", "org/selected", "other"].map(id => ({ id }));
+  const { baseUrl } = await modelServer(t, { models });
+  const dir = agentFolder();
+  writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { office: { baseUrl } } }));
+  for (const [id, rule] of [
+    ["m", "m"], ["m", "office/m"], ["m", "office/m:high"], ["m", " OFFICE/m* "],
+    ["instruct[1m]", "office/instruct[1m]"], ["org/selected", "org/selected"],
+  ]) {
+    const settings = { defaultProvider: "office", defaultModel: id, enabledModels: [rule] };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
+    await setup({ agentDir: dir, templates, io: script(["1", baseUrl, "1"]).io, machine: LINUX, servers: [] });
+    assert.deepEqual(json(dir, "settings.json"), settings, rule);
+  }
+});
+
+test("setup asks before widening a list when a literal ID looks like a matching pattern", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { models: [{ id: "instruct1" }, { id: "instruct[1m]" }] });
+  const dir = agentFolder(), literal = "office/instruct[1m]";
+  writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { office: { baseUrl } } }));
+  const run = (/** @type {string} */ answer) => setup({ agentDir: dir, templates, machine: LINUX, servers: [],
+    io: script(["1", baseUrl, "1", answer]).io });
+  for (const [answer, extra] of [["q", ""], ["", "office/instruct1"], ["2", "office/**"]]) {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ enabledModels: [literal] }));
+    if (answer === "q") {
+      const before = contents(dir);
+      await assert.rejects(run(answer), SetupStopped);
+      assert.deepEqual(contents(dir), before);
+    } else {
+      await run(answer);
+      assert.deepEqual(json(dir, "settings.json").enabledModels, [literal, extra]);
+    }
+  }
+});
+
+test("choosing one new literal ID keeps a lookalike outside the list", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { models: [{ id: "instruct[1m]" }, { id: "instruct1" }] });
+  const dir = agentFolder();
+  writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { office: { baseUrl } } }));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ enabledModels: ["office/other"] }));
+  const run = (/** @type {string[]} */ answers) => setup({ agentDir: dir, templates, machine: LINUX, servers: [],
+    io: script(["1", baseUrl, ...answers]).io });
+  await run(["1", "1"]);
+  const saved = contents(dir);
+  await run(["1"]);
+  await assert.rejects(run(["2", "q"]), SetupStopped);
+  assert.deepEqual(contents(dir), saved);
+});
+
+test("a model list changed while setup is open wins over the original settings", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { models: [{ id: "m" }] });
+  const dir = agentFolder();
+  const settings = { enabledModels: ["office/m"] };
+  const { io } = script(["1", baseUrl, "office", "1"]);
+  const original = io.ask;
+  io.ask = async prompt => {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
+    return original(prompt);
+  };
+  const before = contents(dir).slice(0, 2);
+  await assert.rejects(setup({ agentDir: dir, templates, io, machine: LINUX, servers: [] }), /approved models changed/);
+  assert.deepEqual(contents(dir).slice(0, 2), before);
+  assert.deepEqual(json(dir, "settings.json"), settings);
+});
+
 test("the first server stays for someone who uses it", { skip }, async t => {
   const { baseUrl } = await modelServer(t, { probe: OMLX, models: [{ id: "m" }] });
   /** @type {Record<string, (dir: string) => void>} */
@@ -393,7 +458,7 @@ test("setup respects a custom provider's metadata opt-out and keeps it on save",
   const dir = agentFolder();
   const providers = { office: { baseUrl, lmStudioMetadata: false } };
   writeFileSync(join(dir, "models.json"), JSON.stringify({ providers }));
-  await setup({ agentDir: dir, templates, io: script(["1", baseUrl, "1"]).io, machine: MAC, servers: [] });
+  await setup({ agentDir: dir, templates, io: script(["1", baseUrl, "1", "1"]).io, machine: MAC, servers: [] });
   assert.deepEqual(seen.map(call => call.url), ["/v1/models", "/v1/chat/completions"]);
   assert.deepEqual(json(dir, "models.json").providers, providers);
 });

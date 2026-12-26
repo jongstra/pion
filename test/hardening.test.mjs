@@ -184,7 +184,7 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
   mkdirSync(agent);
   writeFileSync(join(agent, 'models.json'), '{"providers":{"test":{"baseUrl":"http://127.0.0.1:1/v1"}}}');
   writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["test/**"]}');
-  const quit = (/** @type {Record<string, string>} */ options = {}) => spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const quit = (/** @type {Record<string, string>} */ options = {}, /** @type {string[]} */ flags = []) => spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { SessionManager } from './node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js';
     import { InteractiveMode, formatResumeCommand } from './node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js';
@@ -204,13 +204,22 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
       sessionManager: saved, stop() {}, themeController: { disableAutoSync() {} },
       ui: { terminal: { drainInput() {} } }, runtimeHost: { dispose() {} },
     });
-  `, file, PI_CLI], { cwd: root, env: { ...process.env, ...options, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  `, file, PI_CLI, ...flags], { cwd: root, env: { ...process.env, ...options, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' }, encoding: 'utf8' });
   const result = quit();
   assert.equal(result.status, 0, result.stderr);
   const session = " --session '" + file.replaceAll("'", "'\\''") + "'";
   assert.equal(result.stdout.trim().split('\n').at(-1), "pion --exclude-tools grep" + session);
   assert.doesNotMatch(result.stdout, /hidden|--api-key/);
-  const limited = quit({ PION_REVIEW: '1', PION_STRICT_SECRETS: '1', PION_ONLY_PROVIDER: 'test', PION_ONLY_MODEL: 'group/a b' });
+  for (const [flags, expected] of /** @type {const} */ ([
+    [['-nt'], '--no-tools'], [['-nbt', '-t', 'read, find'], "--no-builtin-tools --tools 'read,find'"],
+    [['--tools', 'read', '--', '--tools', 'hidden'], '--tools read'],
+  ])) {
+    const selected = quit({}, [...flags]);
+    assert.equal(selected.status, 0, selected.stderr);
+    assert.equal(selected.stdout.trim().split('\n').at(-1), 'pion ' + expected + ' --exclude-tools grep' + session);
+  }
+  const limited = quit({ PION_REVIEW: '1', PION_STRICT_SECRETS: '1', PION_ONLY_PROVIDER: 'test', PION_ONLY_MODEL: 'group/a b' },
+    ['--tools', 'read,grep,find,ls']);
   assert.equal(limited.status, 0, limited.stderr);
   assert.equal(limited.stdout.trim().split('\n').at(-1),
     "pion --review --exclude-tools grep --strict-secrets --only-provider test --model 'test/group/a b'" + session);

@@ -532,7 +532,7 @@ async function checks() {
   writeFileSync(join(repo, 'large.txt'), 'x'.repeat(14000));
   // The two reads would exhaust the budget. The model still needs the failure status.
   const readsAndFailure = [call('read', { path: 'large.txt' }), call('read', { path: 'large.txt' }), call('bash', { command: 'exit 1' })];
-  const failure = [call('bash', { command: 'cat large.txt large.txt; exit 1' })];
+  const failure = [call('bash', { command: 'cat large.txt large.txt; echo ERROR_AT_END >&2; exit 1' })];
   const budgetTurns = [];
   const steps = [readsAndFailure, failure, [call('subagent', { mode: 'work', tasks: ['Check the files'] })], readsAndFailure, 'REPORT', 'DONE'];
   respond = request => { budgetTurns.push(request); return steps.shift() ?? 'UNEXPECTED'; };
@@ -542,7 +542,7 @@ async function checks() {
   assert.equal(reads.messages.at(-3).content.length, 14000);
   assert.match(reads.messages.at(-2).content, /output trimmed/);
   assert.equal(reads.messages.at(-1).content, '[tool failed]');
-  assert.match(failed.messages.at(-1).content, /tool failed, output trimmed/);
+  assert.match(failed.messages.at(-1).content, /tool failed, output trimmed.*ERROR_AT_END.*Command exited with code 1/s);
   assert.equal(reads.max_completion_tokens, 2048);
   assert.equal(failed.max_completion_tokens, 2048);
   assert.match(report.messages.at(-3).content, /^x+\n\[Pion: output trimmed/);

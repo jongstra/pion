@@ -49,7 +49,7 @@ test('no Pion source names a sampling parameter', () => {
 
 test('private pi imports stay inside the compatibility modules', () => {
   assert.deepEqual(using(/(?:node_modules\/@earendil-works\/|@earendil-works\/pi-[\w-]+\/dist\/)/),
-    ['lib/extension-check.mjs', 'lib/pi-credentials.mjs', 'lib/pi-session.mjs', 'lib/pi-tools.mjs']);
+    ['lib/extension-check.mjs', 'lib/pi-credentials.mjs', 'lib/pi-models.mjs', 'lib/pi-session.mjs', 'lib/pi-tools.mjs']);
 });
 
 test('the public pi exports patch the same classes the modular CLI runs', async () => {

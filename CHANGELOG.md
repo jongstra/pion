@@ -1,5 +1,20 @@
 # What changed
 
+## 0.7.1 (December 2026)
+
+- `edit` and `write` [save ordinary files atomically](docs/reference.md#saving-files).
+  An interrupted save leaves the original or the complete replacement.
+  Atomic saves require a writable parent folder and a single hard link.
+- `pion setup` preserves narrow model lists when you reselect an approved
+  model. It recognizes bare IDs, literal brackets and thinking suffixes.
+- The printed resume command keeps `--tools`, `--no-tools` and
+  `--no-builtin-tools`.
+- `find` and `grep` respect Git ignores even with filename filters.
+- When a failed command's log is too long, Pion keeps the final diagnostic
+  and exit code when space allows.
+- [`/changes`](docs/reference.md#review-changes) spends less time checking
+  paths. A named diff works even when the summary exceeds 250 entries.
+
 ## 0.7.0 (December 2026)
 
 - [`/changes`](docs/reference.md#review-changes) lists session edits,

@@ -102,7 +102,7 @@ test('review, strict secrets and an exact model survive a mode switch without re
   assert.equal(env.PION_ONLY_MODEL, 'org/m');
   assert.equal(env.PION_STRICT_SECRETS, '1');
   assert.equal(env.PION_REVIEW, '1');
-  const prefix = resumeLauncher(sessionRestrictions(env), /-xt (\S+)/.exec(runs[1])?.[1].split(','));
+  const prefix = resumeLauncher(sessionRestrictions(env), { excludeTools: /-xt (\S+)/.exec(runs[1])?.[1].split(',') });
   assert.deepEqual(prefix, ['pion', '--review', '--exclude-tools', 'grep,ls', '--strict-secrets', '--only-provider', 'local', '--model', 'local/org/m']);
   const resumed = runLauncher(f, { PI_STUB_ENV: envFile }, [...prefix.slice(1), '--session', 'sid']);
   assert.equal(resumed.status, 0, resumed.stderr);
