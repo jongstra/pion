@@ -13,6 +13,8 @@
   checks the requested path. You can quit at the API key prompt with `q`.
 - **Long chats.** Pion now scans the conversation for rejected tool calls
   without copying the rest of the chat at every assistant reply.
+- **Large files and searches.** Pion streams text reads and stops searches
+  once results overflow. `grep` counts matches separately from context lines.
 - **Large folders.** The `ls` tool stops checking names once it knows the
   list is full and another visible entry exists.
 - **Standalone docs.** Pion no longer installs Context, its slash command or

@@ -857,8 +857,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   web tools and sandbox prompts. Tests compare this with the pinned proxy matcher.
 - `extensions/search.ts` overrides recursive search. Required exclusions must
   follow user globs and match literal punctuation as well as nested secrets.
-  Ripgrep file-access errors return partial results with an explicit notice;
-  syntax/usage errors still fail. Separate stderr without changing shell output.
+  Count matches separately from context lines using ripgrep's NUL filename
+  separator. Stop once output is known to exceed the limit. Only that internal
+  stop is a success. Report file-access errors as incomplete results, propagate
+  cancellation and fail syntax errors. Keep diagnostics separate from hits.
 - Model streams use async-local transport scoping to reject HTTP redirects;
   model discovery rejects redirects too. Test actual HTTP, not just model URLs.
 - Normalize/check tool paths before execution; apply read-budget trimming
@@ -925,8 +927,11 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   `/bin/mkdir` through `runSandboxed`, and the OS applies the same rules to
   what is really opened. The check still decides and asks; the sandbox does
   not know grants for reading. Costs about 90 ms per operation on macOS.
-  - A read ends with a random mark. `waitForChildProcess` may give up on a
-    slow pipe, and an edit of a cut-off read would cut the file.
+  - Use one open for access, image detection and content. Stream text to
+    pi's line selector with backpressure. Keep the 100 MiB input limit and
+    verify the random end marker even for a request for one line.
+    `waitForChildProcess` may give up on a slow pipe. Images, unusual ranges
+    and edits need all the bytes. A cut-off edit would cut the file.
   - A write takes no abort signal and no timeout: half a file is worse.
   - `.env.example`, `.env.sample` and `.env.template` are opened for writing on
     the host, with no link followed anywhere (`writeTemplate`): the runtime's

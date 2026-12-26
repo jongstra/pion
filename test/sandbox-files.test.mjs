@@ -12,8 +12,9 @@ const cwd = join(temp, 'repo'), agent = join(temp, 'agent');
 mkdirSync(cwd); mkdirSync(agent);
 process.env.PI_CODING_AGENT_DIR = agent;
 const { sandboxManager, sandboxState } = await import('../lib/sandbox-state.mjs');
-const { readInSandbox, writeInSandbox, editOperations, prepareGrantedTarget, writeTemplate } = await import('../lib/sandbox-files.mjs');
+const { readInSandbox, readOperations, writeInSandbox, editOperations, prepareGrantedTarget, writeTemplate } = await import('../lib/sandbox-files.mjs');
 const { default: files } = await import('../extensions/files.ts');
+const { searchResults } = await import('../lib/search.mjs');
 const { default: searchTools } = await import('../extensions/search.ts');
 const original = { wrapWithSandboxArgv: sandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: sandboxManager.cleanupAfterCommand };
 after(() => { Object.assign(sandboxManager, original); sandboxState.ready = false; rmSync(temp, { recursive: true, force: true }); });
@@ -93,6 +94,85 @@ test('any file name and any bytes come through unchanged, an empty file included
     assert.ok((await readInSandbox(join(cwd, name), cwd)).equals(content), name);
   }
   assert.ok(!existsSync(join(cwd, 'pwned')));
+});
+
+test('text streams from one open, including the sniffed header, before the producer finishes', async () => {
+  const path = join(cwd, 'stream.txt'), release = join(cwd, 'release');
+  const bytes = Buffer.from('º'.repeat(4095) + '😀' + 'x'.repeat(256 * 1024));
+  writeFileSync(path, bytes);
+  commands = [];
+  // The producer pauses halfway through the emoji. The end marker arrives later.
+  rewrite = command => command.replace(`/bin/cat -- '${path}'`,
+    `head -c 8192 '${path}'; for ((i=0;i<200;i++)); do [ -f release ] && break; sleep 0.02; done; [ -f release ] || exit 1; tail -c +8193 '${path}'`);
+  try {
+    const file = readOperations(cwd, path);
+    await file.access(path);
+    assert.equal(await file.detectImageMimeType?.(path), null);
+    const chunks = [];
+    assert.ok(file.createReadStream);
+    for await (const chunk of file.createReadStream(path, {})) {
+      if (!chunks.length) {
+        assert.ok(chunk.length >= 4100 && chunk.length <= 8192);
+        writeFileSync(release, '');
+      }
+      chunks.push(chunk);
+    }
+    assert.deepEqual(Buffer.concat(chunks), bytes);
+    assert.equal(commands.length, 1);
+  } finally { rewrite = command => command; }
+});
+
+test('streamed ranges match Pi for BOM, UTF-8, long lines, truncation and the last empty line', async () => {
+  const path = join(cwd, 'ranges.txt');
+  const { createReadToolDefinition } = await import('@earendil-works/pi-coding-agent');
+  const reference = /** @type {any} */ (createReadToolDefinition(cwd, { operations: {
+    access: async () => {}, readFile: async () => readFileSync(path),
+  } }));
+  writeFileSync(path, '\uFEFFfirst\r\n' + 'é'.repeat(32000) + '\n' + '中文😀\n'.repeat(2001) + 'last\n');
+  for (const range of [{}, { offset: 1, limit: 1 }, { offset: 2, limit: 1 }, { offset: 3 },
+    { offset: 2003, limit: 3 }, { offset: 2005 }, { offset: 3.5, limit: 2 }, { limit: -1 }, { limit: 0 }]) {
+    const params = { path, ...range };
+    commands = [];
+    const result = await run('read', params);
+    assert.deepEqual(result, await reference.execute('id', params, undefined, undefined, { cwd }), JSON.stringify(range));
+    assert.equal(commands.length, 1);
+  }
+  writeFileSync(path, '');
+  assert.deepEqual(await run('read', { path }), await reference.execute('id', { path }, undefined, undefined, { cwd }));
+});
+
+test('early stop and cancellation both stop the producer and clean up once', async () => {
+  const path = join(cwd, 'unfinished.txt');
+  const cleanup = sandboxManager.cleanupAfterCommand;
+  let cleaned = 0;
+  sandboxManager.cleanupAfterCommand = () => { cleaned++; };
+  rewrite = () => 'head -c 8192 /dev/zero; sleep 5; exit 1';
+  try {
+    const first = readOperations(cwd, path);
+    assert.ok(first.createReadStream);
+    for await (const chunk of first.createReadStream(path, {})) {
+      assert.ok(chunk.length > 0);
+      break;
+    }
+    assert.equal(cleaned, 1);
+    const cancel = new AbortController();
+    const file = readOperations(cwd, path, cancel.signal);
+    await file.access(path);
+    cancel.abort();
+    await assert.rejects(file.readFile(path), /abort/i);
+    assert.equal(cleaned, 2);
+  } finally { rewrite = command => command; sandboxManager.cleanupAfterCommand = cleanup; }
+});
+
+test('a late read failure cannot return even a requested first line', async () => {
+  const path = join(cwd, 'late.txt');
+  writeFileSync(path, 'first\n' + 'a'.repeat(250000));
+  try {
+    rewrite = () => `cat '${path}'`;
+    await assert.rejects(run('read', { path, limit: 1 }), /stopped before its end/);
+    rewrite = () => `cat '${path}'; echo "cat: Permission denied" >&2; exit 1`;
+    await assert.rejects(run('read', { path, limit: 1 }), /EACCES/);
+  } finally { rewrite = command => command; }
 });
 
 test('an image is recognised from the same read', async () => {
@@ -201,4 +281,61 @@ test('ls lists in the sandbox: any name, folders marked, dangling links and secr
   try { await assert.rejects(() => run('ls', { path: dir }), /stopped before its end/); } finally { rewrite = command => command; }
   sandboxState.ready = false;
   try { await assert.rejects(() => run('ls', { path: dir }), /tools and model requests are blocked/); } finally { sandboxState.ready = true; }
+});
+
+test('search preserves split UTF-8, filenames with punctuation and the exact boundary', () => {
+  const result = searchResults('grep', 1, 1);
+  const bytes = Buffer.from('a:2-🌳\x001-before\na:2-🌳\x002:hit\na:2-🌳\x003-after\n');
+  for (const byte of bytes) assert.equal(result.push(Buffer.from([byte])), false);
+  assert.deepEqual(result.finish(), { text: 'a:2-🌳-1-before\na:2-🌳:2:hit\na:2-🌳-3-after', truncated: false });
+  const paths = searchResults('find', 1, 0);
+  assert.equal(paths.push(Buffer.from('é\n😀\0')), false);
+  assert.equal(paths.push(Buffer.from('next\0')), true);
+  assert.deepEqual(paths.finish(), { text: 'é\n😀', truncated: true });
+
+  const long = searchResults('grep', 2, 0);
+  const prefix = 'x'.repeat(49999);
+  assert.equal(long.push(Buffer.from(prefix + '😀')), true);
+  assert.deepEqual(long.finish(), { text: prefix, truncated: true });
+});
+
+test('grep limits matches while keeping surrounding context and ignoring hidden credentials', async () => {
+  const path = join(cwd, 'grep-fixture');
+  mkdirSync(path);
+  const name = 'code:1-test.txt';
+  writeFileSync(join(path, name), 'first\n✓ hit\nthird\nfourth\nfifth\n✓ hit 2\nseventh\n');
+  writeFileSync(join(path, '.env'), 'secret hit\n');
+  const grep = async (/** @type {number} */ limit) =>
+    (await run('grep', { path, pattern: 'hit', limit, context: 1 })).content[0].text;
+  const limited = await grep(1);
+  assert.match(limited, /code:1-test.txt-1-first\n.*:2:✓ hit\n.*-3-third\n\[Pion: results truncated/);
+  assert.doesNotMatch(limited, /fifth|hit 2|secret|\x00/);
+  const both = await grep(2);
+  assert.match(both, /:6:✓ hit 2\n.*-7-seventh/);
+  assert.doesNotMatch(both, /truncated|secret|\x00/);
+  const one = (await run('find', { path, pattern: '*', limit: 1 })).content[0].text;
+  assert.ok(one.endsWith(name), one);
+  await assert.rejects(run('grep', { path, pattern: '[' }), /Search failed.*regex/s);
+});
+
+test('search stops the producer at overflow without masking cancellation or failures', async () => {
+  // The marker is written only if Pion lets the command finish.
+  const slow = 'sleep 2; touch UNNECESSARY';
+  try {
+    for (const kind of ['find', 'grep']) {
+      const emit = kind === 'find' ? 'first\\000second\\000' : 'first\\0001:hit\\nsecond\\0001:hit\\n';
+      rewrite = () => `printf '${emit}'; ${slow}`;
+      const output = (await run(kind, { path: cwd, pattern: 'hit', limit: 1 })).content[0].text;
+      assert.match(output, /^first.*\n\[Pion: results truncated/);
+      assert.doesNotMatch(output, /second/);
+      assert.ok(!existsSync(join(cwd, 'UNNECESSARY')));
+    }
+    rewrite = () => 'exit 2';
+    assert.match((await run('grep', { pattern: 'none' })).content[0].text, /No matches found.*search incomplete/s);
+    rewrite = () => 'printf "error" >&2; exit 2';
+    await assert.rejects(run('grep', { pattern: 'bad' }), /Search failed.*error/);
+    const cancel = new AbortController();
+    rewrite = () => { cancel.abort(); return slow; };
+    await assert.rejects(tools.find.execute('id', { pattern: '*' }, cancel.signal, undefined, { cwd }), /abort/i);
+  } finally { rewrite = command => command; }
 });

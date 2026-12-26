@@ -1155,6 +1155,13 @@ they can access. Keep live secrets out of working trees.
 Searching follows the same rules. `grep` and `find` skip secret and denied
 files, hidden and nested ones included, whatever globs the agent passes. `ls`
 leaves protected entries out. Search does not follow links to folders.
+`grep` counts matches separately from context lines. Both searches stop
+once an extra result or the 50,000-byte output limit proves they must
+truncate. Narrow the search when the result says it was cut short.
+
+For ordinary text, `read` streams the file and keeps the selected lines.
+Pion still counts to the end and checks that the read completed. The
+100 MiB input limit applies even when asking for one line.
 
 ### How commands run
 

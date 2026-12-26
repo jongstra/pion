@@ -1,4 +1,4 @@
-import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from '@earendil-works/pi-coding-agent';
+import { createBashToolDefinition, type BashOperations, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
@@ -76,7 +76,7 @@ export default function (pi: ExtensionAPI) {
     for (const message of said) ctx.ui.notify(message, 'warning');
     return said;
   };
-  const bash = (exec = runSandboxed) => createBashToolDefinition(process.cwd(), {
+  const bash = (exec: BashOperations['exec'] = runSandboxed) => createBashToolDefinition(process.cwd(), {
     operations: { exec }, shellPath: '/bin/bash', exposeSessionEnvironment: false,
   });
   pi.registerTool({
@@ -128,7 +128,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('user_bash', async (_event, ctx) => {
     live = ctx;
     return sandboxState.ready
-      ? { operations: { exec: async (...args: Parameters<typeof runSandboxed>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
+      ? { operations: { exec: async (...args: Parameters<BashOperations['exec']>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
       : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
   });
 
