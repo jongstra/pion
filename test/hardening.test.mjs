@@ -180,6 +180,10 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
 test('interactive quit resumes the exact saved chat through Pion only', () => {
   // Run the pinned shutdown path in a child because it calls process.exit().
   const file = join(dir, "user's saved chat.jsonl");
+  const agent = join(dir, 'resume-agent');
+  mkdirSync(agent);
+  writeFileSync(join(agent, 'models.json'), '{"providers":{"test":{"baseUrl":"http://127.0.0.1:1/v1"}}}');
+  writeFileSync(join(agent, 'settings.json'), '{"enabledModels":["test/**"]}');
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { SessionManager } from './node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js';
@@ -189,14 +193,18 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
     assert.equal(formatResumeCommand(saved), undefined); // piped output
     process.stdout.isTTY = true;
     assert.equal(formatResumeCommand(SessionManager.inMemory(process.cwd())), undefined);
-    const unsafe = SessionManager.open(process.argv[1] + '\\nline.jsonl');
+    assert.match(formatResumeCommand(saved), /^pi /);
+    const path = process.argv[1];
+    process.argv[1] = process.argv[2];
+    await import('./lib/runtime.mjs');
+    const unsafe = SessionManager.open(path + '\\nline.jsonl');
     unsafe.appendMessage({ role: 'user', content: 'hello', timestamp: Date.now() });
     assert.equal(formatResumeCommand(unsafe), undefined);
     await InteractiveMode.prototype.shutdown.call({
       sessionManager: saved, stop() {}, themeController: { disableAutoSync() {} },
       ui: { terminal: { drainInput() {} } }, runtimeHost: { dispose() {} },
     });
-  `, file], { cwd: root, encoding: 'utf8' });
+  `, file, PI_CLI], { cwd: root, env: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' }, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim().split('\n').at(-1), "pion --session '" + file.replaceAll("'", "'\\''") + "'");
 });

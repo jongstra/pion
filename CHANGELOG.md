@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **Smaller installs.** The installed runtime omits dependency type
-  declarations, source maps, duplicate SDK sources and native Windows
-  sandbox binaries. Development checkouts keep them.
+- **Smaller installs.** Pion and its vendored Pi command share the modular
+  runtime. The installer also trims duplicate sources, type declarations,
+  maps, tests and selected assets from dependencies. The checkout keeps them.
 - **Getting started.** `pion --help` works offline before setup. Type `/` in a
   chat for quick access to network mode, models, diagnostics and permissions.
 - **Permissions.** `/permissions` shows current access, added folders,

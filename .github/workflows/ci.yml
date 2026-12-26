@@ -64,6 +64,9 @@ jobs:
           sh install.sh
           "$HOME/.local/bin/pion" --version
           node "$HOME/.pion/dist/bin/check-runtime.mjs"
+          node --import ./test/isolate-home.mjs test/installed-runtime.mjs "$HOME/.pion/dist"
+          PION_TEST_ROOT="$HOME/.pion/dist" node test/sandbox-acceptance.mjs
+          PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs
           test ! -e "$HOME/.pion/dist/node_modules/@neuledge/context"
           test ! -L "$HOME/.local/bin/pion-context"
           ln -s "$HOME/.pion/dist/node_modules/.bin/context" "$HOME/.local/bin/pion-context"

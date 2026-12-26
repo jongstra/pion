@@ -199,9 +199,10 @@ Good to know:
 - **Pion runs from `~/.pion/dist`, not from the checkout.** You can move or
   delete the checkout. Edits to it, or a `git pull`, do nothing until
   `sh install.sh` runs again (see [Updating](#updating)).
-  The installed runtime omits dependency type declarations, JavaScript source
-  maps, duplicate SDK sources and native Windows sandbox binaries. Use the
-  checkout for development and source-level debugging.
+  The installed commands share a single copy of Pi’s modular code. The
+  installer trims duplicate sources, maps, declarations and selected tests
+  and assets from dependencies. Use the checkout for development and
+  source-level debugging.
 - **`~/.pion/agent` is private.** The launcher keeps it `chmod 700` and the
   agent has no access to it: session transcripts hold everything the model
   saw.

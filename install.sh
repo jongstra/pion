@@ -102,31 +102,7 @@ echo "==> Installing Pion's pinned runtime dependencies"
 (cd "$DIST_NEW" && npm ci --omit=dev --omit=peer --no-audit --no-fund --loglevel=error \
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
 
-# Work on regular files in the staged dependency tree. Never follow links.
-# Native Windows is not a Pion target. WSL uses the Linux sandbox.
-(
-  if [ -L "$DIST_NEW/node_modules" ]; then install_error 'Expected a local dependency directory.'; fi
-  cd "$DIST_NEW/node_modules"
-  find . -type f \( \
-    -name '*.d.ts' -o -name '*.d.[cm]ts' -o \
-    -name '*.d.ts.map' -o -name '*.d.[cm]ts.map' -o \
-    -name '*.js.map' -o -name '*.[cm]js.map' -o \
-    -path './@anthropic-ai/sandbox-runtime/vendor/srt-win/arm64/srt-win.exe' -o \
-    -path './@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe' \
-  \) -exec rm -f {} +
-
-  # These SDKs ship their TypeScript beside the compiled entry points.
-  # Keep sources that lack a matching runtime file, and all other packages.
-  find . -type f \( -path './openai/src/*.ts' -o -path './openai/src/*.cts' -o \
-    -path './@anthropic-ai/sdk/src/*.ts' -o -path './@anthropic-ai/sdk/src/*.cts' \) \
-    -exec node -e '
-      const fs = require("node:fs");
-      for (const file of process.argv.slice(1)) {
-        const compiled = file.replace("/src/", "/").replace(/ts$/, "js");
-        if (fs.statSync(compiled, { throwIfNoEntry: false })?.isFile()) fs.unlinkSync(file);
-      }
-    ' {} +
-)
+node "$PION_DIR/scripts/stage-runtime.mjs" "$DIST_NEW"
 
 # Safety net: some npm versions (seen on 9.x) with --omit=peer skip creating the
 # vendored pi bin shim even though the package installs fine — other tools
@@ -161,6 +137,7 @@ fi
 # Validate the actual production dependency layout before touching the old runtime.
 # The launcher runs pi's modular entry (see lib/launcher.mjs), so check that one.
 node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version >/dev/null
+PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 NODE_DISABLE_COMPILE_CACHE=1 "$DIST_NEW/node_modules/.bin/pi" --version >/dev/null
 node "$DIST_NEW/bin/check-runtime.mjs"
 echo pion-runtime-v1 > "$DIST_NEW/.pion-runtime"
 

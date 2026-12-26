@@ -140,8 +140,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
   `-dirty` suffix means Git reported changes in the checkout at build time,
   even if they were untracked files outside the runtime.
-  Trim only staged dependencies, before runtime validation. For the two
-  SDK source trees check for the matching compiled file. Keep the Linux
+  Trim only staged dependencies, before runtime validation. When dropping
+  duplicate sources, check for the matching compiled file. Keep the Linux
   and macOS sandbox assets, including those needed in WSL. Remove an old
   `pion-context` symlink only after success and only for this runtime.
 
@@ -423,9 +423,16 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 - **Vendored pins.** Pi and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
-  Before validation, `install.sh` drops TypeScript declarations and their maps
-  plus JavaScript source maps, duplicate SDK sources and native Windows
-  executables from the staged dependencies. The checkout keeps them. To test the installed runtime with the loopback model, run
+  Before validation, [the staging script](../scripts/stage-runtime.mjs)
+  removes declarations, maps, build metadata, duplicate sources and selected
+  tests, images and platform assets. It only visits regular files in the new
+  tree. Review the Pi version, CLI bootstrap, RPC and library entry points
+  before changing pins. The installed entries delegate to the modular files.
+  Keep the original paths for npm and Pi's public exports.
+  Run `node --import ./test/isolate-home.mjs test/installed-runtime.mjs "$HOME/.pion/dist"`
+  to check the entry points and report the sum of regular file sizes and
+  the installed package count. CI requires review above 56 MiB or 130 packages.
+  To test the installed runtime with the loopback model, run
   `PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs`.
   When changing pins, check the upstream licenses and notices, including
   the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
@@ -448,6 +455,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   settings select the outer shell or inherit the full host environment.
 - **Pi resume hint.** `lib/runtime-patches.mjs` changes the pinned modular
   CLI's `formatResumeCommand`, which serves both exit and restart hints.
+  Only Pion's preload marks `InteractiveMode` to select this behavior.
+  The vendored plain `pi` command still prints its own resume hint.
   On a pi update, check whether upstream supports setting the launcher.
   Test a saved session, an unsaved session and a path with spaces.
 - **Runtime policy patch:** `npm ci` runs `lib/runtime-patches.mjs` on
@@ -774,9 +783,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   Leading help flags and help for setup and doctor must work without a
   configured server. Later arguments can be prompt text or option values.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
-  Since pi 0.84.3 `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
-  own private ModelRuntime, which the preload cannot patch: under it, model
-  authorization silently did nothing (an unapproved model received prompts).
+  Upstream's `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
+  own private ModelRuntime. The preload cannot patch that copy, and an
+  unapproved model once received prompts. The installed copy shares the
+  modular code, but the preload still checks its entry path.
   `lib/runtime.mjs` refuses any other entry; `test/launcher-acceptance.mjs`
   asserts an unapproved model gets zero requests. Patching a class from the
   modular tree only works when pi runs from that same tree.

@@ -90,6 +90,19 @@ test('installer trims staged dependencies without following symlinks or dropping
 : > extensions/keep.d.ts
 mkdir -p node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64
 : > node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe
+mkdir -p node_modules/zod/src/v4/core/tests node_modules/lovely-mermaid/src node_modules/lovely-mermaid/dist
+mkdir -p node_modules/@earendil-works/pi-coding-agent/docs/images node_modules/node-forge/dist
+: > node_modules/zod/src/v4/core/tests/validation.ts
+: > node_modules/zod/src/v4/core/tests/LICENSE
+: > node_modules/zod/src/v4/core/other.ts
+: > node_modules/lovely-mermaid/src/render.ts
+: > node_modules/lovely-mermaid/dist/render.js
+: > node_modules/lovely-mermaid/src/linked.ts
+ln -s "$HOME/outside.d.ts" node_modules/lovely-mermaid/dist/linked.js
+: > node_modules/@earendil-works/pi-coding-agent/docs/images/exy.png
+: > node_modules/@earendil-works/pi-coding-agent/docs/images/interactive-mode.png
+: > node_modules/node-forge/dist/forge.min.js
+: > node_modules/node-forge/dist/other.min.js
 mkdir -p node_modules/openai/src/sub node_modules/openai/sub node_modules/@anthropic-ai/sdk/src
 : > node_modules/openai/src/sub/foo.ts
 : > node_modules/openai/sub/foo.js
@@ -101,7 +114,7 @@ ln -s "$HOME" node_modules/openai/src/external
 mkdir -p 'node_modules/fixture/with spaces'
 cd 'node_modules/fixture/with spaces'
 for file in index.d.ts index.d.mts index.d.cts index.d.ts.map index.d.mts.map index.d.cts.map \\
-  index.js.map index.mjs.map index.cjs.map index.js index.mjs index.cjs index.ts data.map LICENSE; do
+  index.js.map index.mjs.map index.cjs.map index.js index.mjs index.cjs index.ts data.map cache.tsbuildinfo LICENSE; do
   : > "$file"
 done
 ln -s "$HOME" linked
@@ -116,9 +129,32 @@ ln -s "$HOME/outside.d.ts" link.d.ts
   assert.ok(!installed('@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe'));
   assert.ok(!installed('openai/src/sub/foo.ts'));
   assert.ok(!installed('@anthropic-ai/sdk/src/entry.cts'));
-  for (const file of ['openai/sub/foo.js', 'openai/src/foo.ts', 'openai/src/LICENSE', 'openai/src/external/outside.d.ts', '@anthropic-ai/sdk/entry.cjs']) {
+  assert.ok(!installed('zod/src/v4/core/tests/validation.ts'));
+  assert.ok(!installed('lovely-mermaid/src/render.ts'));
+  assert.ok(!installed('@earendil-works/pi-coding-agent/docs/images/exy.png'));
+  assert.ok(!installed('node-forge/dist/forge.min.js'));
+  for (const file of ['openai/sub/foo.js', 'openai/src/foo.ts', 'openai/src/LICENSE', 'openai/src/external/outside.d.ts', '@anthropic-ai/sdk/entry.cjs',
+    'zod/src/v4/core/tests/LICENSE', 'zod/src/v4/core/other.ts', 'lovely-mermaid/dist/render.js', 'lovely-mermaid/src/linked.ts',
+    '@earendil-works/pi-coding-agent/docs/images/interactive-mode.png', 'node-forge/dist/other.min.js']) {
     assert.ok(installed(file), file);
   }
+});
+
+test('a linked Pi entry stops trimming before the swap, leaving the previous runtime in place', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  run(f, 'install.sh', [], extra);
+  writeFileSync(join(f.dist, 'previous'), 'old');
+  writeFileSync(join(f.home, 'standalone.js'), 'keep');
+  writeFileSync(join(f.dir, 'stubs/npm'), `
+cd node_modules/@earendil-works/pi-coding-agent
+printf '{"version":"1.11.0"}' > package.json
+mkdir -p dist/bundle/chunks
+touch dist/bundle/chunks/one.js dist/bundle/cli.js dist/bundle/cli-runtime.js dist/bundle/rpc-entry.js dist/index.js dist/rpc-entry.js
+ln -s "$HOME/standalone.js" dist/bundle/index.js
+`, { flag: 'a' });
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /Review the pinned Pi entry points/);
+  assert.equal(readFileSync(join(f.home, 'standalone.js'), 'utf8'), 'keep');
+  assert.equal(readFileSync(join(f.dist, 'previous'), 'utf8'), 'old');
 });
 
 // An organization's own template: a guessed address must not become an endpoint.
