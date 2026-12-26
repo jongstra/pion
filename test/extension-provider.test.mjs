@@ -79,19 +79,22 @@ test("print recovery restores only terminal overflows or length stops and leaves
 // reached the registry, including endpoints with no context metadata.
 test("provider registers discovered models, fallback windows and explicit limits", { skip: await noLocalServer() }, async t => {
   const { DEFAULT_CONTEXT_WINDOW } = await import("../lib/endpoints.mjs");
+  const requests = [];
   const base = await modelServer(t, (url, res) => {
+    requests.push(url);
     if (url === "/v1/models") res.end(JSON.stringify({ data: [
       { id: "test/model-a", context_length: 4242 },
       { id: "small-output", max_output_tokens: 8192 },
       { id: "large-output", max_completion_tokens: 500000 },
     ] }));
     else if (url === "/api/v0/models") res.end(JSON.stringify({ data: [{ id: "large-output", loaded_context_length: 65536 }] }));
-    else if (url === "/bare/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
+    else if (url === "/bare/v1/models" || url === "/known/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
     else { res.writeHead(404); res.end("{}"); } // No optional LM Studio metadata.
   });
   const baseUrl = base + "/v1";
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
     stub: { baseUrl }, capped: { baseUrl, maxTokens: 100000 }, bare: { baseUrl: base + "/bare/v1" },
+    omlx: { baseUrl: base + "/known/v1" }, unsloth: { baseUrl: base + "/known/v1" },
   } }));
   writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
   const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
@@ -110,6 +113,9 @@ test("provider registers discovered models, fallback windows and explicit limits
   assert.equal(model("bare", "nameless/model")?.maxTokens, 250000);
   assert.equal(model("capped", "test/model-a")?.maxTokens, 100000);
   assert.equal(model("bare", "nameless/model")?.contextWindow, DEFAULT_CONTEXT_WINDOW);
+  assert.deepEqual(requests.filter(url => url.startsWith("/known/")), ["/known/v1/models", "/known/v1/models"]);
+  assert.ok(model("omlx", "nameless/model"));
+  assert.deepEqual(model("unsloth", "nameless/model").samplingParams, { enable_tools: false });
 });
 
 test('provider diagnostics distinguish authentication, empty, malformed, unreachable and available endpoints', { skip: await noLocalServer() }, async t => {
@@ -122,7 +128,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     else if (provider === 'invalid') res.end('RESPONSE_SECRET');
     else if (provider === 'wrongshape') res.end('{"unexpected":true}');
     else if (provider === 'failed') { res.writeHead(503); res.end('{}'); }
-    else if (provider === 'timeout') { /* let the discovery timeout fire */ }
+    else if (provider === 'timeout') setTimeout(() => res.end('{"data":[{"id":"late"}]}'), 600);
     else res.end(JSON.stringify({ data: provider === 'available' ? [{ id: 'model' }] : [] }));
   });
   const expected = {
@@ -133,6 +139,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
   try {
     const providers = Object.fromEntries(Object.keys(expected).map(id => [id, {
       baseUrl: id === 'unreachable' ? 'http://127.0.0.1:1/v1' : `${base}/${id}/v1`,
+      ...(id === 'timeout' && { discoveryTimeoutMs: 100 }),
     }]));
     writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers }));
     const loaded = await discoverAndLoadExtensions([join(PKG_ROOT, 'extensions/provider.ts'), join(PKG_ROOT, 'extensions/doctor.ts')], cwd, agentDir);

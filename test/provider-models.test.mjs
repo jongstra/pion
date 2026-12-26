@@ -80,6 +80,35 @@ test("nativeModelsUrl derives LM Studio's /api/v0/models from a /v1 baseUrl", ()
   assert.equal(nativeModelsUrl("https://org.internal/llm"), null);
 });
 
+test("discovery probes LM Studio aliases but skips the native API on known non-LM servers", async t => {
+  const original = globalThis.fetch, saved = process.env.PION_LMS_PROVIDER;
+  t.after(() => {
+    globalThis.fetch = original;
+    if (saved === undefined) delete process.env.PION_LMS_PROVIDER;
+    else process.env.PION_LMS_PROVIDER = saved;
+  });
+  delete process.env.PION_LMS_PROVIDER;
+  const baseUrl = "https://models.example/v1";
+  const primary = baseUrl + "/models", native = "https://models.example/api/v0/models";
+  /** @type {string[]} */
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    return Response.json({ data: String(url) === primary
+      ? [{ id: "m", max_output_tokens: 512 }, { id: "e", type: "embedding" }]
+      : [{ id: "m", loaded_context_length: 4096 }] });
+  };
+  for (const id of ["omlx", "oMLX", "Unsloth"]) {
+    assert.deepEqual((await discoverModels({ id, baseUrl })).models, [{ id: "m", maxTokens: 512 }]);
+    assert.deepEqual(requests.splice(0), [primary]);
+  }
+  process.env.PION_LMS_PROVIDER = "omlx";
+  for (const id of ["lmstudio", "other", "omlx-alias", "omlx"]) {
+    assert.deepEqual((await discoverModels({ id, baseUrl })).models, [{ id: "m", maxTokens: 512, contextWindow: 4096 }]);
+    assert.deepEqual(requests.splice(0), [primary, native]);
+  }
+});
+
 test("discovery cancels pending metadata when the primary list fails or is empty", async t => {
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
@@ -96,7 +125,7 @@ test("discovery cancels pending metadata when the primary list fails or is empty
       options?.signal?.removeEventListener("abort", onAbort);
       return Response.json({ data: [] });
     };
-    const result = await discoverModels("https://models.example/v1");
+    const result = await discoverModels({ id: "lmstudio", baseUrl: "https://models.example/v1" });
     assert.equal(result.code, code);
     assert.ok(cancelled, code);
   }

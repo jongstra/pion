@@ -542,6 +542,10 @@ Pion asks `<baseUrl>/models` at start and uses what the server offers.
   stay unavailable.
 - Add, rename or delete providers freely. `pion --list-models` shows what each
   one serves.
+- Pion asks all providers at once and waits up to three seconds for each.
+  To shorten the wait for a secondary server, put `"discoveryTimeoutMs": 500`
+  next to its `baseUrl` (1 to 3000 milliseconds). A late model list leaves
+  that provider unavailable until restart. This only affects startup.
 - With LM Studio's `lms` command installed, Pion starts the server on the
   `lmstudio` provider's port if its host is `localhost` or `127.0.0.1`.
   If you renamed that provider, set `PION_LMS_PROVIDER` to its new name.
@@ -555,10 +559,11 @@ rules for shell commands. A public provider would send your code outside; use
 plain `pi` for that.
 
 **Context window and output limit.** Pion takes the context window from the
-server when it reports one: LM Studio's own API (`/api/v0/models`, asked
-automatically) and servers that add `context_length`, `context_window` or
-`max_model_len` to their model list (vLLM, mlx-serve, OpenRouter, Together,
-Mistral, Groq). A model that reports nothing gets 32k, Pion's own guess rather
+model list when the server reports one in `context_length`, `context_window`
+or `max_model_len`. For `/v1` addresses Pion also checks LM Studio's
+`/api/v0/models` for missing limits. It skips that request for providers
+named `omlx` or `unsloth` unless you identify one as LM Studio with
+`PION_LMS_PROVIDER`. A model that reports nothing gets 32k, Pion's own guess rather
 than the server's: it has to leave pi room to work, not just to load, and at 8k
 pi asked for a one-token reply and compacted every turn with no error shown.
 

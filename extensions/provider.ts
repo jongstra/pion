@@ -84,7 +84,7 @@ export default async function (pi: ExtensionAPI) {
   const discovered = await Promise.all(
     endpoints.map(async (endpoint) => {
       const key = storedApiKey(getAgentDir(), endpoint.id) ?? process.env[providerKeyEnv(endpoint.id)];
-      const { models, status, action } = await discoverModels(endpoint.baseUrl, key);
+      const { models, status, action } = await discoverModels(endpoint, key);
       providerState.endpoints.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
       return {
         endpoint,

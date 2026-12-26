@@ -179,6 +179,7 @@ test("a first setup asks for the key, tries a tool call and replaces the templat
   assert.equal(request?.key, `Bearer ${key}`);
   assert.equal(request?.body.tools[0].function.name, "read_file");
   assert.equal(seen.find(({ url }) => url === "/health")?.key, undefined, "no key goes to a server that is not recognized yet");
+  assert.ok(seen.every(({ url }) => url !== "/api/v0/models"), "oMLX never receives LM Studio requests");
 });
 
 test("a later setup keeps the user's other servers, comments, keys and model list", { skip }, async t => {

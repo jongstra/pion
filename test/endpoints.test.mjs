@@ -80,6 +80,15 @@ test("loadEndpoints passes through numeric contextWindow/maxTokens overrides onl
   ]);
 });
 
+test("provider discovery timeouts can only shorten the three-second startup wait", () => {
+  const d = dir();
+  const values = [1, 500, 3000, 0, -1, 1.5, 3001, "1000"];
+  writeFileSync(join(d, "models.json"), JSON.stringify({ providers: Object.fromEntries(values.map((discoveryTimeoutMs, i) =>
+    [`test${i}`, { baseUrl: "http://h/v1", discoveryTimeoutMs }])) }));
+  assert.deepEqual(loadEndpoints(d).map(e => e.discoveryTimeoutMs),
+    [1, 500, 3000, undefined, undefined, undefined, undefined, undefined]);
+});
+
 test("loadEndpoints accepts maxSubagents only as a whole number from 1 to 16", () => {
   const d = dir();
   const values = { one: 1, most: 16, zero: 0, over: 17, half: 1.5, text: "4" };
