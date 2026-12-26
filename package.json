@@ -33,6 +33,7 @@
     ]
   },
   "scripts": {
+    "bench:tasks": "node --import ./test/isolate-home.mjs test/task-benchmark.mjs",
     "bench": "node --import ./test/isolate-home.mjs test/launcher-acceptance.mjs --benchmark",
     "test": "node --import ./test/isolate-home.mjs --test --test-timeout=120000 'test/*.test.mjs'",
     "test:as-linux": "[ \"$(uname -s)\" = Linux ] && echo 'Already on Linux: nothing to simulate.' || TMPDIR=/tmp node --import ./test/as-linux.mjs --import ./test/isolate-home.mjs --test --test-timeout=120000 'test/*.test.mjs'",

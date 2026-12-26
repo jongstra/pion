@@ -136,6 +136,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   The token estimate sums pi's text estimate for that JSON across requests.
   Elapsed time includes startup and tools. These numbers tell you how much
   Pion sends for this script. Model quality and inference speed need a live test.
+- `npm run --silent bench:tasks` grades [three coding tasks](../test/task-cases.mjs)
+  in separate temporary projects. It uses scripted replies by default.
+  See [Comparing coding runs](#comparing-coding-runs) for the live option.
 - `sh install.sh` deploys the checkout to `~/.pion/dist`. Check
   `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
   `-dirty` suffix means Git reported changes in the checkout at build time,
@@ -144,6 +147,38 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   duplicate sources, check for the matching compiled file. Keep the Linux
   and macOS sandbox assets, including those needed in WSL. Remove an old
   `pion-context` symlink only after success and only for this runtime.
+
+### Comparing coding runs
+
+The tasks trace a calculation across files, fix an off-by-one comparison
+and rename a header in two places. The grader checks the requested answer
+or the exact file contents, including untouched files. It never executes
+generated code. An incomplete reply or a failed check makes the command
+exit with a nonzero status.
+
+The scripted run checks the launcher, tools, recovery and grading. Its
+replies and token counts are synthetic. To compare model behavior, choose
+a local OpenAI-compatible server and model explicitly. This sends real
+requests and may load a model. Wait until other server tests finish.
+
+```sh
+npm run --silent bench:tasks -- --url "http://127.0.0.1:$BENCH_PORT/v1" --model "$MODEL_ID"
+```
+
+Set `PION_BENCH_API_KEY` in the environment if the server requires a key.
+The benchmark ignores personal Pion settings and sessions. A temporary
+loopback server exposes just the chosen model with a 32,768-token window,
+an 8,192-token reply cap and six file tools. It forwards only chat requests
+and stops at 16 requests or five minutes per task. The key stays in the
+benchmark process and goes only to the supplied loopback address.
+
+Compare runs with the same model and server settings. Use
+`PION_TEST_ROOT="$HOME/.pion/dist"` to try the installed version.
+Check passes first, then compare requests, input bytes, reported tokens
+and elapsed time including startup. Missing usage gives `null` for tokens.
+`repeatedReads` counts identical inspection calls since the last edit or
+write attempt. Some repeats are intentional. `failedTools` counts error
+results and `repairs` counts follow-ups after a tool call arrived as text.
 
 ### Test isolation
 

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { call, sendReply } from './model-fixture.mjs';
 import { tempOutsideWriteFolders } from './home-fixture.mjs';
 const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
 const fixture = mkdtempSync(join(tmpdir(), 'pion-launch-'));
@@ -37,7 +38,6 @@ let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let alternatives = [];
 let overflow = false;
 let respond = () => 'PION_SMOKE_OK';
-const call = (name, args) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', chunk => { body += chunk; });
@@ -67,17 +67,7 @@ const server = createServer((req, res) => {
         res.end(answer.stream ? `data: ${error}\n\ndata: [DONE]\n\n` : error);
         return;
       }
-      const delta = Array.isArray(answer)
-        ? { tool_calls: answer.map((tool, index) => ({ index, id: `call_${requests}_${index}`, ...tool })) }
-        : { content: answer };
-      const finish = truncate ? 'length' : delta.tool_calls ? 'tool_calls' : 'stop';
-      const output = truncate ? request.max_completion_tokens : 5;
-      res.setHeader('Content-Type', 'text/event-stream');
-      for (const data of [
-        { choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] },
-        { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: promptTokens, completion_tokens: output, total_tokens: promptTokens + output } },
-      ]) res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', ...data })}\n\n`);
-      res.end('data: [DONE]\n\n');
+      sendReply(res, answer, requests, promptTokens, truncate ? request.max_completion_tokens : undefined);
     });
   } else { res.writeHead(404); res.end('{}'); }
 });

@@ -1,0 +1,177 @@
+// Run real Pion against disposable projects. Only explicit CLI arguments can
+// enable inference. No saved endpoint, session, API key or project is used.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
+import { sendReply } from './model-fixture.mjs';
+import { correct, tasks } from './task-cases.mjs';
+
+const root = resolve(process.env.PION_TEST_ROOT || join(import.meta.dirname, '..'));
+const allowed = ['read', 'ls', 'find', 'grep', 'edit', 'write'];
+const maxRequests = 16;
+
+/** @param {string[]} args */
+export function target(args) {
+  const { values: { url, model } } = parseArgs({ args, options: { url: { type: 'string' }, model: { type: 'string' } } });
+  if (url === undefined && model === undefined) return { model: 'fixture' };
+  if (!model?.trim() || model.trim() !== model || !url ||
+      !/^http:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}\/v1\/?$/.test(url)) {
+    throw new Error('Supply both --url http://127.0.0.1:PORT/v1 and --model ID, or omit both for scripted replies.');
+  }
+  return { model, url: new URL(url.replace(/\/$/, '') + '/chat/completions') };
+}
+
+// Count actual requests, including retries. Only accept this run's key and
+// model. The real key stays outside the child and its temporary config.
+/** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected */
+export function endpoint(task, { model, url }) {
+  const key = randomUUID();
+  const stats = { requests: 0, inputBytes: 0, limited: false };
+  const server = createServer(async (req, res) => {
+    const fail = () => res.headersSent ? res.destroy() : res.writeHead(400).end('{}');
+    try {
+      if (req.headers.authorization !== 'Bearer ' + key) return fail();
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        return res.end(JSON.stringify({ data: [{ id: model, context_length: 32768, max_output_tokens: 8192 }] }));
+      }
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return fail();
+      let body = '';
+      for await (const chunk of req.setEncoding('utf8')) body += chunk;
+      const data = JSON.parse(body);
+      if (stats.requests >= maxRequests) { stats.limited = true; return fail(); }
+      if (data.model !== model || !Array.isArray(data.tools) || !data.tools.length ||
+          data.tools.some((/** @type {any} */ tool) => !allowed.includes(tool.function.name))) return fail();
+      stats.inputBytes += Buffer.byteLength(JSON.stringify({ messages: data.messages, tools: data.tools }));
+      stats.requests++;
+      if (!url) return sendReply(res, task.script[stats.requests - 1] ?? 'Unexpected request', stats.requests);
+
+      // Forward only chat requests to the explicit loopback address. No redirects.
+      const auth = process.env.PION_BENCH_API_KEY;
+      const upstream = request(url, { method: 'POST', agent: false, headers: {
+        'content-type': 'application/json', ...(auth && { authorization: 'Bearer ' + auth }),
+      } }, reply => {
+        if (reply.statusCode !== 200) { reply.destroy(); return fail(); }
+        reply.on('error', fail).pipe(res.writeHead(200, { 'content-type': 'text/event-stream' }));
+      });
+      res.on('close', () => upstream.destroy());
+      upstream.on('error', fail).end(body);
+    } catch { fail(); }
+  });
+  return { server, stats, key };
+}
+
+// Read the JSON event stream once. Keep aggregate counts and the last answer
+// needed for grading, never save a transcript or print raw server output.
+export function metrics() {
+  let answer = '', stop = '', used = 0, input = 0, output = 0;
+  let toolCalls = 0, repeatedReads = 0, failedTools = 0, repairs = 0;
+  const seen = new Set();
+  return {
+    /** @param {string} line */
+    observe(line) {
+      const event = JSON.parse(line);
+      if (event.type !== 'message_end') return;
+      const msg = event.message;
+      if (msg.role === 'toolResult' && msg.isError) failedTools++;
+      if (msg.customType === 'pion-tool-call-repair') repairs++;
+      if (msg.role !== 'assistant') return;
+      stop = msg.stopReason;
+      answer = '';
+      if (msg.usage?.totalTokens > 0) {
+        used++;
+        input += msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite;
+        output += msg.usage.output;
+      }
+      for (const part of msg.content) {
+        if (part.type === 'text') answer += part.text;
+        if (part.type !== 'toolCall') continue;
+        toolCalls++;
+        if (part.name === 'edit' || part.name === 'write') { seen.clear(); continue; }
+        if (!allowed.includes(part.name)) continue;
+        const id = part.name + JSON.stringify(part.arguments, Object.keys(part.arguments).sort());
+        if (seen.has(id)) repeatedReads++;
+        seen.add(id);
+      }
+    },
+    get answer() { return answer; },
+    /** @param {number} requests */
+    report(requests) {
+      const complete = used > 0 && used === requests;
+      return { stop, toolCalls, repeatedReads, failedTools, repairs,
+        inputTokens: complete ? input : null, outputTokens: complete ? output : null };
+    },
+  };
+}
+
+/** @param {import('./task-cases.mjs').Task} task @param {ReturnType<typeof target>} selected */
+async function run(task, selected) {
+  const { server, stats, key } = endpoint(task, selected);
+  const home = mkdtempSync(join(tmpdir(), 'pion-task-')), agent = join(home, 'agent'), cwd = join(home, 'project');
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+    mkdirSync(agent); mkdirSync(cwd);
+    for (const [file, contents] of Object.entries(task.files)) writeFileSync(join(cwd, file), contents);
+    const baseUrl = 'http://127.0.0.1:' + port + '/v1';
+    writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { bench: { baseUrl } } }));
+    writeFileSync(join(agent, 'auth.json'), JSON.stringify({ bench: { type: 'api_key', key } }));
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+      defaultProvider: 'bench', defaultModel: selected.model, enabledModels: ['bench/**'],
+      retry: { enabled: false, provider: { maxRetries: 0 } },
+    }));
+    const start = performance.now(), counter = metrics();
+    const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--mode', 'json', '--no-session', '--tools', allowed.join(','), task.prompt], {
+      cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+      env: { PATH: process.env.PATH, TMPDIR: tmpdir(), HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
+        PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', NODE_DISABLE_COMPILE_CACHE: '1' },
+    });
+    let expired = false, malformed = false, interrupted = false;
+    // The launcher and its Pi child have their own process group. Stop both
+    // before removing the project, even when the user interrupts a live run.
+    const stop = () => {
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
+    };
+    const interrupt = () => { interrupted = true; stop(); };
+    process.on('SIGINT', interrupt).on('SIGTERM', interrupt);
+    const timer = setTimeout(() => { expired = true; stop(); }, selected.url ? 300000 : 30000);
+    const lines = createInterface({ input: child.stdout });
+    lines.on('line', line => { try { counter.observe(line); } catch { malformed = true; } });
+    const [code] = await once(child, 'close').finally(() => {
+      clearTimeout(timer);
+      process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
+    });
+    if (interrupted) throw new Error('Benchmark interrupted.');
+    const elapsedMs = Math.round(performance.now() - start);
+    const result = counter.report(stats.requests);
+    const status = expired ? 'timeout' : stats.limited ? 'request limit' : malformed || code !== 0 || !stats.requests ? 'launcher error'
+      : result.stop !== 'stop' ? 'incomplete' : correct(task, cwd, counter.answer) ? 'pass' : 'incorrect';
+    return { task: task.name, status, elapsedMs, ...stats, ...result };
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  const selected = target(process.argv.slice(2)), results = [];
+  for (const task of tasks) results.push(await run(task, selected));
+  const passed = results.filter(r => r.status === 'pass').length;
+  console.log(JSON.stringify({ mode: selected.url ? 'live' : 'scripted', model: selected.model, passed, results }));
+  if (!selected.url) {
+    assert.deepEqual(results.map(r => r.requests), tasks.map(t => t.script.length));
+    assert.deepEqual(results.map(r => [r.failedTools, r.repeatedReads]), [[1, 1], [0, 0], [0, 0]]);
+    assert.deepEqual(results.map(r => [r.toolCalls, r.repairs]), [[4, 0], [2, 1], [5, 0]]);
+    assert.ok(results.every(r => r.inputTokens === r.requests * 10 && r.outputTokens === r.requests * 5));
+  }
+  if (passed !== tasks.length) process.exitCode = 1;
+}
