@@ -7,6 +7,8 @@
   sandbox binaries. Development checkouts keep them.
 - **Getting started.** `pion --help` works offline before setup. Type `/` in a
   chat for quick access to network mode, models, diagnostics and permissions.
+- **Permissions.** `/permissions` shows current access, added folders,
+  grants by scope and recent refusals for this project.
 - **Diagnostics.** `pion doctor` and `/doctor` flag invalid model settings and
   show home protection, sensitive-file handling and active local port grants.
 - **Model setup.** The sample tool call respects smaller reply limits and

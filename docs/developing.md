@@ -352,6 +352,12 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Profiles and restarts
 
+- `/permissions` is read-only. Use `effectivePolicy`, `folderAccess` and
+  `projectFolders` for access and `userExceptions` for the grants behind
+  it. Keep the distinction when a mode or a denial overrides a grant.
+  Show recent refusals from the bounded in-memory list in `lib/audit.mjs`,
+  filtered by the exact project, with control characters escaped.
+
 - Keep `~/.context/auth.json` in `CREDENTIAL_PATHS` and protect the shared
   store against writes, including for people who use Context separately.
 

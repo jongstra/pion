@@ -430,6 +430,11 @@ test('grants, refusals and revocations are written to the audit log, without com
     assert.deepEqual([added[0].kind, added[0].target, added[0].scope], ['domain', 'audited.example', 'session']);
     assert.deepEqual([denied[0].tool, denied[0].target], ['read', '.env.audited']);
     assert.equal([...added, ...denied].every(entry => entry.project === cwd), true);
+    await commands.get('permissions').handler('', ctx);
+    assert.match(notices.at(-1), /Recent refusals.*read.*\.env\.audited.*denied by policy/s);
+    assert.doesNotMatch(notices.at(-1), /FAKE_TOKEN_123/);
+    assert.equal(refused().length, refusedBefore + 1);
+    assert.equal(log().length, before + 2);
     for (const name of ['audit.log', 'audit-refused.log']) assert.doesNotMatch(readFileSync(join(agent, name), 'utf8'), /FAKE_TOKEN_123/);
   } finally { ctx.hasUI = hadUI; ctx.ui.select = hadSelect; }
 });

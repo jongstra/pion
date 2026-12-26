@@ -92,6 +92,10 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   assert.ok(saved().allowRead.includes(docs) && !saved().allowWrite.includes(docs));
   assert.deepEqual(list(), [{ path: docs, access: 'read' }]);
   assert.match(await told(), /read only/);
+  const permissions = await run('permissions');
+  assert.match(permissions, /my docs \(read only\)/);
+  assert.equal(permissions.split(docs).length, 2, 'added folders are listed once');
+  assert.equal(asked.length, 0);
   await run('project-add', docs);
   assert.deepEqual(list(), [{ path: docs, access: 'write' }]);
   assert.ok(!saved().allowRead.includes(docs), 'one grant per folder');
@@ -133,6 +137,7 @@ test('/project-add --read gives reading only, and changes between the two', { sk
   writeFileSync(file, JSON.stringify(config));
   assert.doesNotMatch(await told(), /my docs/);
   assert.match(await run('project-add'), /my docs \(closed by a rule now\)/);
+  assert.match(await run('permissions'), /my docs \(closed by a rule now\)/);
   writeFileSync(file, before);
   await run('project-remove', docs);
 });

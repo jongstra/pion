@@ -752,6 +752,16 @@ mode. A deny rule wins in every mode.
 
 ### Permissions
 
+Use **`/permissions`** for a read-only summary of this project. It shows
+folder access, home protection, sensitive-file checks, network mode, local
+ports and grants by scope. A saved grant can be suspended in closed mode.
+Deny rules always apply.
+
+The summary includes up to three recent distinct refusals for this
+project since Pion started. It uses a small in-memory list, which clears
+on restart. See [Audit log](#audit-log) for earlier events. Use `/allow`
+for the complete grant list and `/sandbox` for the detailed policy.
+
 When something is blocked and a grant can open it, Pion asks. The dialog
 names what was blocked and why:
 

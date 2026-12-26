@@ -87,8 +87,8 @@ and active model. In `/model`, press **Enter** to switch for this session or
   organization's list, which starts empty.
   `restricted` adds web search and services such as GitHub and PyPI.
   `open` allows public hosts and page fetching. Allowed hosts can receive uploads.
-- **Permissions.** Check `/mode`, `/allow` and `/sandbox` before reusing a
-  project path. Pion remembers saved grants and the mode by path. Use
+- **Permissions.** Check `/permissions` before reusing a project path.
+  Pion remembers saved grants and the mode by path. Use
   `/revoke` to remove a grant. A project's [policy](docs/reference.md#policy-files)
   can only tighten the rules.
 
@@ -128,6 +128,7 @@ protecting newly created files.
 |---|---|
 | See common options, even before setup | `pion --help` |
 | Check [settings and permissions](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
+| Review [project access and recent refusals](docs/reference.md#permissions) | `/permissions` in a chat |
 | Continue the last chat or choose one | `pion -c` or `pion -r` |
 | Run a request in a script | `pion -p "Summarize the diff"` refuses actions that need a prompt |
 | [Update](docs/reference.md#updating) from the Pion checkout | `git pull && sh install.sh` |

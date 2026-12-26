@@ -7,6 +7,7 @@ import { cannotBeShown, shown, visible } from '../lib/display.mjs';
 import { grantRule, removeException, userExceptions, type UserException as Exception } from '../lib/exceptions.mjs';
 import { matchesDeniedPath } from '../lib/guard.mjs';
 import { normalizeToolPath, resolveToolPath } from '../lib/paths.mjs';
+import { folderLabels as inWords, grantKinds as ofKind, grantScopes as inScope, permissionOverview } from '../lib/permission-overview.mjs';
 import { formatPermissions, policyDenial } from '../lib/permissions.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { addFolder, checkFolder, folderAccess, listedFolders, parseProjectAdd, projectFolders, removeFolder, tidyList, unquoted } from '../lib/project-folders.mjs';
@@ -22,6 +23,9 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
   grantLocalPorts: (ctx: ExtensionContext, why: string) => Promise<Refusal | undefined>;
 }) {
   const allowances = sandboxState.allowances;
+  pi.registerCommand('permissions', { description: 'Review access, grants and recent refusals', handler: async (_args, ctx) => {
+    ctx.ui.notify(permissionOverview(ctx.cwd, allowances, sandboxState.ready), 'info');
+  } });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
     const added = addedFolders(ctx);
     ctx.ui.notify((added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
@@ -59,8 +63,6 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
       : 'Exception removed. Base policy and other scopes still apply. Use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
   } });
   // The short forms: Pion works out what is meant, the questions stay the same.
-  const inScope = { session: 'this session', project: 'this project', global: 'all projects' } as const;
-  const ofKind = { domain: 'website', read: 'read', write: 'write', secret: 'secret file', local: 'local ports' } as const;
   const describe = (items: Exception[], cwd: string, show = shown) => {
     const added = new Set(items.some(item => item.scope === 'project') ? listedFolders(cwd) : []);
     return items.map(({ scope, kind, value }) => {
@@ -155,7 +157,6 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
         '\nThe standard rules and your other exceptions stay. Restart other sessions to apply this there.', 'info');
     } });
   // A second folder to work in: one grant for this project, and the agent is told.
-  const inWords = { read: 'read only', write: 'read and change', gone: 'not there, or a link now', closed: 'closed by a rule now' } as const;
   const addedFolders = (ctx: ExtensionContext) => projectFolders(ctx.cwd, allowances).map(({ path, access }) => `  ${visible(path)} (${inWords[access]})`).join('\n');
   const stillAllowed = (path: string, than: 'read' | undefined, ctx: ExtensionContext) => {
     const access = folderAccess(path, ctx.cwd, allowances);

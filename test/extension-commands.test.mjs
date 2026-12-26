@@ -232,7 +232,7 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
     addAutocompleteProvider: (f) => (wrap = f),
   });
   assert.equal(typeof wrap, "function");
-  const names = ["settings", "scoped-models", "model", "hotkeys", "compact", "quit", "mode", "sandbox", "allow", "doctor", "revoke"];
+  const names = ["settings", "scoped-models", "model", "hotkeys", "compact", "quit", "mode", "sandbox", "allow", "doctor", "revoke", "permissions"];
   const commands = names.map(name => ({ name, description: name }));
   // An argument that starts with a slash still belongs to its command.
   commands.find(c => c.name === "model").getArgumentCompletions = () => ["sandbox", "mode"].map(label => ({ label, value: label }));
@@ -240,7 +240,7 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
   const wrapped = wrap(base);
   const res = await wrapped.getSuggestions(["/"], 0, 1, {});
   assert.deepEqual(res.items.map((i) => i.label), [
-    "mode", "model", "doctor", "allow", "sandbox",
+    "mode", "model", "doctor", "permissions", "allow", "sandbox",
     "revoke", "compact", "hotkeys", "scoped-models",
     "settings", "quit",
   ]);
