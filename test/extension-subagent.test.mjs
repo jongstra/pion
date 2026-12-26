@@ -311,6 +311,45 @@ test("subagent: reads overlap, work runs in order and stops at an unfinished tas
   assert.equal(requests.length, 1);
 });
 
+test("subagent: tool calls stay serial with private histories, even if a sibling's call rejects", async t => {
+  const { subagentHistory } = await import("../lib/subagent.mjs");
+  const { calls, ctx, replies, run } = await workerFixture(t);
+  const reading = { stopReason: "toolUse", content: [calls[0]] };
+  replies.push(reading, reading, says("Done"));
+  const events = [];
+  ctx.executeTool = async () => {
+    const history = subagentHistory.getStore();
+    const task = history[1].content.split("\n")[0];
+    events.push(["start", task, history.map(m => m.role)]);
+    await new Promise(resolve => setImmediate(resolve));
+    events.push(["end", task, subagentHistory.getStore() === history]);
+    if (task === "First") throw new Error("failed dispatch");
+    return { result: { content: [{ type: "text", text: "ok" }] }, isError: false };
+  };
+  const report = await run(undefined, ["First", "Second"]);
+  assert.deepEqual(events, [
+    ["start", "First", ["system", "user"]], ["end", "First", true],
+    ["start", "Second", ["system", "user"]], ["end", "Second", true],
+  ]);
+  assert.equal(subagentHistory.getStore(), undefined);
+  assert.equal(report.content[0].text, "Task 1 failed, Task 2 OK\n");
+  assert.equal(report.content[2].text, "Task 2: Done");
+});
+
+test("subagent: cancellation stops a sibling's queued tool call before dispatch", async t => {
+  const { calls, ctx, replies, run } = await workerFixture(t);
+  const reading = { stopReason: "toolUse", content: [calls[0]] };
+  replies.push(reading, reading);
+  const abort = new AbortController();
+  const execute = t.mock.method(ctx, "executeTool", async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    abort.abort();
+    return { result: { content: [] }, isError: false };
+  });
+  await assert.rejects(run(abort.signal, ["First", "Second"]), { name: "AbortError" });
+  assert.equal(execute.mock.callCount(), 1);
+});
+
 test("subagent: an edit that stopped early keeps the next edit from starting, but not the next read", async t => {
   const { calls, replies, requests, run } = await workerFixture(t);
   const full = { stopReason: "toolUse", content: [calls[0]], usage: { totalTokens: 21000 } };

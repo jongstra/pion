@@ -221,7 +221,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
 - **Subagents stay in the session.** Use the active model through
   `ctx.modelRegistry` and dispatch only active, allowed tools through
   `ctx.executeTool`. This keeps model authorization, tool hooks and the
-  sandbox in force. The overwrite guard sees only the worker's completed
+  sandbox in force. [The batch](../extensions/subagent.ts) owns the model
+  retries, concurrency limit and serial tool queue. [Each worker](../extensions/subagent-worker.ts)
+  owns its messages, recovery limits and report. The overwrite guard sees only the worker's completed
   turns. A read and a write issued together cannot authorize each other.
   Run work tasks in order and skip the rest after one fails or stops early,
   since they share one working tree. Read `maxSubagents` only from the user's
