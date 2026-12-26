@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, readlinkSync, cpSync, renameSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, type } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadEndpoints } from '../lib/endpoints.mjs';
@@ -90,6 +90,12 @@ test('installer trims staged dependencies without following symlinks or dropping
 : > extensions/keep.d.ts
 mkdir -p node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64
 : > node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe
+for arch in arm64 x64; do
+  folder=node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/$arch
+  mkdir -p "$folder"
+  : > "$folder/apply-seccomp"
+  : > "$folder/keep"
+done
 mkdir -p node_modules/zod/src/v4/core/tests node_modules/lovely-mermaid/src node_modules/lovely-mermaid/dist
 mkdir -p node_modules/@earendil-works/pi-coding-agent/docs/images node_modules/node-forge/dist
 : > node_modules/zod/src/v4/core/tests/validation.ts
@@ -134,6 +140,12 @@ ln -s "$HOME/outside.d.ts" link.d.ts
   const installed = (/** @type {string} */ name) => existsSync(join(f.dist, 'node_modules', name));
   assert.ok(existsSync(join(f.dist, 'extensions/keep.d.ts')));
   assert.ok(!installed('@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe'));
+  // The installer runs a separate Node process, even under test:as-linux.
+  for (const arch of ['arm64', 'x64']) {
+    const folder = `@anthropic-ai/sandbox-runtime/vendor/seccomp/${arch}`;
+    assert.equal(installed(folder + '/apply-seccomp'), type() !== 'Darwin');
+    assert.ok(installed(folder + '/keep'));
+  }
   assert.ok(!installed('openai/src/sub/foo.ts'));
   assert.ok(!installed('@anthropic-ai/sdk/src/entry.cts'));
   assert.ok(!installed('zod/src/v4/core/tests/validation.ts'));

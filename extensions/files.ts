@@ -64,13 +64,12 @@ export default function (pi: ExtensionAPI) {
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
       let snapshot: Buffer | undefined;
-      const tool = createEditToolDefinition(ctx.cwd, {
-        operations: editOperations(ctx.cwd, params.path, signal, data => { snapshot = data; }),
-      });
+      const operations = editOperations(ctx.cwd, params.path, signal, data => { snapshot = data; });
+      const tool = createEditToolDefinition(ctx.cwd, { operations });
       const result = await tool.execute(id, params, signal, update, ctx).catch(error => {
         locateDuplicates(error, params.edits, snapshot);
         throw error;
-      });
+      }).finally(operations.close);
       // Give the model the location without exposing surrounding lines from the UI diff.
       const line = result.details?.firstChangedLine;
       if (result.isError || !line) return result;

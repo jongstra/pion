@@ -2,7 +2,7 @@
 // replaced by a plain shell. What the real sandbox refuses: test/adversarial.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
@@ -76,7 +76,7 @@ test('read, edit and write do their file work in the sandbox, and not at all wit
   assert.match(read.content[0].text, /one\ntwo/);
   await run('edit', { path, edits: [{ oldText: 'two', newText: 'three' }] });
   assert.equal(readFileSync(path, 'utf8'), 'one\nthree\n');
-  assert.equal(commands.length, 4, 'one each for write and read, two for an edit');
+  assert.equal(commands.length, 3, 'one sandbox each for write, read and edit');
   sandboxState.ready = false;
   try {
     for (const [tool, params] of /** @type {const} */ ([['read', { path }], ['write', { path, content: 'x' }], ['edit', { path, edits: [{ oldText: 'one', newText: 'x' }] }]])) {
@@ -84,6 +84,94 @@ test('read, edit and write do their file work in the sandbox, and not at all wit
     }
   } finally { sandboxState.ready = true; }
   assert.equal(readFileSync(path, 'utf8'), 'one\nthree\n');
+});
+
+test('one sandbox preserves the edit snapshot, executable bits and literal arguments', async () => {
+  const path = join(cwd, "it's $(touch escaped) [a]?\n雪.js");
+  const prefix = '\uFEFF' + 'x'.repeat(256 * 1024) + '\r\n';
+  const replacement = 'π🌲'.repeat(40000);
+  writeFileSync(path, prefix + 'old\r\n', { mode: 0o751 });
+  const before = statSync(path);
+  commands = [];
+  await run('edit', { path, edits: [{ oldText: 'old', newText: replacement }] });
+  assert.equal(commands.length, 1);
+  assert.doesNotMatch(commands[0], /π|🌲/);
+  assert.equal(readFileSync(path, 'utf8'), prefix + replacement + '\r\n');
+  assert.notEqual(statSync(path).ino, before.ino);
+  assert.equal(statSync(path).mode, before.mode);
+  assert.ok(!existsSync(join(cwd, 'escaped')));
+  const empty = join(cwd, 'empty-edit');
+  writeFileSync(empty, 'remove');
+  await run('edit', { path: empty, edits: [{ oldText: 'remove', newText: '' }] });
+  assert.equal(statSync(empty).size, 0);
+});
+
+test('a late link cannot supply the edit snapshot and a closed edit cannot save', async () => {
+  const file = join(cwd, 'real'), alias = join(cwd, 'late-link');
+  writeFileSync(file, 'original');
+  const swapped = editOperations(cwd, alias);
+  symlinkSync(file, alias);
+  try { await assert.rejects(swapped.readFile(alias), /Only regular files/); }
+  finally { await swapped.close(); }
+  const edit = editOperations(cwd, file);
+  try { await edit.access(file); } finally { await edit.close(); }
+  await assert.rejects(edit.writeFile(file, 'changed'), /already closed/);
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+});
+
+test('a stale edit never replaces changed bytes, a new file, a link or a moved folder', async () => {
+  for (const change of ['same length', 'new inode', 'removed', 'symlink', 'hard link', 'moved folder']) {
+    const dir = join(cwd, change), path = join(dir, 'target'), other = join(dir, 'other');
+    mkdirSync(dir);
+    writeFileSync(path, 'original');
+    const edit = editOperations(cwd, path);
+    try {
+      assert.equal((await edit.readFile(path)).toString(), 'original');
+      if (change === 'same length') writeFileSync(path, 'external');
+      if (change === 'new inode') { renameSync(path, other); writeFileSync(path, 'original'); }
+      if (change === 'removed') renameSync(path, other);
+      if (change === 'symlink') { renameSync(path, other); symlinkSync(other, path); }
+      if (change === 'hard link') linkSync(path, other);
+      if (change === 'moved folder') { renameSync(dir, dir + '-old'); mkdirSync(dir); writeFileSync(path, 'new'); }
+      await assert.rejects(edit.writeFile(path, 'overwrite'), /changed|hard links/, change);
+    } finally { await edit.close(); }
+    if (change === 'removed') assert.ok(!existsSync(path));
+    else assert.equal(readFileSync(path, 'utf8'), change === 'same length' ? 'external' : change === 'moved folder' ? 'new' : 'original');
+    if (existsSync(other)) assert.equal(readFileSync(other, 'utf8'), 'original');
+    if (change === 'moved folder') assert.equal(readFileSync(join(dir + '-old', 'target'), 'utf8'), 'original');
+    assert.ok(!readdirSync(dir).some(name => name.startsWith('.pion-')));
+  }
+});
+
+test('non-matches, cancellation and revoked access release the pending command exactly once', async () => {
+  const path = join(cwd, 'waiting');
+  const { projectStatePath } = await import('../lib/paths.mjs');
+  const { writeJson } = await import('../lib/settings.mjs');
+  const profile = projectStatePath(cwd, 'sandbox.json');
+  const cleanup = sandboxManager.cleanupAfterCommand;
+  let cleaned = 0;
+  sandboxManager.cleanupAfterCommand = () => { cleaned++; };
+  writeFileSync(path, 'original');
+  try {
+    await assert.rejects(run('edit', { path, edits: [{ oldText: 'missing', newText: 'no' }] }), /Could not find/i);
+    assert.equal(cleaned, 1);
+    for (const change of ['cancel', 'revoke']) {
+      const cancel = new AbortController();
+      const edit = editOperations(cwd, path, cancel.signal);
+      try {
+        await edit.access(path);
+        assert.equal((await edit.readFile(path)).toString(), 'original');
+        if (change === 'cancel') cancel.abort();
+        else writeJson(profile, { filesystem: { denyWrite: [path] } });
+        await assert.rejects(edit.writeFile(path, 'no'), change === 'cancel' ? /abort/i : /access or path changed/);
+      } finally { await edit.close(); }
+      assert.equal(readFileSync(path, 'utf8'), 'original');
+      assert.equal(cleaned, change === 'cancel' ? 2 : 3);
+    }
+  } finally {
+    sandboxManager.cleanupAfterCommand = cleanup;
+    rmSync(profile, { force: true });
+  }
 });
 
 test('any file name and any bytes come through unchanged, an empty file included', async () => {
@@ -235,10 +323,12 @@ test('failures carry the usual codes', async () => {
 test('a read that stops before the end is an error, so an edit never cuts a file', async () => {
   const path = join(cwd, 'cut.txt');
   writeFileSync(path, 'keep me\n'.repeat(1000));
-  rewrite = command => command.startsWith('export LC_ALL=C; /bin/cat --') ? `head -c 100 '${path}'` : command;
+  rewrite = command => command.includes('/bin/cat') ? `head -c 100 '${path}'` : command;
   try {
     await assert.rejects(() => readInSandbox(path, cwd), /stopped before its end/);
-    await assert.rejects(() => run('edit', { path, edits: [{ oldText: 'x', newText: 'y' }] }));
+    const edit = editOperations(cwd, path);
+    try { await assert.rejects(edit.access(path), /stopped before its end/); }
+    finally { await edit.close(); }
   } finally { rewrite = command => command; }
   assert.equal(statSync(path).size, 8000);
 });
@@ -264,7 +354,7 @@ test('a short pipe, a file-size limit and a cancelled run keep the original file
   writeFileSync(path, old);
   const inode = statSync(path, { bigint: true }).ino;
   for (const kind of ['write', 'edit']) {
-    const save = () => kind === 'edit' ? editOperations(cwd, path).writeFile(path, next) : writeInSandbox(path, next, cwd);
+    const save = () => kind === 'edit' ? run('edit', { path, edits: [{ oldText: old, newText: next }] }) : writeInSandbox(path, next, cwd);
     const intact = () => {
       assert.equal(readFileSync(path, 'utf8'), old);
       assert.equal(statSync(path, { bigint: true }).ino, inode);

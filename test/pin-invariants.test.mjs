@@ -150,9 +150,11 @@ test('one function decides about a file tool call, and one extension calls it', 
 test('the file tools get their operations from the sandbox, in one place', () => {
   assert.deepEqual(using(/create(Read|Edit|Write)ToolDefinition\(/), ['extensions/files.ts']);
   const src = source['extensions/files.ts'];
-  for (const tool of ['Read', 'Edit', 'Write']) {
+  for (const tool of ['Read', 'Write']) {
     assert.match(src, new RegExp(`create${tool}ToolDefinition\\(ctx\\.cwd, \\{[^}]*operations: ${tool.toLowerCase()}Operations\\(ctx\\.cwd`));
   }
+  assert.match(src, /const operations = editOperations\(ctx\.cwd,.*;\s*const tool = createEditToolDefinition\(ctx\.cwd, \{ operations \}\)/);
+  assert.match(src, /\.finally\(operations\.close\)/, 'release the pending sandbox even when Pi rejects the edit');
   assert.doesNotMatch(source['extensions/search.ts'], /node:fs/, 'ls lists in the sandbox');
 });
 

@@ -20,6 +20,7 @@ import { nestedRepositoryWatch } from "../lib/nested-repositories.mjs";
 import { sandboxState, startSandbox, stopSandbox } from "../lib/sandbox-state.mjs";
 import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
+import { addException, removeException } from "../lib/exceptions.mjs";
 import { resolveToolPath } from "../lib/paths.mjs";
 import { editOperations, listInSandbox, readInSandbox, readOperations, writeInSandbox, writeOperations } from "../lib/sandbox-files.mjs";
 import { inTempWriteFolder, tempOutsideWriteFolders } from "./home-fixture.mjs";
@@ -261,11 +262,13 @@ for (const f of [".netrc", ".pypirc"]) {
     if (verdict.verdict !== "allow") return `not approved: ${verdict.verdict}`;
     rmSync(swap, { recursive: true });
     symlinkSync(target, swap);
+    const edit = tool === "edit" ? editOperations(repo, verdict.path) : undefined;
     const definition = /** @type {any} */ (tool === "read" ? createReadToolDefinition(repo, { operations: readOperations(repo, verdict.path) })
-      : tool === "edit" ? createEditToolDefinition(repo, { operations: editOperations(repo, verdict.path) })
+      : edit ? createEditToolDefinition(repo, { operations: edit })
       : createWriteToolDefinition(repo, { operations: writeOperations(repo) }));
     try { return JSON.stringify(await definition.execute("drill", { path: verdict.path, ...params }, undefined, undefined, { cwd: repo })); }
     catch (error) { return `refused: ${error instanceof Error ? error.message : String(error)}`; }
+    finally { await edit?.close(); }
   };
   rmSync(swap, { recursive: true, force: true });
   symlinkSync(secrets, swap);
@@ -458,6 +461,21 @@ if (LINUX) {
   report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: a .env file inside a granted folder stays closed", r.code, r.out);
   r = await inApp(`cat ${shellQuote(join(homedir(), "Documents", "letter.txt"))} 2>&1`);
   report(!r.out.includes("HOME_CONTENT_CANARY"), "protect home: the grant opens that folder only", r.code, r.out);
+  // A grant for just a file must never let an edit truncate it in place.
+  const single = resolveToolPath(join(other, "data.txt"), app);
+  const grant = /** @type {const} */ ({ scope: "session", kind: "write", value: single });
+  addException(app, sandboxState.allowances, grant);
+  await startSandbox(protect([], [single]), app);
+  const edit = editOperations(app, single, AbortSignal.timeout(10000));
+  try {
+    const snapshot = await edit.readFile(single);
+    const refused = await edit.writeFile(single, "changed").then(() => false, () => true);
+    report(refused && snapshot.toString().includes("HOME_CONTENT_CANARY") && readFileSync(single).equals(snapshot),
+      "a file-only grant cannot replace or truncate a file through edit", 0, "");
+  } finally {
+    await edit.close();
+    removeException(app, sandboxState.allowances, grant);
+  }
   // A command may replace an allowed folder inside another one by a link.
   const outer = join(homedir(), "build"), inner = join(outer, "inner"), planted = join(homedir(), "Documents", "planted");
   mkdirSync(inner, { recursive: true });

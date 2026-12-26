@@ -78,6 +78,10 @@ const omit = new Set([
   'node-forge/dist/forge.min.js', 'node-forge/dist/forge.all.min.js', // browser builds
   'openai/CHANGELOG.md', '@anthropic-ai/sdk/CHANGELOG.md', // Pi uses its own changelog
 ]);
+// This installation runs locally. Linux and WSL need the seccomp helpers.
+if (process.platform === 'darwin') {
+  for (const arch of ['arm64', 'x64']) omit.add(`@anthropic-ai/sandbox-runtime/vendor/seccomp/${arch}/apply-seccomp`);
+}
 // protobufjs uses src/ for all three Node entry points. dist/ is for script tags.
 if (['index.js', 'light.js', 'minimal.js', 'src/index.js', 'src/index-light.js', 'src/index-minimal.js']
     .every(name => files.has('protobufjs/' + name))) {

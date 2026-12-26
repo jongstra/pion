@@ -78,6 +78,11 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   active = [];
   assert.match(await show(odd), /Read access is required/);
   active = ['read'];
+  let checks = 0;
+  loaded.runtime.getActiveTools = () => ++checks === 3 ? [] : active;
+  assert.match(await show(odd), /^Read access changed/);
+  assert.doesNotMatch(message, /initial|earlier|updated/);
+  loaded.runtime.getActiveTools = () => active;
   id = 'b';
   assert.match(await show(), /No starting snapshot/);
   id = 'a';

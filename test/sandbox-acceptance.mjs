@@ -25,7 +25,8 @@ const load = p => import(pathToFileURL(join(root, p)).href);
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
 const { writeJson, readJson } = await load('lib/settings.mjs');
-const { sandboxManager, stopSandbox } = await load('lib/sandbox-state.mjs');
+const { sandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
+const { editOperations } = await load('lib/sandbox-files.mjs');
 const { runSandboxed, shellQuote } = await load('lib/sandbox-exec.mjs');
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
 const shell = join(cwd, 'project-shell');
@@ -171,6 +172,31 @@ try {
   }
   assert.equal(readFileSync(join(cwd, literal), 'utf8'), 'second');
   assert.equal(readFileSync(plain, 'utf8'), 'unchanged');
+  // Use the real wrapper for a conflict, an abandoned match and a change to
+  // the sandbox rules while the original descriptor is still open.
+  const pending = { path: literal, edits: [{ oldText: 'missing', newText: 'ignored' }] };
+  assert.equal(await blocked('edit', pending), false);
+  const clean = tree();
+  await assert.rejects(tool('edit').execute('miss', pending, undefined, undefined, ctx), /Could not find/);
+  assert.deepEqual(tree(), clean);
+  const oldRules = sandboxManager.getConfig();
+  for (const reason of ['conflict', 'refresh']) {
+    const edit = editOperations(cwd, pending.path, AbortSignal.timeout(10000));
+    try {
+      assert.equal((await edit.readFile(pending.path)).toString(), 'second');
+      if (reason === 'conflict') writeFileSync(pending.path, 'edited'); // same length, same inode
+      else {
+        const rules = structuredClone(oldRules);
+        rules.filesystem.denyWrite.push(pending.path);
+        await startSandbox(rules, cwd);
+      }
+      await assert.rejects(edit.writeFile(pending.path, 'stale'), reason === 'conflict' ? /File changed/ : /permissions changed/);
+    } finally { await edit.close(); }
+    assert.deepEqual(tree(), clean);
+    assert.equal(readFileSync(pending.path, 'utf8'), reason === 'conflict' ? 'edited' : 'second');
+    if (reason === 'conflict') writeFileSync(pending.path, 'second');
+    else await startSandbox(oldRules, cwd);
+  }
   // Literal names in a glob also apply to matches created after initialization.
   writeFileSync(join(cwd, 'nested/blocked[1]?.late'), 'PION_PRIVATE_VALUE');
   assert.doesNotMatch(text(await bash("cat 'nested/blocked[1]?.late'; true")), /PION_PRIVATE_VALUE/);

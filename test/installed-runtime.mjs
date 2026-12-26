@@ -21,6 +21,11 @@ const packages = Object.keys(lock.packages).length;
 console.log(`Pion installation weighs ${(bytes / 2 ** 20).toFixed(2)} MiB (${bytes} bytes, ${files} files, ${packages} packages).`);
 assert.ok(bytes <= 52 * 2 ** 20, 'Review runtime growth beyond 52 MiB');
 assert.ok(packages <= 130, 'Review the installed dependency tree beyond 130 packages');
+for (const arch of ['arm64', 'x64']) {
+  const helper = join(root, 'node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp', arch, 'apply-seccomp');
+  if (process.platform === 'darwin') assert.ok(!existsSync(helper), 'macOS needs no seccomp binary');
+  else assert.ok(statSync(helper).mode & 0o111, `Missing executable seccomp helper for ${arch}`);
+}
 
 const pi = join(root, PI_PACKAGE);
 const { version } = JSON.parse(readFileSync(join(pi, 'package.json'), 'utf8'));

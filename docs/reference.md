@@ -443,6 +443,11 @@ save stops halfway, the original stays intact. A forced stop can leave a
 hidden `.pion-*.tmp` file beside it. Earlier saves and changes made by
 shell commands can remain.
 
+`edit` reads and saves each ordinary file in one sandbox. Before saving,
+it checks that the file still has the same identity and contents. If
+another editor changed or replaced it, read the current file and retry.
+These checks do not lock the file against other writers.
+
 The folder must allow writes. A grant for just one file may prevent
 replacement. Pion refuses to break hard links. It preserves ordinary
 permission bits, including executable bits. File identity changes and

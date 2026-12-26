@@ -1,11 +1,46 @@
 // @ts-nocheck -- real extension commands with a fake sandbox and session.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
 const { cwd, docs, ctx, run, loaded, extension, skip } = await commandFixture('closed');
-const { changeSummary } = await import('../lib/changes.mjs');
+const { changeSummary, filePair } = await import('../lib/changes.mjs');
+const { sandboxManager } = await import('../lib/sandbox-state.mjs');
+
+test('named comparisons overlap the reads and join both sandboxes on either failure', async t => {
+  const name = 'tracked [1]?.txt', path = join(cwd, name);
+  const status = { files: new Map([[name, ' M']]), head: 'a'.repeat(40) };
+  writeFileSync(path, 'work tree\n');
+  let failure, started, cleaned, cancelled;
+  t.mock.method(sandboxManager, 'cleanupAfterCommand', () => { cleaned++; });
+  t.mock.method(sandboxManager, 'wrapWithSandboxArgv', async (command, _shell, _config, signal) => {
+    const side = command.includes('git cat-file') ? 'git' : 'file';
+    started.push(side);
+    if (failure && side !== failure.side) {
+      signal.addEventListener('abort', () => { cancelled = signal.reason.name; }, { once: true });
+      command = 'exec sleep 10';
+    } else if (failure) command = failure.command;
+    else if (side === 'git') command = 'printf "HEAD\\n"';
+    return { argv: ['/bin/bash', '-c', command], env: {} };
+  });
+  for (failure of [undefined,
+    { side: 'file', command: 'printf incomplete', error: /stopped before its end/ },
+    { side: 'git', command: 'exit 1', error: /Git comparison unavailable/ },
+    { side: 'git', command: 'printf "binary\\0data"', error: /Not a small text file/ },
+  ]) {
+    started = []; cleaned = 0; cancelled = undefined;
+    const pair = filePair(cwd, path, status);
+    // Both wrappers must start before either child can finish.
+    assert.deepEqual(started.sort(), ['file', 'git']);
+    if (failure) {
+      await assert.rejects(pair, failure.error);
+      assert.equal(cancelled, 'AbortError');
+    } else assert.deepEqual(await pair, { current: 'work tree\n', previous: 'HEAD\n' });
+    assert.equal(cleaned, 2);
+  }
+});
 
 test('a session outside Git can review file tools and respects revoked grants', { skip }, async () => {
   const entries = [];

@@ -150,9 +150,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `-dirty` suffix means Git reported changes in the checkout at build time,
   even if they were untracked files outside the runtime.
   Trim only staged dependencies, before runtime validation. When dropping
-  duplicate sources, check for the matching compiled file. Keep the Linux
-  and macOS sandbox assets, including those needed in WSL. Remove an old
-  `pion-context` symlink only after success and only for this runtime.
+  duplicate sources, check for the matching compiled file. Omit the two
+  Linux seccomp executables only on macOS. Keep both architectures on
+  Linux, including WSL. Remove an old `pion-context` symlink only after
+  success and only for this runtime.
 
 ### Comparing coding runs
 
@@ -597,6 +598,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Projects and repositories
 
+- **`/changes <path>`** checks read access before and after the scoped
+  status query and again before displaying the diff. Read the worktree
+  and the blob at the captured commit concurrently, each in its own
+  sandbox. Keep the size and time limits on both. On failure cancel the
+  other read and wait for both commands to release their mounts.
 - **A folder allowed for writing is a second project** (`addedFolders`,
   sandbox-policy.mjs). Repositories in it are named one by one, because an
   any-depth rule would break git init/clone; past 200 the folder is not
@@ -1079,12 +1085,18 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   write and edit use pi's tools with operations that run `/bin/cat`,
   `/bin/mkdir` or the file writer through `runSandboxed`. The OS applies the same rules to
   what is really opened. The check still decides and asks; the sandbox does
-  not know grants for reading. Costs about 90 ms per operation on macOS.
+  not know grants for reading.
   - Use one open for access, image detection and content. Stream text to
     pi's line selector with backpressure. Keep the 100 MiB input limit and
     verify the random end marker even for a request for one line.
     `waitForChildProcess` may give up on a slow pipe. Images, unusual ranges
     and edits need all the bytes. A cut-off edit would cut the file.
+  - Each ordinary edit keeps one sandbox open while Pi matches the text
+    and computes the diff. Keep the original open on descriptor 3. Start
+    the writer only on a match, after rechecking edit access. A sandbox
+    refresh cancels pending edits. Always close the command in `finally`,
+    including on a failed match. The writer compares the open file's
+    identity and contents with the pathname and the snapshot Pi matched.
   - `lib/save-file.mjs` receives the bytes through stdin in the sandbox.
     Before replacing a regular file, check its writability, link count,
     identity and change time. Create a private sibling exclusively, check

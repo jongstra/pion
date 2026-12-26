@@ -1,5 +1,14 @@
 # What changed
 
+## 0.7.2 (December 2026)
+
+- `edit` reads and [saves an ordinary file](docs/reference.md#saving-files)
+  in one sandbox. It checks for competing changes before the atomic save.
+- [`/changes <path>`](docs/reference.md#review-changes) reads the working
+  file and its Git version in parallel.
+- macOS installations save about 1.3 MiB by omitting two Linux sandbox
+  helpers. Linux and WSL keep both.
+
 ## 0.7.1 (December 2026)
 
 - `edit` and `write` [save ordinary files atomically](docs/reference.md#saving-files).
