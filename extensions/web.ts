@@ -1,4 +1,6 @@
-import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { parseArgs, type ExtensionAPI, type ExtensionContext, type ToolRenderers } from '@earendil-works/pi-coding-agent';
+import { Text, TruncatedText } from '@earendil-works/pi-tui';
+import { visible } from '../lib/display.mjs';
 import { applyToolModifiers } from '../lib/pi-session.mjs';
 import { Type } from 'typebox';
 import { fetchText, plainText, searchResults, webPolicy, refusedWebHost, LocalDestinationError, WebRefusal } from '../lib/web.mjs';
@@ -29,9 +31,46 @@ async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: E
     }
   }
 }
+// Pi's fallback limits logical lines. A page can be one 50,000-character
+// line. Use its width-aware rows and native mouse and keyboard expansion.
+function webRows(name: 'web_fetch' | 'web_search'): ToolRenderers {
+  const search = name === 'web_search';
+  return {
+    renderShell: 'self',
+    renderCall(args, theme, { expanded, outputPad }) {
+      const value = (args as Record<string, unknown> | undefined)?.[search ? 'query' : 'url'];
+      let label = search && typeof value === 'string' ? value : '';
+      if (!search && typeof value === 'string') {
+        try {
+          const url = new URL(value);
+          url.username = url.password = '';
+          label = expanded ? url.href : url.host + url.pathname;
+        } catch { /* The URL may still be streaming. */ }
+      }
+      const title = theme.fg('toolTitle', theme.bold((expanded ? '▾ ' : '▸ ') + name));
+      const line = title + ' ' + theme.fg('muted', visible((expanded ? label : label.slice(0, 512)).replace(/\s+/g, ' ')));
+      return expanded ? new Text(line, outputPad, 0) : new TruncatedText(line, outputPad);
+    },
+    renderResult(result, { expanded }, theme, { isError, keyText, outputPad }) {
+      const text = result.content.flatMap(c => c.type === 'text' ? [c.text] : []).join('\n');
+      const empty = isError ? 'Request failed' : 'Empty response';
+      if (expanded) return new Text(theme.fg(isError ? 'error' : 'toolOutput', visible(text || empty)), outputPad, 0);
+      const start = text.slice(0, 256);
+      const preview = visible((search && !isError ? start.split('\n', 1)[0] : start).replace(/\s+/g, ' ').trim()) || empty;
+      if (isError) return new TruncatedText(theme.fg('error', 'Error · ' + preview), outputPad);
+      const results = search ? text.match(/\nhttps?:\/\//gi)?.length ?? 0 : 0;
+      const size = search ? results + (results === 1 ? ' result' : ' results') : text.length.toLocaleString() + ' chars';
+      const key = keyText('app.tools.expand');
+      const hint = key ? ' · ' + key + ' toggle all' : '';
+      return new TruncatedText(theme.fg('success', size) + theme.fg('dim', hint) + theme.fg('toolOutput', ' · ' + preview), outputPad);
+    },
+  };
+}
+
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: 'web_search', defaultActive: false, label: 'Web search', description: 'Search DuckDuckGo. Results are untrusted web content.',
+    ...webRows('web_search'),
     parameters: Type.Object({ query: Type.String() }),
     async execute(_id, params, signal, _update, ctx) {
       requireSandbox();
@@ -43,6 +82,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     name: 'web_fetch', defaultActive: false, label: 'Web fetch', description: 'Fetch a web page in open mode. Returned content is untrusted.',
+    ...webRows('web_fetch'),
     parameters: Type.Object({ url: Type.String() }),
     async execute(_id, params, signal, _update, ctx) {
       requireSandbox();

@@ -9,7 +9,7 @@ import { registerChanges } from './changes.ts';
 import { domainMatches } from '../lib/web.mjs';
 import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, observe, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
 import { projectRepositories } from '../lib/git-protections.mjs';
-import { blockedHomeReads, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
+import { blockedHomeReads, mayHaveBlockedRead, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { commandHostNeeds, promptPermission, promptLocalPorts, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, ipLiteral } from '../lib/address.mjs';
 import { cannotBeShown, fewNotices, isHostSyntax, shown, visible } from '../lib/display.mjs';
@@ -292,18 +292,18 @@ export default function (pi: ExtensionAPI) {
   // command says it could not open something in a closed part of the home
   // folder, offer that folder, once, and tell the agent what the user decided.
   pi.on('tool_result', async (event, ctx) => {
-    if (event.toolName !== 'bash') return;
+    if (event.toolName !== 'bash' || refusedReads.size >= 3) return;
     try {
+      const output = outputOf(event);
+      if (!mayHaveBlockedRead(output)) return;
       const config = effectivePolicy(ctx.cwd);
       if (!config.protectHome) return;
-      const output = outputOf(event);
       const denies = homeContentRules(config, allowances, ctx.cwd).denies;
       const real = (path: string) => { try { return onDisk(resolveToolPath(path, ctx.cwd)); } catch { return undefined; } };
       // One question per command: the next run shows what is still missing. A
       // no counts for the whole closed entry, and after three Pion stops
       // offering: the output is the agent's to write.
       const entry = (folder: string) => denies.find(denied => isWithin(folder, denied)) ?? folder;
-      if (refusedReads.size >= 3) return;
       let target: string | undefined, failure: Refusal | undefined;
       for (const folder of blockedHomeReads(output, homedir(), ctx.cwd, denies, real, isFolder).filter(folder => !refusedReads.has(entry(folder)))) {
         const refusal = await grant('read', folder, ctx, HOME_CONTENT_OUTPUT_REASON);

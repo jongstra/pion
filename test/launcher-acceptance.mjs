@@ -192,6 +192,30 @@ async function visionChecks(settings) {
     assert.equal(resumed.sent, 1);
     assert.equal(lastRequest.includes(pixel), vision === 'auto');
   }
+  // Only 100 tokens left for main tool results. Check the real reply cap
+  // even when Pi would have filtered the pixels later in the transport.
+  promptTokens = 26519;
+  writeFileSync(join(repo, 'status.txt'), 'STATUS_OK');
+  const reads = [read, read, call('read', { path: 'status.txt' })];
+  for (const [type, vision, blockImages, worker] of [
+    ['vlm', 'auto', false, false], ['llm', 'auto', false, false],
+    ['vlm', 'off', false, false], ['vlm', 'auto', true, false], ['vlm', 'auto', false, true],
+  ]) {
+    model = { id: 'fixture', model_type: type, context_length: 32768 };
+    json('models.json', { providers: { audit: { baseUrl, vision } } });
+    const answers = worker ? [[call('subagent', { tasks: ['Check the files'] })], reads, 'REPORT', 'DONE'] : [reads, 'DONE'];
+    const turns = [];
+    respond = request => { turns.push(request); return answers.shift() ?? 'UNEXPECTED'; };
+    const result = await launch({ ...settings, images: { blockImages } });
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.sent, worker ? 4 : 2, result.output);
+    const request = turns[worker ? 2 : 1];
+    assert.ok(request.max_completion_tokens >= 2048, String(request.max_completion_tokens));
+    assert.ok(!JSON.stringify(turns).includes(pixel));
+    for (const message of request.messages.slice(-3, -1)) assert.match(message.content, /Image omitted/);
+    assert.match(request.messages.at(-1).content, worker ? /This is your last reply/ : /STATUS_OK/);
+  }
+  promptTokens = 10;
   json('models.json', { providers: { audit: { baseUrl } } });
   model = { id: 'fixture' };
   respond = () => 'PION_SMOKE_OK';

@@ -60,6 +60,11 @@ Try *“Fix the failing checkout test, then run it again.”* Use
 edited and what else changed. In a Git project, `/changes src/checkout.ts`
 compares that file with `HEAD`, including any earlier edits.
 
+**While Pion works**, type a correction and press **Enter** to
+[steer the next turn](docs/reference.md#steering-a-running-task).
+**Esc** interrupts the task. Click a web result to expand it where mouse
+input is available, or press **Ctrl+O** to toggle all tool output.
+
 For screenshots, try `pion @screen.png "Review this layout"`.
 [Vision](docs/reference.md#image-input) defaults to `auto`, including on
 upgrade. Pion enables image input when the server reports support. Check
@@ -144,7 +149,7 @@ protecting newly created files.
 | Check the [sandbox and model](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
 | Review [project access and recent refusals](docs/reference.md#permissions) | `/permissions` in a chat |
 | Continue the last chat or choose one | `pion -c` or `pion -r` |
-| Review [session edits](docs/reference.md#review-changes) | `/changes` or `/changes <path>` |
+| Review [session edits](docs/reference.md#review-changes) | `/changes` for a summary or `/changes --all` to browse |
 | [Update](docs/reference.md#updating) from the Pion checkout | `git pull --ff-only && sh install.sh` |
 | [Uninstall](docs/reference.md#uninstall) and keep settings and sessions | `sh ~/.pion/dist/uninstall.sh` |
 

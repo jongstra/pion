@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
 const { cwd, docs, ctx, run, loaded, extension, skip } = await commandFixture('closed');
-const { baseline, changeSummary, filePair, gitStatus } = await import('../lib/changes.mjs');
+const { baseline, changeReview, filePair, gitStatus } = await import('../lib/changes.mjs');
 const { sandboxManager } = await import('../lib/sandbox-state.mjs');
 
 test('named comparisons overlap the reads and join both sandboxes on either failure', async t => {
@@ -66,6 +66,28 @@ test('a session outside Git can review file tools and respects revoked grants', 
   assert.equal(entries.length, 2);
 });
 
+test('the picker reaches the last recorded edit without exposing hidden paths or trusting labels', { skip }, async () => {
+  const entries = Array.from({ length: 250 }, (_, i) => ({
+    type: 'custom', customType: 'pion-changes',
+    data: { id: 'many', cwd, path: join(cwd, 'file-' + String(i).padStart(3, '0')) },
+  }));
+  ctx.mode = 'tui';
+  ctx.sessionManager = { getSessionId: () => 'many', getEntries: () => entries };
+  loaded.runtime.getActiveTools = () => ['read'];
+  let choices;
+  ctx.ui.select = async (_title, options) => { choices = options; };
+  assert.match(await run('changes'), /file-019.*230 more.*\/changes --all.*first 250/s);
+  assert.equal(choices, undefined, 'the summary does not open a picker');
+  assert.equal(await run('changes', '--all'), '', 'cancel closes the picker quietly');
+  assert.equal(choices.length, 250);
+  assert.match(choices.at(-1), /file-249 · Git state unknown/);
+  ctx.ui.select = async () => 'unlisted path';
+  assert.equal(await run('changes', '--all'), '');
+  const hidden = changeReview(cwd, new Set([join(cwd, 'ok'), join(cwd, 'hidden'), join(cwd, 'line\nbreak')]),
+    undefined, undefined, path => !path.endsWith('hidden'));
+  assert.deepEqual(hidden.files.map(file => file.path), [join(cwd, 'ok')]);
+});
+
 test('older sessions cannot silently start a new baseline partway through work', { skip }, async () => {
   let recorded = false;
   loaded.runtime.appendEntry = () => { recorded = true; };
@@ -93,7 +115,7 @@ test('excessive Git output never becomes a partial baseline', async t => {
 });
 
 test('only a complete empty Git result can claim a clean tree', () => {
-  const show = status => changeSummary(cwd, new Set(), undefined, status, () => true);
+  const show = status => changeReview(cwd, new Set(), undefined, status, () => true).summary;
   assert.match(show({ head: '', files: new Map() }), /No file changes to show/);
   for (const status of [undefined, 'too-large']) assert.doesNotMatch(show(status), /No file changes to show/);
   assert.match(show('too-large'), /250 paths or 128 KiB.*\/changes <path>/s);
@@ -102,7 +124,7 @@ test('only a complete empty Git result can claim a clean tree', () => {
 test('summaries separate recorded files from current status and abandon stale baselines', () => {
   const files = new Map([['index', 'M '], ['mixed', 'MM'], ['merge', 'UU'], ['new', '??']]);
   const touched = new Set([join(cwd, 'reverted'), join(cwd, 'mixed')]);
-  const summary = changeSummary(cwd, touched, { head: 'old', dirty: [] }, { head: 'new', files }, () => true);
+  const { summary } = changeReview(cwd, touched, { head: 'old', dirty: [] }, { head: 'new', files }, () => true);
   assert.match(summary, /HEAD changed/);
   assert.match(summary, /reverted · no listed change/);
   assert.match(summary, /mixed · modified · partly staged/);

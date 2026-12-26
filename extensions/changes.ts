@@ -1,6 +1,6 @@
 import { generateUnifiedPatch, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { baseline, changeSummary, filePair, gitStatus, MAX_PATHS, type Baseline } from '../lib/changes.mjs';
+import { baseline, changeReview, filePair, gitStatus, MAX_PATHS, type Baseline } from '../lib/changes.mjs';
 import { cannotBeShown, visible } from '../lib/display.mjs';
 import { WRITE_TOOLS } from '../lib/guard.mjs';
 import { toolPath } from '../lib/paths.mjs';
@@ -55,20 +55,29 @@ export function registerChanges(pi: ExtensionAPI) {
     record(state, { path: file });
   });
   pi.registerCommand('changes', {
-    description: 'Review session edits and other Git changes, or compare one file with /changes <path>',
+    description: 'Review edits, browse with /changes --all or compare one file with /changes <path>',
     async handler(args, ctx) {
       if (!sandboxState.ready) return ctx.ui.notify('Sandbox unavailable. See /doctor.', 'warning');
       const name = unquoted(args);
-      if (args.trim() && !name) return ctx.ui.notify('Usage: /changes [path]', 'warning');
+      if (args.trim() && !name) return ctx.ui.notify('Usage: /changes [--all | path]', 'warning');
       try {
         const state = session(ctx);
         const allowed = () => reviewAccess(ctx.cwd, sandboxState.allowances);
-        if (!name) {
+        let path: string;
+        if (!name || args.trim() === '--all') {
           const before = await state.start;
           const now = await gitStatus(ctx.cwd);
-          return ctx.ui.notify(changeSummary(ctx.cwd, state.touched, before, now, allowed()), 'info');
-        }
-        const path = resolve(ctx.cwd, name);
+          const { summary, files } = changeReview(ctx.cwd, state.touched, before, now, allowed());
+          if (!name || !files.length || !ctx.hasUI) return ctx.ui.notify(summary, 'info');
+          // Keep the exact authorized paths separate from their display strings.
+          // Number the rows because different names can escape to the same text.
+          const options = new Map(files.map((file, i) => [`${i + 1}. ${file.source} · ${file.label}`, file.path]));
+          const title = now ? 'Session changes · Choose a file to compare with HEAD' : 'Recorded edits · Git status unavailable';
+          const choice = await ctx.ui.select(title, [...options.keys()]);
+          const selected = choice && options.get(choice);
+          if (!selected) return;
+          path = selected;
+        } else path = resolve(ctx.cwd, name);
         const readable = () => pi.getActiveTools().includes('read') && !cannotBeShown(path) && allowed()(path);
         if (!readable()) return ctx.ui.notify('Read access is required. Check /permissions <path>.', 'warning');
         const now = await gitStatus(ctx.cwd, path);

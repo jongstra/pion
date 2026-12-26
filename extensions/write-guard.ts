@@ -33,7 +33,7 @@ export default function (pi: ExtensionAPI) {
         (event.parentToolCallId === undefined ? ctx.sessionManager.buildSessionProjection().messages : []);
       const history = writeHistory(messages, same, event.toolCallId);
       const { stat, seen } = inspectWriteTarget(path, history.contents);
-      version = fileVersion(Number(stat.size), Number(stat.mtimeMs));
+      version = fileVersion(stat);
       if (seen || history.toldOf(version)) {
         approvedWrites.set(event.input, { path, stamp: fileStamp(stat) });
         return;

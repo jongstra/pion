@@ -7,7 +7,7 @@ skills, the security model, and developing Pion. New here? Start with the
 [Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
 [Install details](#install-details) · [Local model](#set-up-a-local-model) ·
 [Image input](#image-input) · [Session options](#session-options) · [Run limits](#run-limits) ·
-[Review changes](#review-changes) · [Troubleshooting](#troubleshooting) ·
+[Steering](#steering-a-running-task) · [Review changes](#review-changes) · [Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Permissions](#permissions) · [Subagents](#subagents) ·
@@ -370,6 +370,26 @@ If it's unavailable, Pion warns you and names the model it picked for this
 session. Open `/model`, highlight a model and press **Ctrl+S** to make it
 your default, or **Enter** to use it just for this session.
 
+## Steering a running task
+
+Type a correction while Pion works, such as *“Keep the old API.”*
+Press **Enter** to steer the next model turn. Pion shows the message
+under **Steering**. Tools in the current batch can still finish.
+
+| Default shortcut | What it does |
+|---|---|
+| **Alt+Enter** | Queue a follow-up for when the current task finishes. |
+| **Alt+↑** | Bring queued messages back into the editor. |
+| **Esc** | Interrupt the task. Completed changes remain. |
+| **Ctrl+O** | Expand or collapse all tool output. |
+
+On macOS, use **Option** for **Alt**. Type `/hotkeys` to check your bindings.
+
+`web_search` and `web_fetch` show two short rows by default. In fullscreen
+mode, click the header or preview to toggle that result if your terminal
+supports mouse input. This changes only the display. The model still gets the result
+subject to the usual size and context limits.
+
 ## Session options
 
 These options can be combined. They last for this launch, including a
@@ -464,6 +484,11 @@ and `.env.template` keep their separate, in-place write with link checks.
 Type `/changes` in a chat. It lists files that Pion or its work subagents
 successfully changed with `write` or `edit`, even outside Git. A recorded
 file can be clean again, ignored or outside the current repository.
+
+The summary shows up to 20 files per section. Use `/changes --all` to
+browse the full list with the arrow keys. Press **Enter** to compare a
+file with `HEAD` in Git or **Esc** to close the list. Pion checks access
+again when you choose a file.
 
 In Git projects, Pion checks the current folder before the first edit,
 write or shell command. It marks files already changed at that point
@@ -766,6 +791,10 @@ outside the command sandbox. Switching to a vision model can include
 earlier images from the same chat. To block image input across providers,
 set `"images": { "blockImages": true }` in `~/.pion/agent/settings.json`.
 This setting does not restrict file access or erase saved chat history.
+
+If a tool image would crowd out the reply, Pion and its workers send a
+short omission notice in its place. Use `/compact` and ask Pion to read
+the image again.
 
 ### Keys (`auth.json`)
 
@@ -1474,7 +1503,8 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   why: the model has not seen in full what is in the file now, because it did
   not read all of it or because it changed since. A later message can
   replace that version of the file, even with different proposed contents.
-  If the size or modification time changes, Pion warns again.
+  Pion warns again if the file changed or was replaced, even if its size
+  and modification time stayed the same.
   What the model has seen and was told is taken from the
   conversation, so it holds after a restart or a resume, and ends where a
   compaction summed it up. A new file needs no earlier read. This guards

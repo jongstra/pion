@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   const { applyMode } = await load('lib/mode.mjs');
-  const { gitStatus } = await load('lib/changes.mjs');
+  const { filePair, gitStatus } = await load('lib/changes.mjs');
   const root = join(realpathSync(base), 'review'), cwd = join(root, 'src');
   mkdirSync(cwd, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: root, env: {
@@ -19,8 +19,21 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   put('old', 'old\n');
   put('both', 'base\n');
   put('.gitattributes', '*.txt filter=custom\n');
+  const unborn = await gitStatus(root);
+  assert.equal(unborn?.head, '', 'an empty prefix and an unborn HEAD are valid');
+  assert.equal(unborn.files.get('src/old'), '??');
   git('add', '.');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  const linked = join(base, "linked tree's files");
+  git('worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const tracked = join(linked, 'src/old');
+  writeFileSync(tracked, 'linked\n');
+  const linkedStatus = await gitStatus(linked);
+  assert.equal(linkedStatus?.files.get('src/old'), ' M');
+  assert.deepEqual(await filePair(linked, tracked, linkedStatus), { previous: 'old\n', current: 'linked\n' });
+  const ambiguous = join(root, 'newline\nfolder');
+  mkdirSync(ambiguous);
+  assert.equal(await gitStatus(ambiguous), undefined, 'a multiline prefix must not shift Git locations');
   put(odd, 'earlier\n');
   put('both', 'staged\n');
   git('add', 'src/both');
@@ -34,7 +47,7 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   let id = 'a', message = '', active = ['read'];
   loaded.runtime.getActiveTools = () => active;
   loaded.runtime.appendEntry = (customType, data) => entries.push({ type: 'custom', customType, data });
-  const session = { ...ctx, cwd, mode: 'tui',
+  const session = { ...ctx, cwd, mode: 'tui', hasUI: true,
     sessionManager: { getSessionId: () => id, getEntries: () => entries, getSessionFile: () => undefined },
     ui: { ...ctx.ui, notify(text) { message = text; } } };
   async function emit(type, toolName, path, isError = false) {
@@ -87,6 +100,25 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   assert.match(await show(), /No starting snapshot/);
   id = 'a';
   assert.equal(await show(), summary, 'restore metadata on resume');
+  put('--all', 'literal flag\n');
+  assert.match(await show('./--all'), /\+literal flag/);
+  let choices;
+  session.ui.select = async (_title, options) => {
+    choices = options;
+    return options.find(option => option.includes(odd));
+  };
+  assert.match(await show('--all'), /-initial\n\+earlier\n\+updated/);
+  assert.ok(choices.some(row => row.includes('Pion · ' + odd)));
+  assert.ok(choices.some(row => row.includes('Earlier · unrelated')));
+  assert.ok(choices.some(row => row.includes('Other · external')));
+  assert.doesNotMatch(choices.join('\n'), /outside|failed|\.env|control/);
+  session.ui.select = async (_title, options) => {
+    active = [];
+    return options.find(option => option.includes(odd));
+  };
+  assert.match(await show('--all'), /^Read access is required/);
+  assert.doesNotMatch(message, /initial|earlier|updated/);
+  active = ['read'];
   put('binary', 'PRIVATE\0DATA');
   put('large', 'x'.repeat(128 * 1024 + 1));
   for (const path of ['large', 'binary']) assert.match(await show(path), /^Cannot show this comparison/);

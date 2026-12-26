@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import guard from '../extensions/write-guard.ts';
@@ -98,11 +98,27 @@ test('a file may be replaced when the model has seen what is in it now: by a ful
   assert.equal(await blocked(join(cwd, 'b.txt')), true);
 });
 
+test('a replacement with the same size and timestamp needs its own warning', async () => {
+  const path = join(cwd, 'replaced.txt'), other = join(cwd, 'replacement.txt');
+  const time = new Date('2026-01-01T00:00:00Z');
+  writeFileSync(path, 'old');
+  utimesSync(path, time, time);
+  const first = await attempt(path);
+  writeFileSync(other, 'new');
+  utimesSync(other, time, time);
+  renameSync(other, path);
+  const second = await attempt(path);
+  assert.match(first, /file of 3 bytes, last changed 2026-01-01T00:00:00.000Z/);
+  assert.match(second, /file of 3 bytes, last changed 2026-01-01T00:00:00.000Z/);
+  assert.notEqual(second, first);
+  assert.equal(await attempt(path), '', 'an unchanged retry goes through');
+});
+
 test('a write that would replace unseen content is refused once, with the reason; the same write again goes through', async () => {
   const path = join(cwd, 'theirs.txt');
   writeFileSync(path, "not the model's\n");
   const first = await attempt(path);
-  assert.match(first, /^Pion: write refused \(file of 16 bytes, last changed \d{4}-\d\d-\d\dT[\d:.]+Z\): /);
+  assert.match(first, /^Pion: write refused \(file of 16 bytes, last changed \d{4}-\d\d-\d\dT[\d:.]+Z, version [\w-]{16}\): /);
   assert.match(first, /already exists, and you have not seen in full what is in it now/);
   assert.match(first, /send another write for this file/);
   assert.equal(await attempt(path), '', 'told once: it knows what it replaces');

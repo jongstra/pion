@@ -1,5 +1,20 @@
 # What changed
 
+## 0.8.1 (December 2026)
+
+- Web searches and fetches show two short rows. Click a result to toggle
+  it where supported or press **Ctrl+O** to toggle all tool output.
+- [`/changes --all`](docs/reference.md#review-changes) lets you browse
+  past the summary and open a file comparison.
+- [Image reads](docs/reference.md#image-input) that exceed the space
+  left for tools now leave room for a reply, including in subagents.
+- A [write retry](docs/reference.md#saving-files) warns again if another
+  file took the original's place with the same size and timestamp.
+- The first Git snapshot starts fewer processes. Routine shell output
+  skips the home folder scan. Redrawing a cached image skips repeat checks.
+- [Steering shortcuts](docs/reference.md#steering-a-running-task) are
+  easier to find in `pion --help` and the README.
+
 ## 0.8.0 (December 2026)
 
 - [Image input](docs/reference.md#image-input) defaults to `auto`, including

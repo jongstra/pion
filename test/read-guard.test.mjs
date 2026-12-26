@@ -72,6 +72,32 @@ test('images keep their content and still count toward the batch', () => {
   assert.equal(guard(text('next result'))?.[0].text, '[text omitted]');
 });
 
+test('oversized image reads leave space for the reply, later results and failure status', () => {
+  const image = { type: /** @type {const} */ ('image'), mimeType: 'image/png', data: 'pixels' };
+  const content = [...text('Read image file [image/png]'), image];
+  let notices = 0;
+  const guard = outputBudget({ tokens: 26524, contextWindow: 32768 }, { notify(message) {
+    assert.match(message, /image data.*\/compact/);
+    notices++;
+  } }, 3); // 100 tokens
+  for (let i = 0; i < 2; i++) {
+    const result = guard(content, false, 'read');
+    assert.deepEqual(result, text('Read image file [image/png]\nImage omitted for space. Retry with a shorter context.'));
+  }
+  assert.equal(notices, 1);
+  assert.equal(guard(text('later result'), false, 'read'), undefined);
+  for (const available of [0, 4, 20, 100]) {
+    const budget = () => outputBudget({ tokens: 26624 - available, contextWindow: 32768 }, ui);
+    const failed = budget()([...text('bad data'), image], true, 'read')?.[0].text ?? '';
+    assert.match(failed, /tool failed/);
+    if (available >= 20) assert.match(failed, /bad data/);
+    const omitted = budget()([image, image, ...text('x'.repeat(5000))])?.[0].text ?? '';
+    assert.match(omitted, /Image omitted/);
+    for (const value of [failed, omitted]) assert.ok(estimateTextTokens(value) <= Math.max(4, available));
+  }
+  assert.equal(outputBudget({ tokens: 20000, contextWindow: 32768 }, ui)(content), undefined);
+});
+
 test('shell progress bars collapse before budgeting, preserving warnings and Pion notes', () => {
   const bar = Array.from({ length: 101 }, (_, n) => 'Build [===] ' + n + '%').join('\r');
   const warning = '\r\nwarning: file missing\rchecking\n';

@@ -34,6 +34,7 @@ test("Pion help works offline before setup, without sandbox binaries or a pi lau
       assert.equal(existsSync(agent), false);
       if (!command.length) {
         assert.match(stdout, /^Pion .*pion setup.*pion doctor.*--mode .*output format.*\/mode .*network/s);
+        assert.match(stdout, /Enter +Steer.*Alt\+Enter.*Esc +Interrupt.*Ctrl\+O.*\/hotkeys/s);
         assert.doesNotMatch(stdout, /--approve|--no-sandbox|\bpi /);
       } else assert.ok(stdout.startsWith("pion " + command[0].replace(/^--/, "")));
     }

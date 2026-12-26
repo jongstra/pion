@@ -329,6 +329,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
   diagnostics and before pi saves what the model sees. Nested tool calls
   do not emit those messages. Each worker uses the same budget function
   on its own results, including pending results from that turn.
+  Keep a fitting image intact. If it would use the reply reserve, charge
+  only the omission notice and any metadata that fits. Exercise the
+  outgoing request limit even for models that filter images later.
   Capture the beginning of a failed command from the sandboxed stream.
   Never reopen its log on the host. Pass the prefix through non-enumerable
   tool details so the budget can omit it without storing a second copy.
@@ -896,10 +899,14 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   and edits, including worker tool results. The first potentially mutating
   tool waits for one shared snapshot. `lib/changes.mjs` runs Git through the
   sandbox with a temporary Git directory so status cannot use repository
-  filters or a filesystem monitor. Keep the index read-only. Use a single
+  filters or a filesystem monitor. Read the four locations together,
+  preserve the empty root prefix and reject extra lines. Query HEAD
+  separately for repositories without a commit. Keep the index read-only. Use a single
   literal pathspec for a named diff, independent of the summary limit.
   Share resolved deny and write roots within one synchronous listing.
-  Check every path and discard those roots after each await. Only a
+  Check every path and discard those roots after each await. The picker
+  maps a displayed choice back to the original path and repeats the
+  named comparison's checks after selection. Only a
   complete status can show a clean tree. Session entries are metadata,
   never commands or a source of file permissions.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
@@ -1162,8 +1169,9 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
     line that way, and a line wider than the screen stops pi.
   - Images pass only when pi's `Image` component rendered them: a Kitty image by
     its random number, an iTerm2 image by its bytes.
-  - Cost: a plain or colored line is one regular expression test. Image lines are
-    megabytes and drawn at every key, so the latest ones are known by the string.
+  - A plain or colored line needs one regular expression test. Reuse an
+    exact image line on redraw. Limit this cache to 64 rows and 16 MiB.
+    Keep the ID or digest for validating images after eviction.
     A search for the end of a sequence that failed is not repeated.
   - Print mode writes directly; on a terminal its output is filtered too.
 - **Values in a question** (`lib/display.mjs`): `shown()` for a path or host in a
@@ -1183,23 +1191,13 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   once, recheck access after queuing, and pass the version and cancellation
   signal to the writer. Compare the version before staging and check
   again before rename. Template creation needs an exclusive open.
-  Nothing has to be forgotten when a file changes: the write is allowed at
-  once only when the file is, byte for byte, one of the contents the model has
-  seen. Otherwise it is refused once (`toldOf`): the refusal begins with the
-  file's size and time (`fileVersion`, a regular file only), and a later
-  write goes through when the conversation holds such a refusal for the file
-  as it is now, from an earlier message than the one this call is in (two
-  writes in one message were both sent before either answer could be read).
-  Size and time are not the content: a change that keeps both passes for the
-  same version. Why the model has not seen the content is not said as a fact:
-  a read that was cut short, a part of the file and a change by something
-  else look the same from here. The rule is that the model knows what it replaces,
-  not that it reads it: a model that had written, edited and rewritten its own
-  file was held up, and a capable one that means to replace a file only lost a
-  call. What it costs: a model that repeats a refused call without reading
-  the reason gets through at its second try. The version stands before the
-  path in the text, so nothing the model chose can pass for one. A pipe or a
-  folder in the file's place has no version, and stays refused.
+  If the contents are unseen, `fileVersion` includes a digest of the
+  same `fileStamp` the writer checks. Put it before the model-supplied
+  path. A retry requires a matching warning from an earlier assistant
+  turn. A replacement with the same size and timestamp, or an older
+  warning without the digest, triggers a fresh warning. A model can
+  still choose to overwrite the file after the warning. Pipes and
+  folders have no file version and stay refused.
 - `openRealPath` picks its flags by the kernel (`os.type()`), not by
   `process.platform`, which `test:as-linux` changes.
 - **No edit preview:** pi's preview reads the file on the host while it draws the

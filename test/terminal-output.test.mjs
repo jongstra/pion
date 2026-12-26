@@ -2,6 +2,7 @@
 // escape sequences. None of them may reach the terminal and redraw a question.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { Image, Markdown, Text, TuiMainScreen, TuiAltScreen, setCapabilities, resetCapabilitiesCache, hyperlink, visibleWidth } from '@earendil-works/pi-tui';
 import { createWriteToolDefinition, createBashToolDefinition, createReadToolDefinition, createEditToolDefinition, getMarkdownTheme, initTheme } from '@earendil-works/pi-coding-agent';
 import { theme } from '../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js';
@@ -156,13 +157,44 @@ test('a long text of unfinished sequences takes no time to speak of', () => {
   }
 });
 
-test('an image is not parsed again at every redraw', () => {
+test('cached iTerm2 renders skip hashing until resize or eviction, with both cache limits enforced', t => {
+  setCapabilities(/** @type {any} */ ({ images: 'iterm2', trueColor: true, hyperlinks: true }));
+  const hashes = t.mock.method(Object.getPrototypeOf(createHash('sha256')), 'update');
+  const make = (/** @type {string} */ data) => new Image(data, 'image/png',
+    { fallbackColor: (/** @type {string} */ text) => text }, {}, { widthPx: 800, heightPx: 600 });
+  try {
+    const image = make('B'.repeat(3e6));
+    const line = (/** @type {number} */ width) => image.render(width).find(part => part.includes(E)) ?? '';
+    const original = line(40);
+    assert.ok(original.includes('1337;File='));
+    for (let i = 0; i < 50; i++) assert.equal(cleanTerminalText(line(40)), original);
+    assert.equal(hashes.mock.callCount(), 1);
+    assert.notEqual(line(20), original);
+    assert.equal(hashes.mock.callCount(), 2);
+    for (const [count, size] of [[6, 3e6], [65, 24]]) {
+      for (let i = 0; i < count; i++) make('C'.repeat(size) + i).render(40);
+      const before = hashes.mock.callCount();
+      assert.equal(cleanTerminalText(original), original, 'eviction still permits the approved image');
+      assert.equal(hashes.mock.callCount(), before + 1, 'cleaner had to verify the digest again');
+      assert.equal(line(40), original);
+      assert.equal(hashes.mock.callCount(), before + 2, 'renderer repopulated the cache');
+      assert.equal(cleanTerminalText(line(40)), original);
+      assert.equal(hashes.mock.callCount(), before + 2);
+    }
+    const mixed = cleanTerminalText(original + ATTACKS['cursor up']);
+    assert.ok(mixed.startsWith(original));
+    assert.deepEqual(leftover(mixed.slice(original.length)), []);
+  } finally { resetCapabilitiesCache(); }
+});
+
+test('a Kitty image is not parsed again at every redraw', () => {
   setCapabilities(/** @type {any} */ ({ images: 'kitty', trueColor: true, hyperlinks: true }));
   try {
-    const line = new Image('A'.repeat(3e6), 'image/png', { fallbackColor: (/** @type {string} */ text) => text }, {}, { widthPx: 100, heightPx: 100 }).render(40).find(part => part.includes(E)) ?? '';
-    cleanTerminalText(line);
+    const image = new Image('A'.repeat(3e6), 'image/png', { fallbackColor: (/** @type {string} */ text) => text }, {}, { widthPx: 100, heightPx: 100 });
+    const line = image.render(40)[0];
+    assert.ok(line.includes(E));
     const begin = performance.now();
-    for (let i = 0; i < 200; i++) cleanTerminalText(line);
+    for (let i = 0; i < 200; i++) assert.equal(cleanTerminalText(image.render(40)[0]), line);
     assert.ok(performance.now() - begin < 500);
   } finally { resetCapabilitiesCache(); }
 });

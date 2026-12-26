@@ -3,7 +3,7 @@
 // content is everything that is not hidden.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blockedHomeReads, groupDenies, homeContentDenies, NOT_IN_A_PROFILE, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
+import { blockedHomeReads, groupDenies, homeContentDenies, mayHaveBlockedRead, NOT_IN_A_PROFILE, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
 
 const home = '/home/dev';
 /** A fake home folder: path → entries; a name ending in `@` is a symlink.
@@ -165,6 +165,14 @@ test('the question is about the folder: the one named, or the one a named file l
   assert.equal(protectedTarget('/home/dev/notes.txt', denies, isFolder), '/home/dev/notes.txt');
   assert.equal(protectedTarget('/home/dev/.cargo/config', denies, isFolder), undefined);
   assert.equal(protectedTarget('/home/dev/Documents-other', denies, isFolder), undefined);
+});
+
+test('only potential read failures in the output tail call for home rules', () => {
+  assert.equal(mayHaveBlockedRead('all checks passed\n'), false);
+  assert.equal(mayHaveBlockedRead('EPERM\n' + 'x'.repeat(20000)), false);
+  for (const message of ['EACCES', 'ENOENT', 'EPERM', 'Operation not permitted', 'permission denied', 'Cannot open']) {
+    assert.ok(mayHaveBlockedRead('warning: ' + message + '\ncompleted successfully'));
+  }
 });
 
 test('a program that could not open something in a closed folder leads to a question about that folder', () => {
