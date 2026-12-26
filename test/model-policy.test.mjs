@@ -1,7 +1,7 @@
 // @ts-nocheck -- pin-sensitive runtime interception tests.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enforceModelPolicy, loadModelPolicy } from '../lib/model-policy.mjs';
@@ -14,6 +14,16 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({ enabledModels: ['lo
 writeFileSync(join(agent, 'auth.json'), JSON.stringify({ google: { type: 'api_key', key: 'FAKE_TEST_KEY' } }));
 const approved = loadModelPolicy();
 after(() => rmSync(agent, { recursive: true, force: true }));
+
+test('model endpoints reject credentials and query or fragment delimiters, including empty ones', () => {
+  const file = join(agent, 'models.json'), saved = readFileSync(file);
+  try {
+    for (const baseUrl of ['https://me:pw@host/v1', 'https://host/v1?', 'https://host/v1#', 'https://host/v1?x=y', 'https://host/v1#test']) {
+      writeFileSync(file, JSON.stringify({ providers: { local: { baseUrl } } }));
+      assert.throws(loadModelPolicy, /endpoints must be http/);
+    }
+  } finally { writeFileSync(file, saved); }
+});
 
 test('null model settings fail closed with an authorization diagnostic', () => {
   const path = join(agent, 'settings.json');

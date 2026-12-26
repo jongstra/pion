@@ -1,5 +1,18 @@
 # What changed
 
+## Unreleased
+
+- **Smaller installs.** The installed runtime omits dependency type
+  declarations and source maps. Development checkouts keep both.
+- **Getting started.** `pion --help` works offline before setup. Type `/` in a
+  chat for quick access to network mode, models, diagnostics and permissions.
+- **Diagnostics.** `pion doctor` and `/doctor` flag invalid model settings and
+  show home protection, sensitive-file handling and active local port grants.
+- **Model setup.** The sample tool call respects smaller reply limits and
+  checks the requested path. You can quit at the API key prompt with `q`.
+- **Long chats.** Pion now scans the conversation for rejected tool calls
+  without copying the rest of the chat at every assistant reply.
+
 ## 0.5.2 (December 2026)
 
 - **First start.** A new install now points to oMLX on a Mac that can run it,

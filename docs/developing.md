@@ -409,6 +409,10 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 - **Vendored pins**: Pi, Context and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
+  Before validation, `install.sh` drops TypeScript declarations and their maps
+  and JavaScript source maps from the staged dependencies. The checkout
+  keeps them. To test the installed runtime with the loopback model, run
+  `PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs`.
   When changing pins, check the upstream licenses and notices, including
   the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
   [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [SECURITY.md](../SECURITY.md)
@@ -755,6 +759,9 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   no single quotes: it has to parse on a Node too old to run Pion, to say so.
   `test/launcher.test.mjs` and `test/launcher-marker.test.mjs` describe the
   launcher's behaviour end to end with a stub pi; extend them, not the shim.
+  Keep the short guide in `lib/help.mjs` available before startup checks.
+  Leading help flags and help for setup and doctor must work without a
+  configured server. Later arguments can be prompt text or option values.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Since pi 0.84.3 `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
   own private ModelRuntime, which the preload cannot patch: under it, model

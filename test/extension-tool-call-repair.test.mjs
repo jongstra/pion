@@ -165,6 +165,16 @@ test("tool-call-repair: only turns pi rejected entirely for doubled names are hi
   valid[1].isError = false;
   valid[1].content[0].text = "/work";
   assert.deepEqual(retry(...original, ...valid, user), [system, user, ...valid, user]);
+  // Count reads instead of timing a scan. Copying the remaining conversation
+  // at each assistant reply made even a chat without errors quadratic.
+  const history = [system, user, ...Array.from({ length: 200 }, () => valid).flat()];
+  let reads = 0;
+  const messages = new Proxy(history, {
+    get(target, key) { reads++; return Reflect.get(target, key); },
+  });
+  assert.equal(hooks.context_with_system({ messages }, ctx), undefined);
+  assert.ok(reads < history.length * 10, `${reads} reads for ${history.length} messages`);
+  assert.deepEqual(retry(...history, ...pair(), ...valid, ...pair(), user), [...history, ...valid, user]);
   const structured = { ...system, content: [{ type: "text", text: "base" }] };
   assert.equal(retry(structured, user, ...pair("read.read"))[0].content[1].type, "text");
   assert.equal(retry(user, ...pair()), undefined);

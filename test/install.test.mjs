@@ -98,6 +98,27 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
   assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false, 'non-interactive installs and updates do not download docs');
 });
 
+test('installer trims only dependency declarations and source maps in the staged runtime', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  writeFileSync(join(f.home, 'outside.d.ts'), 'keep');
+  writeFileSync(join(f.dir, 'stubs/npm'), `
+: > extensions/keep.d.ts
+mkdir -p 'node_modules/fixture/with spaces'
+cd 'node_modules/fixture/with spaces'
+for file in index.d.ts index.d.mts index.d.cts index.d.ts.map index.d.mts.map index.d.cts.map \\
+  index.js.map index.mjs.map index.cjs.map index.js index.mjs index.cjs index.ts data.map LICENSE; do
+  : > "$file"
+done
+ln -s "$HOME" linked
+ln -s "$HOME/outside.d.ts" link.d.ts
+`, { flag: 'a' });
+  run(f, 'install.sh', [], extra);
+  const folder = join(f.dist, 'node_modules/fixture/with spaces');
+  assert.deepEqual(readdirSync(folder).sort(), ['LICENSE', 'data.map', 'index.cjs', 'index.js', 'index.mjs', 'index.ts', 'link.d.ts', 'linked']);
+  assert.equal(readFileSync(join(folder, 'link.d.ts'), 'utf8'), 'keep');
+  assert.ok(existsSync(join(f.dist, 'extensions/keep.d.ts')));
+});
+
 // An organization's own template: a guessed address must not become an endpoint.
 test('a given LM Studio address is used by a new install, and never added to an organization\'s template', t => {
   const f = fixture(t), copy = join(f.dir, 'copy'), models = join(copy, 'templates/agent/models.json');

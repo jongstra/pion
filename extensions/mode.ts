@@ -4,7 +4,13 @@ import { existsSync } from "node:fs";
 import { audit } from "../lib/audit.mjs";
 import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
 
-type Mode = "closed" | "restricted" | "open";
+const network = {
+  closed: "Only hosts on your organization's list. No web search.",
+  restricted: "Curated and approved hosts, plus web search.",
+  open: "Public internet, search and page fetching. Highest risk of data leaks.",
+};
+type Mode = keyof typeof network;
+const choices = Object.entries(network).map(([value, description]) => ({ value, label: value, description }));
 
 // applyMode, plus the one thing it can do that the user must hear about: a
 // saved project sandbox.json that did not parse is unrepairable, so it is rebuilt from
@@ -22,13 +28,10 @@ function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
 }
 
 function setStatus(ctx: ExtensionContext, mode: Mode): void {
-  const text =
-    mode === "open"
-      ? ctx.ui.theme.fg("warning", "🌐 Pion: OPEN, public internet")
-      : mode === "restricted"
-        ? ctx.ui.theme.fg("accent", "🌐 Pion: restricted, curated web + search")
-        : ctx.ui.theme.fg("accent", "🔒 Pion: closed, only your own model");
-  ctx.ui.setStatus("pion-mode", text);
+  const icon = mode === "closed" ? "🔒" : "🌐";
+  const open = mode === "open";
+  ctx.ui.setStatus("pion-mode", ctx.ui.theme.fg(open ? "warning" : "accent",
+    `${icon} Pion · Network mode ${open ? "OPEN" : mode}`));
 }
 
 export default function (pi: ExtensionAPI) {
@@ -52,19 +55,19 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("mode", {
-    description: "Show or switch Pion mode: /mode [closed|restricted|open]",
-    getArgumentCompletions: (prefix: string) =>
-      [
-        { value: "closed", label: "closed", description: "only your own model and hosts you listed, no web search" },
-        { value: "restricted", label: "restricted", description: "curated dev/data domains + web search" },
-        { value: "open", label: "open", description: "public internet, web search and fetch, highest exfiltration risk" },
-      ].filter((m) => m.value.startsWith(prefix)),
+    description: "Show or change network access for commands and web tools",
+    getArgumentCompletions: (prefix: string) => choices.filter(m => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
       const target = args?.trim();
       const current = effectiveMode(ctx.cwd);
 
       if (!target) {
-        ctx.ui.notify(`Pion mode for this repo: ${current}. Use /sandbox to see domains and exceptions.`, "info");
+        ctx.ui.notify(
+          `Command network mode for this project · ${current}\n${network[current]}\n` +
+          "Pion sends prompts and tool results to your model in every mode.\n" +
+          "Model requests run outside the command sandbox. See /sandbox for the rules.",
+          "info",
+        );
         return;
       }
       if (target !== "closed" && target !== "restricted" && target !== "open") {

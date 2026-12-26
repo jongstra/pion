@@ -19,6 +19,27 @@ const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 /** @param {string} file */
 const mode = (file) => statSync(file).mode & 0o777;
 
+test("Pion help works offline before setup, without sandbox binaries or a pi launch", () => {
+  const f = fixture();
+  const bin = tempFolder("pion-help-bin-");
+  symlinkSync("/bin/sh", join(bin, "sh"));
+  symlinkSync(process.execPath, join(bin, "node"));
+  const agent = join(f.pkg, "unused");
+  for (const flag of ["-h", "--help"]) {
+    for (const command of [[], ["setup"], ["doctor"], ["--doctor"]]) {
+      const { status, stdout, stderr, runs } = runLauncher(f, { PATH: bin, PION_AGENT_DIR: agent }, [...command, flag]);
+      assert.equal(status, 0, stderr);
+      assert.deepEqual(runs, []);
+      assert.equal(existsSync(agent), false);
+      if (!command.length) {
+        assert.match(stdout, /^Pion .*pion setup.*pion doctor.*--mode .*output format.*\/mode .*network/s);
+        assert.doesNotMatch(stdout, /--approve|--no-sandbox|\bpi /);
+      } else assert.ok(stdout.startsWith("pion " + command[0].replace(/^--/, "")));
+    }
+  }
+  assert.match(runLauncher(f, {}, ["-p", "--", "--help"]).runs[0], /-p -- --help$/);
+});
+
 test("LM Studio only starts for its own loopback endpoint, regardless of provider order", () => {
   const f = fixture();
   mkdirSync(f.agentHome);
@@ -253,6 +274,7 @@ test("--approve is refused before pi starts: a repository's own pi files are nev
     assert.equal(status, 1, flag);
     assert.match(stderr, /--approve is not available/);
     assert.deepEqual(runs, [], "pi must not run");
+    assert.ok(!existsSync(join(f.agentHome, "settings.json")));
   }
 });
 
@@ -263,6 +285,7 @@ test("--no-sandbox is refused before pi starts", () => {
     assert.equal(status, 1, flag);
     assert.match(stderr, /Pion requires sandboxing/);
     assert.deepEqual(runs, [], "pi must not run");
+    assert.ok(!existsSync(join(f.agentHome, "settings.json")));
   }
 });
 

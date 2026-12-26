@@ -60,13 +60,8 @@ PION_SOURCE=$PION_DIR
 # its own vendored copies and never uses the globals. Mention leftovers once
 # so nobody wonders what they are — but never remove them (they may be the
 # user's own tools).
-if command -v pi >/dev/null 2>&1; then
-  echo "NOTE: a global 'pi' is on your PATH. Pion no longer uses it (it vendors its own"
-  echo "      pinned copy). If nothing else needs it: npm rm -g @earendil-works/pi-coding-agent"
-fi
-if command -v context >/dev/null 2>&1; then
-  echo "NOTE: a global 'context' is on your PATH. Pion no longer uses it (it vendors its own"
-  echo "      pinned copy). If nothing else needs it: npm rm -g @neuledge/context"
+if command -v pi >/dev/null 2>&1 || command -v context >/dev/null 2>&1; then
+  echo "NOTE: Pion uses its own pi and context. Your existing tools stay untouched."
 fi
 
 # Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
@@ -136,6 +131,14 @@ echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + con
 (cd "$DIST_NEW" && npm ci --omit=dev --omit=peer --no-audit --no-fund --loglevel=error \
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
 
+# Only the development checkout needs dependency declarations and source maps.
+# Trim regular files in the staged tree before validation. Leave links alone.
+find "$DIST_NEW/node_modules" -type f \( \
+  -name '*.d.ts' -o -name '*.d.[cm]ts' -o \
+  -name '*.d.ts.map' -o -name '*.d.[cm]ts.map' -o \
+  -name '*.js.map' -o -name '*.[cm]js.map' \
+\) -exec rm -f {} +
+
 # Safety net: some npm versions (seen on 9.x) with --omit=peer skip creating the
 # vendored pi bin shim even though the package installs fine — context/srt/etc.
 # get linked, .bin/pi silently does not — which leaves `pi` missing from PATH
@@ -168,8 +171,8 @@ fi
 
 # Validate the actual production dependency layout before touching the old runtime.
 # The launcher runs pi's modular entry (see lib/launcher.mjs), so check that one.
-node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
-"$DIST_NEW/node_modules/.bin/context" --version
+node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version >/dev/null
+"$DIST_NEW/node_modules/.bin/context" --version >/dev/null
 node "$DIST_NEW/bin/check-runtime.mjs"
 echo pion-runtime-v1 > "$DIST_NEW/.pion-runtime"
 
@@ -194,8 +197,8 @@ if [ ! -L "$BIN_DIR/pion-context" ]; then
   CREATED_CONTEXT=1
 fi
 echo "==> Runtime checks"
-node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version
-"$CONTEXT_BIN" --version
+node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version >/dev/null
+"$CONTEXT_BIN" --version >/dev/null
 PION_DIR= "$BIN_DIR/pion" --version
 
 # The sandbox engine needs ripgrep everywhere, plus bubblewrap + socat on
@@ -239,22 +242,13 @@ echo "==> Pion runtime installed."
 node "$PION_DIST_DIR/bin/install-docs.mjs" "$DOCS" ${DOCS_PROMPT:+"$DOCS_PROMPT"} || \
   echo 'WARNING: optional docs are incomplete; Pion is installed. Retry the failed collections with /context install.' >&2
 
-echo "==> Ready. Choose a model server and model with: pion setup. Then start: pion"
-echo "    (or edit models.json, auth.json and settings.json in $PION_AGENT_DIR yourself)"
-echo "    (any pi/context you have via npm or brew stays untouched: pion runs its own pinned copies)"
-echo "    Pion runs from $PION_DIST_DIR: this checkout may be moved or deleted."
-echo "    To update later: git pull in the checkout, then re-run sh install.sh."
 echo
-# Offline API docs make the agent's code sturdier: it looks up real signatures
-# instead of guessing them. Show what's covered so users don't go searching.
-echo "==> Offline API docs available to the agent (queried locally, no egress):"
-"$CONTEXT_BIN" list 2>/dev/null | sed 's/^/    /' || echo "    (none yet)"
-echo "    Add more (any language/library, installed once, available in every repo):"
-echo "      inside pion:  /context install <name>   e.g. /context install npm/react"
-echo "      outside pion: pion-context install <name>"
-echo "    Discover names: /context search <name>, or browse the registry online:"
-echo "      https://github.com/neuledge/context/tree/main/registry"
-echo "    Not in the registry? /context add <git-url|llms.txt-url> works too."
+echo "==> Ready. Run pion in your project folder."
+echo "    pion setup         Choose a model server and model"
+echo "    pion doctor        Check your configuration"
+echo "    pion --help        See commands and examples"
+echo "    pion-context list  List offline docs. Add more in a chat with /context install"
+echo "    To update, run git pull and sh install.sh in this checkout."
 
 # After everything else, because it may wait for a model server to be installed.
 # Only for settings this run created, and not where the address of the server

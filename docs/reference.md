@@ -200,6 +200,9 @@ Good to know:
 - **Pion runs from `~/.pion/dist`, not from the checkout.** You can move or
   delete the checkout. Edits to it, or a `git pull`, do nothing until
   `sh install.sh` runs again (see [Updating](#updating)).
+  To save disk space the installer leaves dependency type declarations
+  and JavaScript source maps out of the runtime. Use the checkout for
+  development and source-level debugging.
 - **`~/.pion/agent` is private.** The launcher keeps it `chmod 700` and the
   agent has no access to it: session transcripts hold everything the model
   saw.
@@ -218,6 +221,11 @@ Good to know:
   written can remain. If interrupted between renames, rerun the installer
   to recover the previous runtime from `.old` before rebuilding. If both
   directories exist, inspect them and move the backup aside before retrying.
+- `pion --help` (or `-h`) shows common commands and options. You can also use
+  `pion setup --help` and `pion doctor --help`. These work before setup,
+  without changing settings, starting a server or contacting a model.
+  The `--mode` option sets the output format. Use [`/mode`](#modes) in a
+  chat to change network access.
 - `pion --version` shows the versions and the build
   (`~/.pion/dist/BUILD_INFO`).
 - `install.sh` checks the prerequisites again and says what to install.
@@ -259,7 +267,8 @@ structured tool calls. These are the recommended ones:
 ### Use `pion setup`
 
 Run `pion setup` in a terminal. A first install offers it as its last step. It
-asks which server and model to use, and saves them after a test.
+asks which server and model to use, and saves them after a test. Type
+`q` or `quit` at any question to stop, including at the hidden API key prompt.
 
 1. **Choose a server.** Setup checks which of the three is running at its usual
    address, or at the one in your settings. It leaves out oMLX on a machine
@@ -275,8 +284,11 @@ asks which server and model to use, and saves them after a test.
    model yet, you can choose to download it here. The download runs in oMLX, so
    it goes on if you stop setup. For the other servers, setup shows how to get
    the model.
-4. **Wait for the test.** Pion asks the model for one tool call. If that fails,
-   choose another model or save it anyway.
+4. **Wait for the test.** Pion asks the model to call a sample tool with
+   `notes.txt` as its path. It checks the arguments without opening a file.
+   The test requests at most 8,192 reply tokens and respects a lower
+   [reply limit](#endpoints-modelsjson). If the test fails, choose another
+   model or save it anyway.
 
 | Machine | Suggested server | Suggested model |
 |---|---|---|
@@ -388,7 +400,13 @@ your default, or **Enter** to use it just for this session.
   what model discovery found at startup. For each endpoint it tells an unreachable server from rejected credentials, an
   invalid response and an empty model list, with a next step. Discovery runs
   at start only: restart Pion after repairing an endpoint or its key.
-- Add `--json` to either for the full report with the rule lists.
+- Both flag invalid server addresses, malformed settings, an empty or
+  invalid `enabledModels` list and a missing default provider. They show
+  home protection, the file tools' sensitive-file rule and whether a local
+  port grant is active. The text summary skips empty grant lists.
+- Add `--json` to either for the full report with the rule lists. The fields
+  `modelIssues`, `protectHome`, `guardMode` and `localPorts` contain these
+  checks. Model configuration warnings leave the exit status unchanged.
 - Both warn when a plain `pi` is on your PATH. Started by that name, pi runs
   without Pion's sandbox and rules.
 
@@ -527,8 +545,9 @@ or for all projects. Your global file may be any link you like.
 
 ### Endpoints (`models.json`)
 
-A provider needs only a `baseUrl`. Pion asks `<baseUrl>/models` at start and
-uses what the server offers. Unlike plain pi, you do **not** list models.
+A provider needs only a `baseUrl`. Use an HTTP or HTTPS address without
+credentials, query strings or fragments, including a trailing `?` or `#`.
+Pion asks `<baseUrl>/models` at start and uses what the server offers.
 
 ```jsonc
 // models.json
@@ -706,7 +725,8 @@ own mode; the default is `closed`.
 - **Sharing.** The `/share` command uploads a transcript to GitHub or Radius.
   Pion allows it only in the active project's open mode and logs the grant
   against that project. Use `/export` for a local copy.
-- **`/mode`** shows the mode; **`/mode closed|restricted|open`** switches.
+- **`/mode`** describes the current network access for commands and web tools.
+  **`/mode closed|restricted|open`** switches.
   Widening asks for confirmation, with a stronger warning for `open`.
 - **Switching restarts pi** and resumes saved conversations. A session
   without messages starts fresh. With `--no-session`, Pion asks before

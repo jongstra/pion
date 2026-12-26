@@ -120,7 +120,9 @@ test("the reference guide names every model setup suggests, with its size", () =
 test("a typed address is completed, and one with a password or a query is refused", () => {
   assert.equal(typedAddress("192.168.1.20:8000"), "http://192.168.1.20:8000/v1");
   assert.equal(typedAddress("https://models.example/api/v1/"), "https://models.example/api/v1");
-  for (const text of ["", "http://me:pw@host/v1", "http://host/v1?key=1", "ftp://host", "not an address"]) assert.equal(typedAddress(text), null, text);
+  for (const text of ["", "http://me:pw@host/v1", "http://host/v1?key=1", "http://host/v1?", "http://host/v1#", "ftp://host", "not an address"]) {
+    assert.equal(typedAddress(text), null, text);
+  }
 });
 
 test("a new install points to oMLX where it runs and to Unsloth Studio elsewhere, on the small Sharp Spark", () => {
@@ -249,6 +251,18 @@ test("a missing, malformed or late key can still be entered", { skip }, async t 
   assert.match(first.text(), /The server asks for an API key\. You created it when you set up oMLX/);
 });
 
+test("quitting at a hidden key prompt never sends the answer or saves settings", { skip }, async t => {
+  for (const openList of [false, true]) {
+    const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key: "right", openList, models: [{ id: "m" }] });
+    const dir = agentFolder(), before = contents(dir);
+    const run = script(openList ? ["1", "1", "1", " Quit "] : ["1", "q"]);
+    await assert.rejects(setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers: only("omlx", baseUrl) }), SetupStopped);
+    assert.match(run.text(), /API key for omlx/);
+    assert.ok(seen.every(({ key }) => !key || key === "Bearer unused"));
+    assert.deepEqual(contents(dir), before);
+  }
+});
+
 test("oMLX is offered only where it can run or already does", { skip }, async t => {
   const { baseUrl } = await modelServer(t, { probe: OMLX });
   const offered = async (/** @type {typeof MAC} */ machine, /** @type {string} */ url) => {
@@ -340,11 +354,23 @@ test("a model that does not call the tool is not saved unless the user insists",
     return checkToolCall({ id: "s", baseUrl: server.baseUrl }, { id: "m" }, "k");
   };
   assert.equal(await outcome(CALL), null);
+  assert.equal(await outcome(call("read_file", '{"path":"./notes.txt"}')), null);
   assert.match((await outcome(call("read_file.read_file")))?.text ?? "", /cannot use \(read_file\.read_file\)/);
-  assert.match((await outcome(call("read_file", "{}")))?.text ?? "", /cannot use/);
+  for (const args of [{}, { path: ["notes.txt"] }, { path: "notes.txt.bak" }, { path: "notes.txt", extra: true }]) {
+    assert.match((await outcome(call("read_file", JSON.stringify(args))))?.text ?? "", /cannot use/);
+  }
   const down = await checkToolCall({ id: "s", baseUrl: "http://127.0.0.1:1/v1" }, { id: "m" }, "k");
   assert.equal(down?.kind, "request");
   assert.match(down?.text ?? "", /The request failed/);
+});
+
+test("the setup probe respects model and provider reply limits", { skip }, async t => {
+  const { baseUrl, seen } = await modelServer(t, {});
+  const server = { id: "s", baseUrl }, model = { id: "m", maxTokens: 512 };
+  assert.equal(await checkToolCall(server, model, "k"), null);
+  assert.equal(await checkToolCall({ ...server, maxTokens: 256 }, model, "k"), null);
+  assert.equal(await checkToolCall(server, { id: "m" }, "k"), null);
+  assert.deepEqual(seen.map(({ body }) => body.max_completion_tokens ?? body.max_tokens), [512, 256, 8192]);
 });
 
 test("another address gets a name of its own, or the one it already has", { skip }, async t => {
@@ -353,6 +379,7 @@ test("another address gets a name of its own, or the one it already has", { skip
   writeFileSync(join(dir, "models.json"), '{ "providers": { "work": { "baseUrl": "https://models.example/v1" } } }');
   const run = script(["4", "nonsense address", baseUrl, "WORK", "a/b", "office", "1"]);
   await setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers });
+  assert.match(run.text(), /HTTP or HTTPS address/);
   assert.deepEqual(run.left, []);
   assert.deepEqual(loadEndpoints(dir).map(({ id }) => id), ["office", "work"]);
   assert.equal(json(dir, "settings.json").defaultProvider, "office");

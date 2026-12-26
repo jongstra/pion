@@ -67,6 +67,26 @@ test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   assert.deepEqual(labels, ["closed", "restricted", "open"]);
 });
 
+test('/mode distinguishes command networking from the model in every mode', async t => {
+  const { applyMode } = await import('../lib/mode.mjs');
+  t.after(() => applyMode(cwd, 'closed'));
+  const extension = ext('mode.ts'), command = extension.commands.get('mode');
+  for (const [mode, scope] of [['closed', /organization.*No web search/], ['restricted', /approved hosts.*web search/], ['open', /Public internet.*risk/]]) {
+    applyMode(cwd, mode);
+    const notices = [], statuses = [];
+    const ui = { notify: text => notices.push(text), setStatus: (...args) => statuses.push(args), theme: { fg: (_, text) => text } };
+    await sessionStart(extension, ui);
+    assert.equal(statuses[0][0], 'pion-mode');
+    assert.match(statuses[0][1], new RegExp(`Network mode ${mode === 'open' ? 'OPEN' : mode}$`));
+    await command.handler('', { cwd, ui });
+    const [option] = command.getArgumentCompletions(mode);
+    assert.match(option.description, scope);
+    assert.ok(notices.at(-1).includes(option.description));
+    assert.match(notices.at(-1), /prompts and tool results.*model in every mode/);
+    assert.match(notices.at(-1), /outside the command sandbox.*\/sandbox/);
+  }
+});
+
 test('/mode confirms widening network access and resumes a saved chat without asking when narrowing', async t => {
   const send = process.send;
   t.after(() => { process.send = send; });
@@ -208,23 +228,22 @@ test("menu-order: '/' leads with the curated commands, typed queries untouched",
     addAutocompleteProvider: (f) => (wrap = f),
   });
   assert.equal(typeof wrap, "function");
-  const names = ["settings", "scoped-models", "model", "hotkeys", "compact", "quit", "mode", "context"];
-  const base = new CombinedAutocompleteProvider(
-    names.map((n) => ({ name: n, description: n })),
-    cwd,
-  );
+  const names = ["settings", "scoped-models", "model", "hotkeys", "compact", "quit", "mode", "context", "sandbox", "allow", "doctor", "revoke"];
+  const commands = names.map(name => ({ name, description: name }));
+  // An argument that starts with a slash still belongs to its command.
+  commands.find(c => c.name === "model").getArgumentCompletions = () => ["sandbox", "mode"].map(label => ({ label, value: label }));
+  const base = new CombinedAutocompleteProvider(commands, cwd);
   const wrapped = wrap(base);
   const res = await wrapped.getSuggestions(["/"], 0, 1, {});
-  assert.deepEqual(res.items.slice(0, 6).map((i) => i.label), [
-    "mode",
-    "context",
-    "model",
-    "compact",
-    "hotkeys",
-    "scoped-models",
+  assert.deepEqual(res.items.map((i) => i.label), [
+    "mode", "model", "doctor", "allow", "sandbox",
+    "revoke", "context", "compact", "hotkeys", "scoped-models",
+    "settings", "quit",
   ]);
-  const typed = await wrapped.getSuggestions(["/set"], 0, 4, {});
-  assert.equal(typed.items[0].label, "settings", "fuzzy ranking wins once letters are typed");
+  for (const line of ["/set", "/mo", "/model /"]) {
+    assert.deepEqual(await wrapped.getSuggestions([line], 0, line.length, {}),
+      await base.getSuggestions([line], 0, line.length, {}), line);
+  }
   assert.equal(typeof wrapped.applyCompletion, "function", "delegation intact");
 });
 
