@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { seedConfig } from "../lib/config-home.mjs";
 import { loadEndpoints } from "../lib/endpoints.mjs";
-import { storedApiKey } from "../lib/provider-models.mjs";
+import { storedApiKey } from "../lib/pi-credentials.mjs";
 import { checkToolCall } from "../lib/model-check.mjs";
 import { MODELS, SERVERS, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
 import { SetupStopped, setup, typedAddress } from "../lib/setup.mjs";

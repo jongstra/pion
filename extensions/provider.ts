@@ -3,11 +3,12 @@ import { isContextOverflow } from "@earendil-works/pi-ai";
 import { shown } from "../lib/display.mjs";
 import { providerState } from "../lib/provider-state.mjs";
 import { readJson } from "../lib/settings.mjs";
-import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
+import { KeybindingsManager } from "../lib/pi-session.mjs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, parseArgs } from "@earendil-works/pi-coding-agent";
 import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
-import { configuredModel, discoverModels, modelEntry, modelName, selectedModel, storedApiKey } from "../lib/provider-models.mjs";
+import { configuredModel, discoverModels, modelEntry, modelName, selectedModel } from "../lib/provider-models.mjs";
+import { storedApiKey } from "../lib/pi-credentials.mjs";
 
 function defaultProblem(preferred: NonNullable<ReturnType<typeof configuredModel>>,
   source: Awaited<ReturnType<typeof discoverModels>> | undefined, ctx: ExtensionContext) {

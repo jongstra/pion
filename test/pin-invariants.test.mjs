@@ -47,6 +47,21 @@ test('no Pion source names a sampling parameter', () => {
   assert.deepEqual(using(sampling, templates), [], 'a scaffolded config must not set a sampling parameter either');
 });
 
+test('private pi imports stay inside the compatibility modules', () => {
+  assert.deepEqual(using(/(?:node_modules\/@earendil-works\/|@earendil-works\/pi-[\w-]+\/dist\/)/),
+    ['lib/extension-check.mjs', 'lib/pi-credentials.mjs', 'lib/pi-session.mjs', 'lib/pi-tools.mjs']);
+});
+
+test('the public pi exports patch the same classes the modular CLI runs', async () => {
+  const api = await import('@earendil-works/pi-coding-agent');
+  const runtime = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/model-runtime.js');
+  const loader = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js');
+  const interactive = await import('../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js');
+  assert.equal(api.ModelRuntime, runtime.ModelRuntime);
+  assert.equal(api.DefaultResourceLoader, loader.DefaultResourceLoader);
+  assert.equal(api.InteractiveMode, interactive.InteractiveMode);
+});
+
 // A change to pi's own pin must prompt review of the scoped override.
 test('pi uses Pion’s exact minimatch pin for model selection', () => {
   const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
@@ -226,6 +241,7 @@ test('the doctor does not load the sandbox engine through its imports', () => {
   const imports = (/** @type {string} */ file) => [...source[file].matchAll(/^import [^;]*? from ['"]\.\/([\w-]+\.mjs)['"]/gm)].map(match => `lib/${match[1]}`);
   const reached = new Set(['lib/doctor.mjs']);
   for (const file of reached) for (const next of imports(file)) reached.add(next);
+  for (const file of reached) assert.doesNotMatch(file, /lib\/pi-(?:session|credentials|tools)\.mjs/);
   assert.ok(reached.has('lib/sandbox-policy.mjs') && !reached.has('lib/sandbox-state.mjs'), [...reached].join(' '));
 });
 

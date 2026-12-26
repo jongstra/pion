@@ -1,6 +1,6 @@
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
-import { normalizeForFuzzyMatch, normalizeToLF } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js';
+import { normalizeForFuzzyMatch, normalizeToLF } from '../lib/pi-tools.mjs';
 import { editOperations, readOperations, writeOperations } from '../lib/sandbox-files.mjs';
 import { agentDirectory } from '../lib/paths.mjs';
 import { readJson } from '../lib/settings.mjs';

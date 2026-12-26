@@ -416,6 +416,15 @@ exercise the resulting behavior, including which refusals Pion remembers.
   [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [SECURITY.md](../SECURITY.md)
   with the runtime.
 
+- **Pi imports.** Prefer public exports. Keep private imports in
+  [pi-tools.mjs](../lib/pi-tools.mjs), [pi-session.mjs](../lib/pi-session.mjs)
+  and [pi-credentials.mjs](../lib/pi-credentials.mjs). The extension loader
+  rewrites imports of `@earendil-works/pi-ai`, including subpaths, so test
+  with pi's loader as well as Node. Keep path constants in
+  [extension-check.mjs](../lib/extension-check.mjs) so the launcher and
+  diagnostics can find the installation without starting the agent.
+  The preload depends on the public classes being the exact instances
+  used by the modular CLI. Verify this on every upgrade.
 - **Pi/sandbox compatibility:** Pion owns the manager, runner, config conversion
   and native permission dialogs. `lib/sandbox-policy.mjs` and the two modules
   split from it (`git-protections.mjs`, `secret-files.mjs`) retain attribution

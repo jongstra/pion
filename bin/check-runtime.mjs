@@ -14,7 +14,7 @@ process.env.PI_CODING_AGENT_DIR = fixture;
 process.env.PI_OFFLINE = '1';
 process.chdir(fixture);
 try {
-  const { discoverAndLoadExtensions } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
+  const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
   const loaded = await discoverAndLoadExtensions([root], fixture, fixture);
   if (loaded.errors.length) throw new Error(loaded.errors.map(e => `${e.path}: ${e.error}`).join('\n'));
   const required = [...GUARDED_TOOLS, ...SANDBOXED_TOOLS].filter(name => !FORWARD_LISTED.includes(name));

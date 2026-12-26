@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isContextOverflow, isRetryableAssistantError, retryDelayMs, type Message } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { estimateContextTokens } from '../node_modules/@earendil-works/pi-ai/dist/utils/estimate.js';
+import { estimateContextTokens } from '../lib/pi-tools.mjs';
 import { Type } from 'typebox';
 import { visible } from '../lib/display.mjs';
 import { DEFAULT_SUBAGENTS, MAX_SUBAGENTS, loadEndpoints, saveMaxSubagents } from '../lib/endpoints.mjs';

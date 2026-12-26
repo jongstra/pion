@@ -6,7 +6,7 @@ import { addException } from "../lib/exceptions.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { requireSandbox, sandboxState } from "../lib/sandbox-state.mjs";
 import { shown } from "../lib/display.mjs";
-import { resolveReadPath } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js";
+import { resolveReadPath } from "../lib/pi-tools.mjs";
 import { audit } from "../lib/audit.mjs";
 
 // The only place a file tool call is authorized: lib/authorize.mjs decides,

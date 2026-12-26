@@ -1,5 +1,5 @@
 import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { applyToolModifiers } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-manager.js';
+import { applyToolModifiers } from '../lib/pi-session.mjs';
 import { Type } from 'typebox';
 import { fetchText, plainText, searchResults, webPolicy, refusedWebHost, LocalDestinationError, WebRefusal } from '../lib/web.mjs';
 import { audit } from '../lib/audit.mjs';
