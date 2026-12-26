@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { restartArgs } from "../lib/restart-args.mjs";
+import { launchOptions, restartArgs } from "../lib/restart-args.mjs";
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { parseArgs } = await import(
@@ -14,6 +14,27 @@ const { parseArgs } = await import(
 );
 
 const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
+
+test('print limits respect Pi values and the prompt separator', () => {
+  for (const [value, ms] of [['8', 8000], ['2s', 2000], ['15m', 900000], ['1h', 3600000]]) {
+    const options = launchOptions(['--max-requests', '5', '--mode', 'json', '--max-duration', String(value), 'do it']);
+    assert.equal(options.durationMs, ms);
+    assert.equal(options.maxRequests, 5);
+    assert.deepEqual(options.args, ['--mode', 'json', 'do it']);
+  }
+  const args = ['--name', '--max-duration', '--system-prompt', '--max-requests', '--', '--max-duration', '10m'];
+  assert.deepEqual(launchOptions(args).args, args);
+  for (const flag of ['--max-requests', '--max-duration']) {
+    for (const value of ['', '0', '-1', '1.2', '1e4', '99999999999999999999', '2h3m', '1s\n']) {
+      assert.throws(() => launchOptions(['-p', flag, value]), /--max-/);
+    }
+    for (const args of [[], ['--mode', 'text'], ['--mode', 'rpc', '-p'], ['-p', flag, '1'], ['-p', '--list-models'], ['--name', '-p']]) {
+      assert.throws(() => launchOptions([...args, flag, '1']), /--max-/);
+    }
+    assert.throws(() => launchOptions(['-p', flag]), /--max-/);
+    assert.throws(() => launchOptions(['-p', flag + '=2']), /--max-/);
+  }
+});
 /** @param {{ unknownFlags: Map<string, unknown> } & Record<string, unknown>} parsed */
 function withoutPrompt(parsed) {
   /** @type {Record<string, unknown>} */

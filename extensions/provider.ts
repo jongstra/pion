@@ -1,3 +1,4 @@
+import { sessionRestrictions } from '../lib/session-options.mjs';
 import { join } from "node:path";
 import { isContextOverflow } from "@earendil-works/pi-ai";
 import { shown } from "../lib/display.mjs";
@@ -111,7 +112,7 @@ export default async function (pi: ExtensionAPI) {
   // Endpoints come from ~/.pion/agent/models.json — one provider per baseUrl.
   // Models are discovered per endpoint (pi has no native discovery). Keys come
   // from auth.json under the matching provider id, or a <ID>_API_KEY env var.
-  const only = process.env.PION_ONLY_PROVIDER;
+  const { onlyProvider: only, onlyModel: pinned } = sessionRestrictions();
   providerState.endpoints.clear();
   const endpoints = loadEndpoints(getAgentDir()).filter(endpoint => {
     if (!only || endpoint.id === only) return true;
@@ -137,7 +138,6 @@ export default async function (pi: ExtensionAPI) {
 
   // Pi can stop before session_start when an explicit --model is missing.
   // Explain the restriction before its generic login advice.
-  const pinned = process.env.PION_ONLY_MODEL;
   if (only && pinned && !discovered.some(d => d.models.some(m => m.id === pinned))) {
     const requested = modelName({ provider: only, id: pinned });
     console.error(`Pion: --only-provider requires the exact model ${requested}. It was not listed. Check the server and use --list-models with the same provider.`);

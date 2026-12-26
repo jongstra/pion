@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
 
 const root = dirname(import.meta.dirname);
-const previous = '7b8639455b26347f24ce5b9efa02432cf855e15b'; // v0.6.0
+const previous = 'b51ceee5d45ebc990c569ba5d547358b34615de2'; // 0.6.1 on main
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-upgrade-')));
 const home = join(temp, 'home'), old = join(temp, 'previous'), project = join(home, 'work');
 const agent = join(home, '.pion/agent'), dist = join(home, '.pion/dist');
@@ -30,7 +30,7 @@ try {
   execFileSync('git', ['archive', '--output', archive, previous], { cwd: root, env });
   execFileSync('tar', ['-xf', archive], { cwd: old, env });
   install(old);
-  assert.match(version(), /^Pion 0\.6\.0 /);
+  assert.match(version(), /^Pion 0\.6\.1 /);
 
   // Seed the old layout, independently of where the new version looks.
   const { projectStatePath } = await import(join(old, 'lib/paths.mjs'));
@@ -65,7 +65,7 @@ try {
   assert.equal((await SessionManager.list(project))[0]?.firstMessage, 'Upgrade fixture');
   execFileSync(process.execPath, ['--import', './test/isolate-home.mjs', 'test/installed-runtime.mjs', dist],
     { cwd: root, env, stdio: 'inherit' });
-  console.log(`Upgrade from Pion 0.6.0 to ${pkg.version} verified.`);
+  console.log(`Upgrade from Pion 0.6.1 to ${pkg.version} verified.`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

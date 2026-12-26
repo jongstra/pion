@@ -1,3 +1,4 @@
+import { sessionRestrictions } from '../lib/session-options.mjs';
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GUARDED_TOOLS, REVIEW_TOOLS } from "../lib/guard.mjs";
 import { toolPath } from "../lib/paths.mjs";
@@ -16,7 +17,7 @@ export default function (pi: ExtensionAPI) {
   const block = (reason: string) => ({ block: true as const, reason: reason.startsWith("Pion:") ? reason : `Pion: ${reason}` });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (process.env.PION_REVIEW === '1' && !REVIEW_TOOLS.includes(event.toolName)) {
+    if (sessionRestrictions().review && !REVIEW_TOOLS.includes(event.toolName)) {
       return block(`Tool "${event.toolName}" is unavailable in --review. Use only the inspection tools.`);
     }
     // The mode in force: a policy file that forbids open mode turns a saved "open" into "restricted".

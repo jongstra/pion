@@ -104,8 +104,13 @@ test('initialization stays blocked until a real wrapped startup command complete
     return { argv: ['/bin/sh', '-c', 'exit 0'], env: {} };
   };
   const config = { network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] } };
+  const warmup = new Promise(resolve => {
+    sandboxState.duringProbe = () => resolve(sandboxState.ready);
+  });
   const starting = startSandbox(config);
   await entered;
+  assert.equal(await warmup, false, 'client import cannot bypass the running probe');
+  delete sandboxState.duringProbe;
   assert.throws(requireSandbox, /blocked/);
   await assert.rejects(() => runSandboxed('should not run', process.cwd(), options), /blocked/);
   release(); await starting;

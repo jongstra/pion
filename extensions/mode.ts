@@ -1,3 +1,4 @@
+import { sessionRestrictions } from '../lib/session-options.mjs';
 import { parseArgs, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
@@ -31,7 +32,7 @@ function setStatus(ctx: ExtensionContext, mode: Mode): void {
   const icon = mode === "closed" ? "🔒" : "🌐";
   const open = mode === "open";
   ctx.ui.setStatus("pion-mode", ctx.ui.theme.fg(open ? "warning" : "accent",
-    `${icon} Pion${process.env.PION_REVIEW === '1' ? ' · review' : ''} · Network mode ${open ? "OPEN" : mode}`));
+    `${icon} Pion${sessionRestrictions().review ? ' · review' : ''} · Network mode ${open ? "OPEN" : mode}`));
 }
 
 export default function (pi: ExtensionAPI) {

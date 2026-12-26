@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" role="img" aria-label="Pion asks to read ../api/db.ts in another repository, then finds the shop.orders table after approval. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" role="img" aria-label="Pion asks before reading another project, tests a CSV export in the sandbox and uses read-only subagents to trace duplicate orders. Review the fix with /changes.">
 <style>
   svg { fill: none; stroke: #828991; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
   .panel, .face { fill: #fff } .side { fill: #edf0f4 } .rule { stroke: #c8cdd3 } .ink { stroke: #313842 }
@@ -146,7 +146,7 @@
   <text x="450" y="126">Read-only subagents</text>
   <text x="450" y="151" class="sub">Check code and tests in parallel</text>
   <text x="756" y="126">Pion fixes checkout</text>
-  <text x="756" y="151" class="sub">A double-click places one order</text>
+  <text x="756" y="151" class="sub">Review the fix with /changes</text>
 </g>
 
 <g class="compact">
@@ -160,6 +160,6 @@
 
   <text x="144" y="479">Fix duplicate<tspan x="144" dy="35">orders</tspan></text>
   <text x="450" y="479">Subagents<tspan x="450" dy="35">trace the bug</tspan></text>
-  <text x="756" y="479">Two clicks,<tspan x="756" dy="35">one order</tspan></text>
+  <text x="756" y="479">Review with<tspan x="756" dy="35">/changes</tspan></text>
 </g>
 </svg>

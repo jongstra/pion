@@ -208,7 +208,8 @@ test('interactive quit resumes the exact saved chat through Pion only', () => {
   const result = quit();
   assert.equal(result.status, 0, result.stderr);
   const session = " --session '" + file.replaceAll("'", "'\\''") + "'";
-  assert.equal(result.stdout.trim().split('\n').at(-1), "pion" + session);
+  assert.equal(result.stdout.trim().split('\n').at(-1), "pion --exclude-tools grep" + session);
+  assert.doesNotMatch(result.stdout, /hidden|--api-key/);
   const limited = quit({ PION_REVIEW: '1', PION_STRICT_SECRETS: '1', PION_ONLY_PROVIDER: 'test', PION_ONLY_MODEL: 'group/a b' });
   assert.equal(limited.status, 0, limited.stderr);
   assert.equal(limited.stdout.trim().split('\n').at(-1),

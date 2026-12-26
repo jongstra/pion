@@ -6,7 +6,7 @@ Agent commands run in an **OS sandbox** on macOS, Linux and WSL, with
 **network access closed by default**.
 
 <video src="https://github.com/user-attachments/assets/8847ea22-1ee2-4f99-85a1-c80098263e4f" controls>
-  <img src="https://mindmatter.nl/assets/video/pion-demo.mp4" alt="Pion demo video">
+  <a href="https://mindmatter.nl/assets/video/pion-demo.mp4">Watch the Pion demo</a>
 </video>
 
 Pion sends prompts and tool results to your configured model outside the
@@ -18,12 +18,7 @@ command sandbox, even in closed mode. Choose a model you trust with your code.
 
 ## Example workflows
 
-Pion works in the folder where you start it. Its file tools ask before
-accessing other repositories unless permission is already granted. Use
-[`/project-add`](#work-in-several-folders) to grant read-only or read/write
-access to additional folders.
-
-![Pion asks to read ../api/db.ts in another repository, then finds the shop.orders table after approval. It adds CSV export and tests it in the sandbox. Read-only subagents check code and tests in parallel before Pion fixes duplicate orders.](docs/workflows.svg)
+![Pion asks before reading another project, tests a CSV export in the sandbox and uses read-only subagents to trace duplicate orders. Review the fix with /changes.](docs/workflows.svg)
 
 ## Quick start
 
@@ -37,26 +32,20 @@ cd pion
 sh install.sh
 ```
 
-Pion installs its own pinned copy of [pi](https://pi.dev) in `~/.pion/dist`
-and keeps settings in `~/.pion/agent`. **Start Pion with `pion`.** Plain
-`pi` runs without Pion's sandbox. If your shell can't find `pion`, add
-`~/.local/bin` to your `PATH`.
+**Use `pion` to start the sandboxed agent.** Plain `pi` runs without
+Pion's sandbox. If your shell can't find `pion`, add `~/.local/bin` to
+your `PATH`. The pinned [pi](https://pi.dev) runtime lives in `~/.pion/dist`
+and settings in `~/.pion/agent`.
 
 ### Set up a model
 
-A first install asks whether to set up a model. Run it later, or again, with:
+Follow the installer or run `pion setup` later. For local models, setup
+suggests [oMLX](https://github.com/jundot/omlx) on Apple silicon and
+[Unsloth Studio](https://unsloth.ai/docs/new/studio) elsewhere. It helps
+you connect and [test a tool call](docs/reference.md#set-up-a-local-model).
+For a self-hosted server, choose *Another address*.
 
-```bash
-pion setup
-```
-
-- **Local.** Setup suggests a server and a model for your machine:
-  [oMLX](https://github.com/jundot/omlx) on Apple silicon,
-  [Unsloth Studio](https://unsloth.ai/docs/new/studio) elsewhere. It shows how
-  to install them, can have oMLX download the model, connects Pion and
-  [tests a tool call](docs/reference.md#set-up-a-local-model).
-- **Self-hosted.** Choose *Another address*, or
-  [edit the settings](docs/reference.md#endpoints-modelsjson) yourself.
+### Try a task
 
 Start in the project you want to work on.
 
@@ -65,15 +54,27 @@ cd ~/code/my-project
 pion
 ```
 
-Try asking *“Read the current diff and run the relevant tests. Report any
-regressions before editing.”* Run `/doctor` to check the sandbox, endpoints
-and active model. In `/model`, press **Enter** to switch for this session or
-**Ctrl+S** to save a new default.
+Try *“Fix the failing checkout test, then run it again.”* Use
+[`/changes`](docs/reference.md#review-changes) to see which files Pion
+edited and what else changed. In a Git project, `/changes src/checkout.ts`
+compares that file with `HEAD`, including any earlier edits.
 
-For an inspection, try `pion --review`. The agent gets only `read`, `grep`,
-`find` and `ls`. To [use just one server](docs/reference.md#session-options)
-while another is busy, run `pion --only-provider NAME --model ID` with
-the provider name from `models.json` and the exact model ID.
+Use `/model` to switch models. **Enter** selects one for this chat and
+**Ctrl+S** saves a default. To [use just one server](docs/reference.md#session-options),
+start with `pion --only-provider NAME --model ID`.
+
+### Run a one-off review
+
+`--review` gives the agent only `read`, `grep`, `find` and `ls`. Use `-p`
+to print the answer and exit. Both [limits](docs/reference.md#run-limits)
+are optional.
+
+```bash
+pion --review --max-requests 12 --max-duration 5m -p "Trace the checkout flow"
+```
+
+If a limit stops the run, Pion explains why on stderr and exits with
+**124**. Runs that allow edits can leave partial changes.
 
 ## How it works
 
@@ -111,19 +112,16 @@ For an interactive version of the diagram, open
 ## Delegate a task
 
 Try *“Use two read-only subagents to trace the login flow and check its
-tests.”* Or ask a work subagent to fix a bug and run the tests.
-[Subagents](docs/reference.md#subagents) use your active model and share
-the session's permissions and sandbox. Three read-only tasks run at a time, and
-you can [set more or fewer](docs/reference.md#run-more-or-fewer-at-once) to
-suit your machine with `/subagents`. Work tasks run one after another and edit
-the same working tree.
+tests.”* [Subagents](docs/reference.md#subagents) share your model, permissions
+and sandbox. Up to three read-only tasks run in parallel by default. Change
+that with `/subagents`. Work subagents edit the same files, one task at a time.
 
 ## Work in several folders
 
 Use `/project-add --read ../docs` for reference material or
-`/project-add ../client` to allow edits too. List folders with `/project-add`
-and remove one with `/project-remove ../client`.
-[Folder permissions](docs/reference.md#where-commands-may-write) persist across sessions.
+`/project-add ../client` to allow edits too. These
+[permissions](docs/reference.md#where-commands-may-write) persist.
+List folders with `/project-add` and remove one with `/project-remove ../client`.
 
 Watch for [nested Git repositories](docs/reference.md#a-repository-inside-your-repository).
 Even `git status` in your own terminal can run code from one outside the sandbox.
@@ -135,10 +133,10 @@ protecting newly created files.
 | Task | Command |
 |---|---|
 | See common options, even before setup | `pion --help` |
-| Check [settings and permissions](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
+| Check the [sandbox and model](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
 | Review [project access and recent refusals](docs/reference.md#permissions) | `/permissions` in a chat |
 | Continue the last chat or choose one | `pion -c` or `pion -r` |
-| Run a request in a script | `pion -p "Summarize the diff"` refuses actions that need a prompt |
+| Review [session edits](docs/reference.md#review-changes) | `/changes` or `/changes <path>` |
 | [Update](docs/reference.md#updating) from the Pion checkout | `git pull --ff-only && sh install.sh` |
 | [Uninstall](docs/reference.md#uninstall) and keep settings and sessions | `sh ~/.pion/dist/uninstall.sh` |
 
@@ -146,7 +144,8 @@ protecting newly created files.
 
 Built by [Thomas Jongstra](https://mindmatter.nl/about/) · [Pion website](https://mindmatter.nl/pion/)
 
-Pion is independent of the pi developers. See [Contributing](CONTRIBUTING.md)
-and the [developer guide](docs/developing.md). Pion uses the
-[Apache License 2.0](LICENSE) and includes [third-party notices](NOTICE).
+Pion is independent of the pi developers.
 Please [report security issues privately](SECURITY.md).
+
+[Contributing](CONTRIBUTING.md) · [Developer guide](docs/developing.md) ·
+[Apache License 2.0](LICENSE) · [Third-party notices](NOTICE)

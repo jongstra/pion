@@ -1,5 +1,19 @@
 # What changed
 
+## 0.7.0 (December 2026)
+
+- [`/changes`](docs/reference.md#review-changes) lists session edits,
+  including work by subagents. In a Git project, review earlier changes
+  separately and compare a file with `HEAD` using `/changes <path>`.
+- [`--max-requests` and `--max-duration`](docs/reference.md#run-limits)
+  bound a print run across retries and subagents. Pion exits with 124
+  if a limit stops the run. Partial edits may remain.
+- Multiple `--exclude-tools` lists now combine. The printed resume command
+  keeps these exclusions even outside review mode.
+- Print runs load the model client during the sandbox startup check.
+  The task benchmark reports time spent in the launcher and loading Pi
+  alongside the full time to the first model request.
+
 ## 0.6.1 (December 2026)
 
 - File checks spend less time resolving paths that do not exist. Pion

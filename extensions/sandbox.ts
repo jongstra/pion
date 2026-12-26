@@ -4,7 +4,8 @@ import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { addException, grantRule, type UserException } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, onDisk, resolveToolPath } from '../lib/paths.mjs';
-import { matchesDeniedPath, EXCLUDED_TOOLS } from '../lib/guard.mjs';
+import { matchesDeniedPath, EXCLUDED_TOOLS, WRITE_TOOLS } from '../lib/guard.mjs';
+import { registerChanges } from './changes.ts';
 import { domainMatches } from '../lib/web.mjs';
 import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, observe, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
 import { projectRepositories } from '../lib/git-protections.mjs';
@@ -31,6 +32,7 @@ const outputOf = (event: ToolResultEvent) => event.content.map(part => part.type
 const withNote = (event: ToolResultEvent, text: string) => ({ content: [...event.content, { type: 'text' as const, text: `\n[Pion: ${text}]` }] });
 
 export default function (pi: ExtensionAPI) {
+  const beforeChange = registerChanges(pi);
   const allowances = sandboxState.allowances;
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
@@ -132,6 +134,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_shutdown', stopSandbox);
   pi.on('user_bash', async (_event, ctx) => {
     live = ctx;
+    if (sandboxState.ready) await beforeChange(ctx);
     return sandboxState.ready
       ? { operations: { exec: async (...args: Parameters<BashOperations['exec']>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
       : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
@@ -277,6 +280,7 @@ export default function (pi: ExtensionAPI) {
           }
         }
       }
+      if (event.toolName === 'bash' || WRITE_TOOLS.includes(event.toolName)) await beforeChange(ctx);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // The tool name and the refusal only: a command line may hold secrets.

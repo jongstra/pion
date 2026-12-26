@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { reviewChanges } from './changes-acceptance.mjs';
 const root = process.env.PION_TEST_ROOT || join(import.meta.dirname, '..');
 const fixture = mkdtempSync(join(tmpdir(), 'pion-tools-'));
 const cwd = join(fixture, 'repo[1]?'), home = join(fixture, 'home[1]?'), agent = join(home, 'agent[1]?');
@@ -215,6 +216,7 @@ try {
   assert.match(filtered, /EXAMPLE/);
   assert.equal(await blocked('read', { path: 'nested/test.pem' }), true);
   assert.equal(await blocked('read', { path: 'nested/.env.example' }), false);
+  await reviewChanges({ base: cwd, loaded, extension: ext('sandbox'), ctx, load });
   // Exercise teardown through the same manager used by the registered tool.
   await stopSandbox();
   assert.throws(() => tool('bash').execute('acceptance', { command: 'true' }, undefined, undefined, ctx), /blocked/);

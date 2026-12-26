@@ -65,6 +65,12 @@ const server = createServer((req, res) => {
         return;
       }
       const answer = respond(request);
+      if (answer.silent) return;
+      if (answer.retry) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Server overloaded' } }));
+        return;
+      }
       if (answer.refuse) {
         // oMLX refuses a prompt with a 400, or inside a stream that has already begun.
         res.writeHead(answer.stream ? 200 : 400, { 'Content-Type': answer.stream ? 'text/event-stream' : 'application/json' });
@@ -145,9 +151,62 @@ async function benchmark(settings) {
     estimatedInputTokens: inputs.reduce((sum, input) => sum + estimateTextTokens(input), 0), elapsedMs }));
 }
 
+async function limits(settings) {
+  const run = (max, extra = [], config = settings) =>
+    launch(config, ['--no-session', '--max-requests', String(max), '--max-duration', '15s', ...extra]);
+  function stopped(result, option = 'requests') {
+    assert.equal(result.code, 124, result.output.slice(-800));
+    assert.match(result.stderr, new RegExp('--max-' + option + ' reached.*[Pp]artial changes'));
+    assert.doesNotMatch(result.stdout, /--max-(requests|duration) reached/);
+  }
+  respond = () => 'OK';
+  const exact = await run(1);
+  assert.equal(exact.code, 0, exact.output);
+  assert.equal(exact.sent, 1, 'discovery does not cost a model request');
+  respond = () => [call('ls', { path: '.' })];
+  const loop = await run(2, ['--mode', 'json']);
+  stopped(loop);
+  assert.equal(loop.sent, 2);
+  for (const line of loop.stdout.trim().split('\n')) JSON.parse(line);
+  respond = () => '<tool_call>{"name":"read","arguments":';
+  const repair = await run(1);
+  stopped(repair);
+  assert.equal(repair.sent, 1);
+  respond = () => ({ retry: true });
+  for (const maxRetries of [0, 1]) {
+    const retry = await run(1, [], { ...settings, _pionRequestDefaults: 2,
+      retry: { enabled: true, baseDelayMs: 1, maxRetries: 2, provider: { maxRetries } } });
+    stopped(retry);
+    assert.equal(retry.sent, 1);
+  }
+  respond = request => request.tools.some(t => t.function.name === 'subagent')
+    ? [call('subagent', { tasks: ['One', 'Two', 'Three'] })] : 'REPORT';
+  const workers = await run(3);
+  stopped(workers);
+  assert.ok(workers.sent >= 1 && workers.sent <= 3, 'parallel workers share one limit');
+  respond = () => ({ silent: true });
+  const stalled = await launch(settings, ['--no-session', '--max-duration', '5s']);
+  stopped(stalled, 'duration');
+  assert.equal(stalled.sent, 1);
+  // The PID inside a Linux sandbox may belong to a different namespace.
+  respond = () => [call('bash', { command: 'for i in {1..120}; do echo "$i" >> running; sleep 0.1; done; touch late' })];
+  const command = await launch(settings, ['--no-session', '--max-duration', '5s']);
+  stopped(command, 'duration');
+  const progress = () => readFileSync(join(repo, 'running'), 'utf8');
+  const stoppedAt = progress();
+  assert.ok(stoppedAt);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(progress(), stoppedAt, 'a deadline must stop a detached sandbox command');
+  assert.ok(!existsSync(join(repo, 'late')));
+  respond = () => 'PION_SMOKE_OK';
+  console.log('PION RUN LIMITS: ALL PASS');
+}
+
 async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   if (process.argv.includes('--benchmark')) return benchmark(settings);
+  await limits(settings);
+  if (process.argv.includes('--limits')) return;
   const ok = await launch(settings);
   assert.equal(ok.code, 0, ok.output);
   assert.match(ok.stdout, /PION_SMOKE_OK/);
@@ -323,6 +382,7 @@ async function checks() {
   const transcript = readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl'));
   assert.ok(transcript, `the transcript is not in Pion's config home:\n${saved.output}`);
   const history = readFileSync(join(sessions, transcript), 'utf8');
+  assert.equal(history.match(/"customType":"pion-changes"/g)?.length, 1, 'one starting snapshot for both commands');
   assert.equal(history.match(/START_MARKER/g)?.length, 1);
   assert.doesNotMatch(history, /commandStart/);
   // Reopen the same real transcript from a different (closed) project. pi
@@ -373,7 +433,8 @@ async function checks() {
   const turns = [];
   model = { id: 'fixture', context_length: 1048576 };
   respond = request => { turns.push(request); return script.shift() ?? 'UNEXPECTED'; };
-  const delegated = await launch(settings);
+  const workSession = join(sessions, 'work.jsonl');
+  const delegated = await launch(settings, ['--session', workSession]);
   assert.equal(delegated.code, 0, delegated.output);
   assert.equal(turns.length, 8, delegated.output + JSON.stringify(turns.at(-1)?.messages.slice(-2)));
   const names = request => request.tools.map(t => t.function.name).sort();
@@ -396,6 +457,11 @@ async function checks() {
   assert.match(turns[6].messages.at(-1).content, /^ChangedFIRST FAILURE.*\[Pion: 1999 identical lines total, including the one above\].*LAST FAILURE.*Full output:.*Command exited with code 1/s);
   assert.doesNotMatch(JSON.stringify(turns), /LINKED_CANARY/);
   assert.match(turns[7].messages.at(-1).content, /WORK_COMPLETE/);
+  const records = readFileSync(workSession, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    .filter(e => e.customType === 'pion-changes').map(e => e.data);
+  assert.equal(records.length, 3, 'one snapshot and two successful, distinct worker writes');
+  assert.deepEqual(records.slice(1).map(e => e.path.slice(e.cwd.length + 1)).sort(), [path, other]);
+  assert.doesNotMatch(JSON.stringify(turns), /pion-changes/);
 
   // Only the active read tools are offered. A worker cannot call a hidden
   // tool, even if the server sends a structured call for one anyway.

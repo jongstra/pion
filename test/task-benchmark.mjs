@@ -150,9 +150,16 @@ async function run(task, selected) {
     const options = task.review ? ['--only-provider', 'bench', '--review'] : ['--tools', allowed.join(',')];
     if (task.strict) options.push('--strict-secrets');
     const child = spawn('/bin/sh', [join(root, 'bin/pion'), '-p', '--mode', 'json', '--no-session', ...options, task.prompt], {
-      cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+      cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH, TMPDIR: tmpdir(), HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
-        PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', NODE_DISABLE_COMPILE_CACHE: '1' },
+        PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', PI_TIMING: '1', NODE_DISABLE_COMPILE_CACHE: '1' },
+    });
+    // Keep only these two counters. Older builds do not emit them.
+    let launcherMs = null, childImportsMs = null;
+    createInterface({ input: child.stderr }).on('line', line => {
+      const timing = /^Pion (launcher|child and imports) (\d+) ms$/.exec(line);
+      if (timing?.[1] === 'launcher') launcherMs = Number(timing[2]);
+      if (timing?.[1] === 'child and imports') childImportsMs = Number(timing[2]);
     });
     let expired = false, malformed = false, interrupted = false;
     // The launcher and its Pi child have their own process group. Stop both
@@ -176,7 +183,7 @@ async function run(task, selected) {
     const status = expired ? 'timeout' : stats.limited ? 'request limit' : malformed || code !== 0 || !stats.requests ? 'launcher error'
       : stats.skippedProviderRequests ? 'unexpected discovery' : result.stop !== 'stop' ? 'incomplete'
       : correct(task, cwd, counter.answer) ? 'pass' : 'incorrect';
-    return { task: task.name, status, elapsedMs, ...stats, ...result };
+    return { task: task.name, status, elapsedMs, launcherMs, childImportsMs, ...stats, ...result };
   } finally {
     server.close();
     server.closeAllConnections();
@@ -194,6 +201,7 @@ if (import.meta.main) {
     assert.deepEqual(results.map(r => [r.failedTools, r.repeatedReads]), [[1, 1], [0, 0], [0, 0], [0, 0], [1, 0]]);
     assert.deepEqual(results.map(r => [r.toolCalls, r.repairs]), [[4, 0], [2, 1], [5, 0], [4, 0], [2, 0]]);
     assert.ok(results.every(r => r.firstInputBytes > 0 && r.firstRequestMs !== null && r.toolTurnMs && !r.skippedProviderRequests));
+    if (!process.env.PION_TEST_ROOT) assert.ok(results.every(r => r.launcherMs && r.childImportsMs));
     assert.ok(results.every(r => r.inputTokens === r.requests * 10 && r.outputTokens === r.requests * 5));
   }
   if (passed !== tasks.length) process.exitCode = 1;

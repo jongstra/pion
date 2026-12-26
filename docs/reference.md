@@ -6,7 +6,8 @@ skills, the security model, and developing Pion. New here? Start with the
 
 [Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
 [Install details](#install-details) · [Local model](#set-up-a-local-model) ·
-[Session options](#session-options) · [Troubleshooting](#troubleshooting) ·
+[Session options](#session-options) · [Run limits](#run-limits) ·
+[Review changes](#review-changes) · [Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Permissions](#permissions) · [Subagents](#subagents) ·
@@ -377,6 +378,10 @@ you open a saved chat yourself, include the options you want again.
   selections. The model cannot edit, run commands, browse or delegate.
   You can still type `!` commands under the normal sandbox rules. Pion
   still saves the chat unless you pass `--no-session`.
+- **`--exclude-tools LIST`** removes tools by name or pattern. Separate
+  names with commas. Pion combines repeated lists, even outside review
+  mode. For example, `--exclude-tools bash,subagent` disables the shell
+  tool and delegation.
 - **`--strict-secrets`** blocks the [ask-first files](#secret-files) for
   file tools and applies extra read denials to commands.
 - **`--only-provider NAME`** restricts discovery and model requests to
@@ -401,6 +406,54 @@ give the full form, such as `local/local/model` for ID `local/model` on
 provider `local`. Use `--thinking` separately. The provider selection only
 controls Pion's own discovery and model traffic. Command network access
 still follows [the current mode](#modes).
+
+## Run limits
+
+Use either limit or both in print mode (`-p`, `--print`
+or `--mode json`). Neither is set by default.
+
+```sh
+pion --max-requests 12 --max-duration 5m -p "Fix the failing checkout test"
+```
+
+- **`--max-requests 12`** allows up to 12 model requests in total. Retries,
+  tool-call repairs and subagents share the count. Discovery and tool
+  executions don't count. The last allowed request can finish.
+- **`--max-duration 5m`** gives the run five minutes, including startup,
+  waiting for the model and running tools. Use a positive whole number
+  of seconds, minutes or hours (`30`, `30s`, `5m`, `1h`), up to
+  2,147,483 seconds.
+
+When time runs out or a request would exceed the count, Pion stops the
+run, explains why on stderr and exits with **124**. Check the exit code
+even if stdout contains an answer. Pion doesn't undo edits or other
+effects of tools. Review the working tree before trying again.
+
+## Review changes
+
+Type `/changes` in a chat. It lists files that Pion or its work subagents
+successfully changed with `write` or `edit`, even outside Git. A recorded
+file can be clean again, ignored or outside the current repository.
+
+In Git projects, Pion checks the current folder before the first edit,
+write or shell command. It marks files already changed at that point
+and lists other changes separately. Shell commands and other editors
+can both change files, so the list can't tell who made those edits.
+Branches of a chat share the same working tree.
+
+Use `/changes src/checkout.ts` to compare a file with the current `HEAD`.
+The diff includes earlier edits and staged changes. A new file appears
+as additions. Pion checks current read access and skips links, binary
+files and large comparisons. The command displays the diff locally
+without sending it to the model, staging files or undoing work.
+
+If Git is unavailable, the starting snapshot is missing or `HEAD` changed,
+Pion says so. It keeps up to 250 distinct file-tool paths per session
+and project. A Git check stops after three seconds or 128 KiB of output
+and skips listings over 250 paths. Diffs are limited to 128 KiB and
+2,000 lines per side. Saved sessions keep the file-tool paths and a
+starting commit with hashes of changed names. No extra file contents
+are saved for this view.
 
 ## Diagnostics
 

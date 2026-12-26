@@ -21,6 +21,10 @@ if (process.env.PI_STUB_ENV) fs.writeFileSync(process.env.PI_STUB_ENV, JSON.stri
 const flag = process.env.PI_STUB_FLAG;
 if (flag && fs.existsSync(flag)) {
   fs.rmSync(flag);
+  if (process.env.PION_REQUESTS_LEFT) {
+    fs.writeFileSync(flag + '.deadline', process.env.PION_DEADLINE_MS);
+    process.send({ type: 'pion:request' });
+  }
   if (process.env.PI_STUB_OWNER) {
     fs.writeFileSync(process.env.PI_STUB_MARKER, "foreign-session\\n" + process.env.PI_STUB_OWNER + "\\n");
   } else process.send({ type: "pion:restart", cwd: process.env.PI_STUB_CWD || process.cwd(),

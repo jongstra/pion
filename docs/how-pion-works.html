@@ -271,7 +271,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
   <div class="facts">
     <div class="fact"><h3>A project can only tighten policy</h3><p>Pion ignores project settings, skills and extensions. A project’s <code>.pi/policy.json</code> can add restrictions.</p></div>
     <div class="fact"><h3>Pinned runtime versions</h3><p>pi and Anthropic’s sandbox runtime are pinned to exact versions. Pion’s patch to the runtime is verified by hash before it starts.</p></div>
-    <div class="fact"><h3>Model requests are checked</h3><p>Pion checks the model and endpoint against your configuration and refuses redirects.</p></div>
+    <div class="fact"><h3>Model requests are checked</h3><p>Pion checks the model and endpoint and refuses redirects. In print mode you can cap time and model requests across all subagents.</p></div>
     <div class="fact"><h3>Permission logs</h3><p>Pion logs grants, mode changes and its own refusals. The logs omit file contents, command text and denials enforced inside the sandbox by the operating system.</p></div>
     <div class="fact"><h3>Sandbox tests</h3><p>Release checks exercise the operating system sandbox on macOS and Linux.</p></div>
     <div class="fact"><h3>Bundled extensions only</h3><p>Pion disables external extensions and MCP servers because they would run with your permissions.</p></div>
@@ -298,16 +298,20 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
 pion doctor
 pion --review
 
-<span># In the chat, check file access and sandbox rules</span>
+<span># In a chat, check access and review changes</span>
 /permissions src/main.ts
-/sandbox
+/changes
+/changes src/main.ts
+
+<span># From the terminal, cap a one-off review</span>
+pion --review --max-requests 12 --max-duration 5m -p "Trace the login flow"
 
 <span># Run the sandbox checks from a Pion checkout</span>
 npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.6.1, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
+<footer><div class="wrap">Describes Pion 0.7.0, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
 
 <script>
 (function () {

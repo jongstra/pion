@@ -11,6 +11,7 @@ import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS } from "../lib/guard.mjs";
+import { resumeLauncher, sessionRestrictions } from "../lib/session-options.mjs";
 import { defaultSessionFolder } from "../lib/session-folder.mjs";
 import { LAUNCHER, fixture, launcherEnv, piRuns, runLauncher, setMode } from "./launcher-fixture.mjs";
 
@@ -64,6 +65,19 @@ test("LM Studio only starts for its own loopback endpoint, regardless of provide
   assert.equal(starts({ lmstudio: { baseUrl: 'https://models.example/v1' } }), '');
 });
 
+test('a stalled model startup helper cannot outlast a print deadline', () => {
+  const f = fixture();
+  mkdirSync(f.agentHome);
+  writeFileSync(join(f.pkg, 'lms'), '#!/bin/sh\nexec /bin/sleep 8\n', { mode: 0o700 });
+  writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers: { lmstudio: { baseUrl: 'http://localhost:4321/v1' } } }));
+  const start = performance.now();
+  const result = runLauncher(f, { PATH: f.pkg + ':' + process.env.PATH, PION_AUTOSTART_LMS: '1' },
+    ['--max-duration', '1s', '-p', 'once']);
+  assert.equal(result.status, 124, result.stderr);
+  assert.match(result.stderr, /--max-duration reached/);
+  assert.ok(performance.now() - start < 6000, 'should stop the fixture before it returns on its own');
+});
+
 test('review, strict secrets and an exact model survive a mode switch without resending the prompt', () => {
   const f = fixture();
   mkdirSync(f.agentHome);
@@ -72,13 +86,15 @@ test('review, strict secrets and an exact model survive a mode switch without re
   writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers: { local: { baseUrl: 'http://localhost:9000/v1' } } }));
   writeFileSync(join(f.agentHome, 'settings.json'), JSON.stringify({ defaultProvider: 'local', defaultModel: 'org/m' }));
   const { status, runs, stderr } = runLauncher(f, { PI_STUB_ENV: envFile, PI_STUB_FLAG: flag, PI_STUB_SESSION: 'sid' },
-    ['-p', '--only-provider', 'local', '--review', '--strict-secrets', 'once']);
+    ['-p', '--only-provider', 'local', '--review', '--exclude-tools', 'grep', '-xt', 'ls,grep', '--strict-secrets', 'once']);
   assert.equal(status, 0, stderr);
   assert.equal(runs.length, 2);
   assert.match(runs[0], /-p once$/);
   assert.doesNotMatch(runs[1], /once/);
   for (const run of runs) {
     assert.match(run, /--tools read,grep,find,ls/);
+    assert.match(run, /-xt powershell,grep,ls /);
+    assert.equal(run.match(/(?:-xt|--exclude-tools) /g)?.length, 1, 'Pi uses only the last exclusion list');
     assert.doesNotMatch(run, /--review|--only-provider|--strict-secrets/);
   }
   const env = json(envFile);
@@ -86,6 +102,29 @@ test('review, strict secrets and an exact model survive a mode switch without re
   assert.equal(env.PION_ONLY_MODEL, 'org/m');
   assert.equal(env.PION_STRICT_SECRETS, '1');
   assert.equal(env.PION_REVIEW, '1');
+  const prefix = resumeLauncher(sessionRestrictions(env), /-xt (\S+)/.exec(runs[1])?.[1].split(','));
+  assert.deepEqual(prefix, ['pion', '--review', '--exclude-tools', 'grep,ls', '--strict-secrets', '--only-provider', 'local', '--model', 'local/org/m']);
+  const resumed = runLauncher(f, { PI_STUB_ENV: envFile }, [...prefix.slice(1), '--session', 'sid']);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.deepEqual(sessionRestrictions(json(envFile)), sessionRestrictions(env));
+  assert.match(resumed.runs.at(-1) ?? '', /-xt powershell,grep,ls .*--tools read,grep,find,ls/);
+});
+
+test('a mode restart keeps the original deadline and only the unspent requests', () => {
+  const f = fixture();
+  const envFile = join(f.repo, 'env.json'), flag = join(f.repo, 'start');
+  writeFileSync(flag, '');
+  const result = runLauncher(f, { PI_STUB_ENV: envFile, PI_STUB_FLAG: flag, PI_STUB_SESSION: 'sid' },
+    ['--max-requests', '2', '--max-duration', '10m', '-p', 'once']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.runs.length, 2);
+  const env = json(envFile);
+  assert.equal(env.PION_REQUESTS_LEFT, '1');
+  assert.equal(env.PION_DEADLINE_MS, readFileSync(flag + '.deadline', 'utf8'));
+  const clear = runLauncher(f, { PI_STUB_ENV: envFile, PION_REQUESTS_LEFT: '0', PION_DEADLINE_MS: '1' });
+  assert.equal(clear.status, 0);
+  assert.equal(json(envFile).PION_REQUESTS_LEFT, undefined);
+  assert.equal(json(envFile).PION_DEADLINE_MS, undefined);
 });
 
 test('launcher restrictions respect option values, positional arguments and incompatible flags', () => {

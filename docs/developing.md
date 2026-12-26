@@ -189,8 +189,15 @@ and elapsed time including startup. Missing usage gives `null` for tokens.
 write attempt. Some repeats are intentional. `failedTools` counts error
 results and `repairs` counts follow-ups after a tool call arrived as text.
 `firstInputBytes` counts messages and tool schemas on the first request,
-and `firstRequestMs` includes the fixture setup and launch. In scripted
-runs `toolTurnMs` sums the intervals from a batch of tool calls to the
+and `firstRequestMs` includes the fixture setup and launch. The benchmark
+sets `PI_TIMING=1` and reads two numbers from stderr. `launcherMs` measures
+the launcher process up to spawning Pi. `childImportsMs` measures the Pi
+process up to the first line of Pion's preload, after its static imports
+and before Pi's own startup timings. Older builds report `null` for these
+fields. Compare the full time to the first request too, since deferring an
+import can move the same cost to a later step.
+
+In scripted runs `toolTurnMs` sums the intervals from a batch of tool calls to the
 next request, including the round trip through Pi. It is `null` on live
 runs. Compare repeated runs of the same tasks on the same host.
 
@@ -234,10 +241,11 @@ startup failure fails the check.
 - **macOS** is run by hand.
 - The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
   registered tools and also covers project shell settings, inherited
-  credentials and recursive searches.
-- The launcher acceptance suite (`test/launcher-acceptance.mjs`) gets an
-  authorized model answer from a loopback server: no outside model, no real
-  credentials.
+  credentials, recursive searches and [Git review](../test/changes-acceptance.mjs)
+  in an isolated repository.
+- The launcher acceptance suite (`test/launcher-acceptance.mjs`) uses a
+  scripted loopback server and fake credentials. Pass `--limits` to run
+  just the request, retry, worker and cancellation cases.
 - The first suite (`test/adversarial.mjs`) ends by running Pion's own tests
   inside the sandbox, the way an agent that works on Pion runs them. A test
   that fails only there depends on where it runs: see [Test isolation](#test-isolation).
@@ -847,12 +855,31 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   Leading help flags and help for setup and doctor must work without a
   configured server. Later arguments can be prompt text or option values.
 - **Session restrictions.** `launchOptions` removes Pion options once,
-  respecting Pi option values and the `--` separator. A restart passes the
-  same restrictions to the next Pi process. Review narrows the active tool
+  respecting Pi option values and the `--` separator. `lib/session-options.mjs`
+  shares the launch and restart settings with the guards. Build the printed
+  resume command only from those restrictions. Raw arguments can contain
+  keys and prompts. Combine exclusions before passing them to Pi, which
+  uses only the last list. Review narrows the active tool
   set and the tool guard enforces it. With `--only-provider`, filter before
   LM Studio startup, credential lookup and discovery. The preload must
   also intersect saved approvals with the selected provider and exact ID
   on every request. Listing models needs only the provider restriction.
+- **Run limits.** The launcher keeps the deadline and remaining requests
+  across restarts. `lib/model-transport.mjs` reserves each model attempt
+  synchronously before dispatch. Counting tool calls or turns would miss
+  retries and concurrent workers. The shared abort signal reaches both
+  model fetches and sandboxed process groups. Limit messages go to stderr.
+- **Print startup.** `lib/runtime.mjs` loads Pi's local client module while
+  the operating system runs the sandbox probe. The import needs no endpoint
+  or credentials. Client creation, the readiness check and authorization
+  still run through Pi's normal request path.
+- **Session changes.** `extensions/changes.ts` listens for successful writes
+  and edits, including worker tool results. The first potentially mutating
+  tool waits for one shared snapshot. `lib/changes.mjs` runs Git through the
+  sandbox with a temporary Git directory so status cannot use repository
+  filters or a filesystem monitor. Keep the index read-only. Recheck access
+  before displaying a diff. Session entries are metadata, never commands
+  or a source of file permissions.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Upstream's `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
   own private ModelRuntime. The preload cannot patch that copy, and an
