@@ -1,19 +1,18 @@
 // The write guard compares a file with what the model saw of it. That read
 // happens on the host, for a path the model chose: it may never wait, follow a
 // link, or take in more than the model supplied.
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import guard from '../extensions/write-guard.ts';
 import { onDisk, present, readRealFile, resolveToolPath } from '../lib/paths.mjs';
-
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pion-write-guard-')));
-after(() => rmSync(cwd, { recursive: true, force: true }));
+import { tempFolder } from './home-fixture.mjs';
 
 test('a missing suffix follows the current parent, including a link that later becomes valid', () => {
+  const cwd = realpathSync(tempFolder('pion-path-'));
   const link = join(cwd, 'alias'), target = join(cwd, 'parent');
   const file = join(link, 'new/file.txt');
   assert.equal(present(link), false);
@@ -30,13 +29,14 @@ test('a missing suffix follows the current parent, including a link that later b
 });
 
 test('a symlink loop is present and cannot be resolved as a missing folder', () => {
+  const cwd = realpathSync(tempFolder('pion-loop-'));
   const link = join(cwd, 'loop');
   symlinkSync('loop', link);
   assert.equal(present(join(link, 'child')), true);
   assert.throws(() => resolveToolPath(join(link, 'child'), cwd), { code: 'ELOOP' });
 });
 
-const { default: guard } = await import('../extensions/write-guard.ts');
+const cwd = realpathSync(tempFolder('pion-write-guard-'));
 /** The guard as a new process has it: it keeps nothing.
  * @returns {Record<string, (event: any, ctx: any) => Promise<any>>} */
 const fresh = () => {
