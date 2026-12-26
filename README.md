@@ -139,7 +139,7 @@ protecting newly created files.
 | Review [project access and recent refusals](docs/reference.md#permissions) | `/permissions` in a chat |
 | Continue the last chat or choose one | `pion -c` or `pion -r` |
 | Run a request in a script | `pion -p "Summarize the diff"` refuses actions that need a prompt |
-| [Update](docs/reference.md#updating) from the Pion checkout | `git pull && sh install.sh` |
+| [Update](docs/reference.md#updating) from the Pion checkout | `git pull --ff-only && sh install.sh` |
 | [Uninstall](docs/reference.md#uninstall) and keep settings and sessions | `sh ~/.pion/dist/uninstall.sh` |
 
 ## Project

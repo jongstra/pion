@@ -499,15 +499,19 @@ Running inside a dev container instead? See
 
 ## Updating
 
-    cd pion && git pull && sh install.sh
+    cd pion && git pull --ff-only && sh install.sh
 
 The pull updates the checkout. `install.sh` rebuilds what actually runs.
+Restart Pion and check the installed version with `pion --version`.
 If you deleted the checkout, clone again and run `sh install.sh`.
 [CHANGELOG.md](../CHANGELOG.md) says what you will notice after an update.
 
-- **Reinstalling keeps your endpoints, keys and sessions.** Pion adds
-  missing config files and offers missing docs. It updates `AGENTS.md`
-  only if it still matches an earlier shipped default.
+- **Reinstalling keeps your endpoints, keys, grants and sessions.** Pion adds
+  missing config files. It updates `AGENTS.md` only if it still matches an
+  earlier shipped default.
+- **Upgrading from 0.5.x.** If you used `/context` or `pion-context`,
+  follow [Standalone Context](#standalone-context). Your existing docs
+  stay in place. Remove `--docs` from install scripts.
 - **Settings migrations.** The installer and launcher apply the
   [request defaults](#default-model-and-curation-settingsjson) once per
   migration and report what changed. At startup Pion also widens trailing

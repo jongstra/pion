@@ -1,16 +1,43 @@
 # What changed
 
-## Unreleased
+## 0.6.0 (December 2026)
+
+**Upgrading from 0.5.x.** Pion no longer bundles Context. If you used
+`/context`, `pion-context` or the `context-docs` skill, see
+[Standalone Context](docs/reference.md#standalone-context). Existing docs
+and separate Context installations stay in place. Remove `--docs` from
+install scripts. `--docs none` still works.
+
+### Sessions and permissions
 
 - **Session options.** `--review` limits the agent to inspection tools.
   `--only-provider NAME` skips unrelated model servers and requires one
   exact model. `--strict-secrets` adds file and command read denials for
   build credentials and project keys. The printed resume command keeps
   these options.
-- **Permissions.** `/permissions <path>` previews read, edit and write
-  decisions. If the sandbox leaves paths exposed, its status stays
+- **Permissions.** `/permissions` shows current access, added folders,
+  grants by scope and recent refusals. `/permissions <path>` previews
+  read, edit and write decisions without opening the file.
+- **Sandbox.** If the sandbox leaves paths exposed, its status stays
   limited and `/doctor` lists the warnings. Public environment templates
   now work in macOS project paths containing brackets or question marks.
+- **Getting started.** `pion --help` works offline before setup. Type `/` in a
+  chat for quick access to network mode, models, diagnostics and permissions.
+- **Diagnostics.** `pion doctor` and `/doctor` flag invalid model settings and
+  show home protection, sensitive-file handling and active local port grants.
+
+### Models and startup
+
+- **Model setup.** The sample tool call respects smaller reply limits and
+  checks the requested path. You can quit at the API key prompt with `q`.
+- **Model selection.** Pion explains why it switched models. If the server
+  returns an error or no models, Pion stops waiting for optional metadata.
+- **Discovery.** Pion skips the LM Studio metadata request for `omlx` and
+  `unsloth`. Set `discoveryTimeoutMs` on a secondary provider in `models.json`
+  to give it less than three seconds to answer at startup.
+
+### Performance and installation
+
 - **Tool performance.** File checks reuse resolved rules within a single
   decision. New chats use a shorter Pi guide and give more specific
   guidance after a missing file or a refused read. Interactive chats
@@ -18,17 +45,6 @@
 - **Smaller installs.** Pion and its vendored Pi command share the modular
   runtime. The installer also trims duplicate sources, type declarations,
   maps, tests and selected assets from dependencies. The checkout keeps them.
-- **Startup.** Pion skips the LM Studio metadata request for `omlx` and
-  `unsloth`. Set `discoveryTimeoutMs` on a secondary provider in `models.json`
-  to give it less than three seconds to answer at startup.
-- **Getting started.** `pion --help` works offline before setup. Type `/` in a
-  chat for quick access to network mode, models, diagnostics and permissions.
-- **Permissions.** `/permissions` shows current access, added folders,
-  grants by scope and recent refusals for this project.
-- **Diagnostics.** `pion doctor` and `/doctor` flag invalid model settings and
-  show home protection, sensitive-file handling and active local port grants.
-- **Model setup.** The sample tool call respects smaller reply limits and
-  checks the requested path. You can quit at the API key prompt with `q`.
 - **Long chats.** Pion now scans the conversation for rejected tool calls
   without copying the rest of the chat at every assistant reply.
 - **Repeated output.** When two commands or searches in one turn return
@@ -38,11 +54,6 @@
   once results overflow. `grep` counts matches separately from context lines.
 - **Large folders.** The `ls` tool stops checking names once it knows the
   list is full and another visible entry exists.
-- **Standalone docs.** Pion no longer installs Context, its slash command or
-  its skill. Existing documentation stays in place. See [Standalone
-  Context](docs/reference.md#standalone-context) to keep using it separately.
-- **Model startup.** Pion explains why it switched models. If the server
-  returns an error or no models, Pion stops waiting for optional metadata.
 
 ## 0.5.2 (December 2026)
 

@@ -263,7 +263,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
     <div class="file ask"><h3>With permission</h3><ul><li>Read documents, downloads and other projects in your home folder</li><li>Write to additional folders, such as build caches</li><li>Use the <code>read</code> tool on files such as <code>~/.npmrc</code>, <code>*.pem</code> and <code>*.key</code></li></ul></div>
     <div class="file no"><h3>Blocked paths</h3><ul><li>Credential folders such as <code>~/.ssh</code> and <code>~/.aws</code></li><li>The project’s <code>.env</code></li><li>Known password stores and browser profiles</li><li>Pion’s settings and chats in <code>~/.pion/agent</code></li></ul></div>
   </div>
-  <p class="note" style="margin-top:1.6rem"><b>Keep live secrets out of your working tree.</b> Pion checks paths and filenames. Shell commands can read <code>~/.npmrc</code> and key files in accessible folders without the <code>read</code> tool’s prompt. Home folder protection is configurable. See <code>docs/reference.md</code> for exceptions and platform limits.</p>
+  <p class="note" style="margin-top:1.6rem"><b>Keep live secrets out of your working tree.</b> Pion checks paths and filenames. By default, commands can read <code>~/.npmrc</code> and project keys without asking. Start with <code>pion --strict-secrets</code> to block those reads too. See <code>docs/reference.md</code> for exceptions and platform limits.</p>
 </div></section>
 
 <section><div class="wrap">
@@ -294,16 +294,20 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
 
 <section><div class="wrap">
   <div class="head"><h2>See it for yourself.</h2></div>
-  <div class="try"><pre><span># what is on, and what the agent may reach</span>
+  <div class="try"><pre><span># Check settings offline, then start a review</span>
 pion doctor
+pion --review
+
+<span># In the chat, check file access and sandbox rules</span>
+/permissions src/main.ts
 /sandbox
 
-<span># in a checkout of Pion: try to break out of the real sandbox</span>
+<span># Run the sandbox checks from a Pion checkout</span>
 npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.5.2, December 2026. Pion runs on the open-source pi coding agent (pi.dev). It is a separate project, not made by the developers of pi.</div></footer>
+<footer><div class="wrap">Describes Pion 0.6.0, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
 
 <script>
 (function () {
