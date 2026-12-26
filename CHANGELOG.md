@@ -15,6 +15,9 @@
   checks the requested path. You can quit at the API key prompt with `q`.
 - **Long chats.** Pion now scans the conversation for rejected tool calls
   without copying the rest of the chat at every assistant reply.
+- **Repeated output.** When two commands or searches in one turn return
+  the same long result, Pion can show it once and refer back to it. Every
+  call still runs. Failures and file reads keep their own results.
 - **Large files and searches.** Pion streams text reads and stops searches
   once results overflow. `grep` counts matches separately from context lines.
 - **Large folders.** The `ls` tool stops checking names once it knows the

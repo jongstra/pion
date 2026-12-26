@@ -81,7 +81,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     ...bash(),
-    description: 'Run bash in the working directory. Returns stdout and stderr, keeping the last 2000 lines or 50 KB and saving longer output to a temporary file.',
+    description: 'Run bash in the working directory. Keeps the last 2000 lines or 50 KB of stdout and stderr, saving longer logs to a temporary file.',
     promptSnippet: 'Run shell commands',
     execute(...args) {
       requireSandbox();

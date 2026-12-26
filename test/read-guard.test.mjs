@@ -117,3 +117,46 @@ test('a command prefix never displaces the original tail or a later result', () 
   assert.equal(batch(text('end'), true, 'bash', details), undefined);
   assert.equal(batch(last, true, 'bash'), undefined);
 });
+
+test('only identical, complete results of the same tool refer to an earlier result in the batch', () => {
+  const log = text('x'.repeat(1024));
+  for (const tool of ['bash', 'grep', 'find', 'ls']) {
+    const guard = outputBudget(undefined, ui, 5);
+    assert.equal(guard(log, false, 'read'), undefined);
+    assert.equal(guard(log, false, tool), undefined);
+    assert.equal(guard(text(log[0].text + ' '), false, tool), undefined);
+    assert.equal(guard(log, true, tool), undefined);
+    assert.deepEqual(guard(log, false, tool), text(`[Pion: same ${tool} output as tool result 2 in this batch.]`));
+    assert.equal(outputBudget(undefined, ui, 2)(log, false, tool), undefined);
+  }
+  for (const tool of ['read', 'edit', 'write', 'subagent']) {
+    const guard = outputBudget(undefined, ui, 2);
+    assert.equal(guard(log, false, tool), undefined);
+    assert.equal(guard(log, false, tool), undefined);
+  }
+});
+
+test('short, failed, truncated and annotated results never become references', () => {
+  const log = text('x'.repeat(1024));
+  const guard = outputBudget(undefined, ui, 12);
+  for (let i = 0; i < 2; i++) {
+    assert.equal(guard(text('short'), false, 'bash'), undefined);
+    assert.equal(guard(log, true, 'bash'), undefined);
+    assert.equal(guard(log, false, 'bash', { truncation: { truncated: true } }), undefined);
+    assert.equal(guard([...log, ...text('permission note')], false, 'bash'), undefined);
+    assert.equal(guard(text(log[0].text + '\n[Pion: results truncated.]'), false, 'grep'), undefined);
+  }
+  assert.equal(guard(log, false, 'bash'), undefined);
+  assert.equal(guard(log, false, 'grep'), undefined);
+  const small = outputBudget({ contextWindow: 8192, tokens: 2972 }, ui, 2);
+  assert.match(small(log, false, 'bash')?.[0].text ?? '', /trimmed/);
+  assert.deepEqual(small(log, false, 'bash'), text('[text omitted]'));
+});
+
+test('charging only the reference leaves room for a later diagnostic', () => {
+  const log = text('x'.repeat(1024));
+  const guard = outputBudget({ contextWindow: 8192, tokens: 2742 }, ui, 3); // 330 tokens
+  assert.equal(guard(log, false, 'bash'), undefined);
+  assert.match(guard(log, false, 'bash')?.[0].text ?? '', /same bash output/);
+  assert.equal(guard(text('CHECK_FAILURE\nCommand exited with code 1'), true, 'bash'), undefined);
+});

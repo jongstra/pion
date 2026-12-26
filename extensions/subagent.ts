@@ -72,11 +72,11 @@ export default function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     name: 'subagent', label: 'Subagent', exposure: 'model-only', executionMode: 'sequential',
-    promptSnippet: 'Delegate independent read-only tasks or use work mode for tasks that edit files and run commands, one after another.',
-    description: `Delegate focused tasks to workers with fresh contexts and the same per-reply limit as you. Each reply, including reasoning, must fit the worker's remaining context. Workers share the project and its instructions, cannot see this chat or delegate further, and have up to ${maxTurns} turns and ${maxCalls} tool calls each. Reports return in task order, up to ${maxReportChars} characters each and ${maxBatchChars} together, or less when your context is nearly full.`,
+    promptSnippet: 'Delegate read-only tasks in parallel or edits and commands in work mode.',
+    description: `Workers share project instructions, cannot see this chat or delegate, and have the same reply limit as you. Reasoning and reply must fit remaining context. Each gets up to ${maxTurns} turns and ${maxCalls} tool calls. Reports in task order, up to ${maxReportChars} characters each, ${maxBatchChars} total, less if context is tight.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String({ minLength: 1, maxLength: 8000 }), { minItems: 1, maxItems: maxTasks }),
-      mode: Type.Optional(Type.String({ enum: ['read', 'work'], description: 'read (default) for read-only tasks, which can overlap. work for tasks that may edit files and run commands. They run in order in the same project, and an unfinished task skips the rest.' })),
+      mode: Type.Optional(Type.String({ enum: ['read', 'work'], description: 'read (default) allows parallel inspection. work runs edits and commands in order in the same project, stopping at an unfinished task.' })),
     }),
     async execute(_id, { tasks, mode }, signal, onUpdate, ctx) {
       requireSandbox();

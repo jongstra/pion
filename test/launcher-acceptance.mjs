@@ -102,8 +102,56 @@ async function launch(settings, extraArgs = ['--no-session'], cwd = repo) {
   clearTimeout(timer);
   return { code, stdout, stderr, output: stdout + stderr, sent: requests - before };
 }
-try {
+// Measure the requests the launcher actually sends, including tool schemas.
+// The scripted server cannot measure model quality or inference time.
+async function benchmark(settings) {
+  const { estimateTextTokens } = await import('@earendil-works/pi-ai/utils/estimate');
+  model = { id: 'fixture', context_length: 65536 };
+  writeFileSync(join(repo, 'large.txt'), 'ordinary line\n'.repeat(100000) + 'LAST_LINE\n');
+  writeFileSync(join(repo, 'example.txt'), 'before\n');
+  const log = Array.from({ length: 96 }, (_, n) => `ok ${n} - validates the output of this test in isolation`).join('\n');
+  writeFileSync(join(repo, 'build.log'), log);
+  const script = [
+    [call('read', { path: 'large.txt', offset: 100001, limit: 1 }),
+      call('grep', { path: 'example.txt', pattern: 'before' })],
+    [call('edit', { path: 'example.txt', edits: [{ oldText: 'before', newText: 'after' }] })],
+    [call('bash', { command: 'echo first >> ran.txt && cat build.log' }),
+      call('bash', { command: 'echo second >> ran.txt && cat build.log' }),
+      call('bash', { command: 'echo CHECK_FAILURE >&2; exit 1' })],
+    'DONE',
+  ];
+  const inputs = [];
+  respond = ({ messages, tools }) => {
+    inputs.push(JSON.stringify({ messages, tools }));
+    return script.shift() ?? 'UNEXPECTED';
+  };
+  const start = performance.now();
+  const result = await launch(settings);
+  const elapsedMs = Math.round(performance.now() - start);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(result.stdout.trim(), 'DONE');
+  assert.equal(result.sent, 4);
+  const [, inspect, edit, checks] = inputs.map(input => JSON.parse(input).messages);
+  assert.match(inspect.at(-2).content, /LAST_LINE/);
+  assert.match(inspect.at(-1).content, /example.txt:1:before/);
+  assert.match(edit.at(-1).content, /First changed line: 1/);
+  assert.equal(readFileSync(join(repo, 'example.txt'), 'utf8'), 'after\n');
+  assert.deepEqual(readFileSync(join(repo, 'ran.txt'), 'utf8').trim().split('\n').sort(), ['first', 'second']);
+  assert.equal(checks.at(-3).content, log);
+  const repeated = checks.at(-2).content;
+  // An older installation used as a baseline may still send the whole log.
+  if (!process.env.PION_TEST_ROOT || repeated !== log) {
+    assert.equal(repeated, '[Pion: same bash output as tool result 1 in this batch.]');
+  }
+  assert.match(checks.at(-1).content, /CHECK_FAILURE.*Command exited with code 1/s);
+  const bytes = inputs.map(input => Buffer.byteLength(input));
+  console.log(JSON.stringify({ requests: result.sent, inputBytesByRequest: bytes, repeatedLogBytes: Buffer.byteLength(repeated),
+    estimatedInputTokens: inputs.reduce((sum, input) => sum + estimateTextTokens(input), 0), elapsedMs }));
+}
+
+async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
+  if (process.argv.includes('--benchmark')) return benchmark(settings);
   const ok = await launch(settings);
   assert.equal(ok.code, 0, ok.output);
   assert.match(ok.stdout, /PION_SMOKE_OK/);
@@ -401,6 +449,9 @@ try {
   assert.ok(report.max_completion_tokens >= 5900 && report.max_completion_tokens <= 6000, String(report.max_completion_tokens));
   assert.match(end.messages.at(-1).content, /Task 1: \[Stopped early.*REPORT/s);
   console.log('PION LAUNCHER ACCEPTANCE: ALL PASS');
+}
+try {
+  await checks();
 } finally {
   server.closeAllConnections();
   await new Promise(r => server.close(r));

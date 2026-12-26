@@ -55,6 +55,7 @@ jobs:
           PROFILE
       - run: npm ci
       - run: npm run test:release
+      - run: npm run bench
       - name: Install, upgrade and uninstall in an isolated home
         run: |
           export npm_config_cache="$(npm config get cache)"

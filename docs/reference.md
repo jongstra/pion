@@ -1288,6 +1288,10 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   The full log, when available, stays unchanged. For failed commands,
   Pion can also include up to 4 KB from the start if the tail still fits.
   In a batch, only the last result gets this extra space.
+  When several calls to the same tool in one turn return identical text of
+  at least 1,024 characters, Pion can point to the earlier result. This
+  applies to complete, successful `bash`, `grep`, `find` and `ls` output.
+  Every call still runs. Reads, failures and permission notes stay separate.
 - **Output budget.** The main agent and each worker budget tool results
   against their own conversation. Results from one turn share the available
   space, even when tools run in parallel. Pion allows for pi's 4,096-token

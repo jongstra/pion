@@ -66,6 +66,22 @@ test("subagent: budget pending reads in the worker, inherit request settings and
   assert.match((await run()).content[0].text, /Model stopped \(error\)\..*partial changes/);
 });
 
+test("subagent: run every command and share repeated output only within one turn", async t => {
+  const { calls, ctx, file, replies, requests, run } = await workerFixture(t);
+  const execute = t.mock.method(ctx, "executeTool", async () =>
+    ({ result: { content: [{ type: "text", text: file }] }, isError: false }));
+  replies.push(
+    { stopReason: "toolUse", content: [calls[1], { ...calls[1], id: "again" }] },
+    { stopReason: "toolUse", content: [{ ...calls[1], id: "new" }] },
+    says("Finished"),
+  );
+  assert.equal((await run()).isError, false);
+  assert.equal(execute.mock.callCount(), 3);
+  assert.equal(requests[1].messages.at(-2).content[0].text, file);
+  assert.match(requests[1].messages.at(-1).content[0].text, /same bash output as tool result 1/);
+  assert.equal(requests[2].messages.at(-1).content[0].text, file);
+});
+
 test("subagent: retry a textual call once between valid calls, execute only structured calls", async t => {
   const { calls, ctx, replies, requests, run, usage } = await workerFixture(t);
   const execute = t.mock.method(ctx, "executeTool");

@@ -128,6 +128,14 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `platform` option or a fixture that works on both systems.
 - `npm run adversarial` runs the OS sandbox, tool and launcher checks.
   Use a real host. A nested sandbox may prevent the OS sandbox from starting.
+- `npm run --silent bench` runs the launcher against a scripted loopback
+  server in a temporary project. It checks a ranged read, a search, an edit,
+  two commands that print the same log and a failed command. Compare with
+  `PION_TEST_ROOT="$HOME/.pion/dist" npm run --silent bench` before updating.
+  Each input size counts the UTF-8 bytes of the messages and tool schemas.
+  The token estimate sums pi's text estimate for that JSON across requests.
+  Elapsed time includes startup and tools. These numbers tell you how much
+  Pion sends for this script. Model quality and inference speed need a live test.
 - `sh install.sh` deploys the checkout to `~/.pion/dist`. Check
   `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
   `-dirty` suffix means Git reported changes in the checkout at build time,
@@ -251,6 +259,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   Let permission handlers see the original diagnostics. Group identical
   shell lines before collapsing progress bars, since different bars can
   end on the same frame. Keep file reads and Pion’s permission notes intact.
+  Compare at most eight complete results per batch for exact repeats.
+  A reference costs space too. Charge it like any other result.
 - **Exactly one extension may call `ctx.ui.setEditorComponent`** (last call
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
