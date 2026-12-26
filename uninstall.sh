@@ -57,7 +57,9 @@ remove_link() {
   fi
 }
 remove_link "$LINK" "$PION_DIST_DIR/bin/pion" "launcher"
-remove_link "$BIN_DIR/pion-context" "$PION_DIST_DIR/node_modules/.bin/context" "context CLI link"
+if [ -L "$BIN_DIR/pion-context" ]; then
+  remove_link "$BIN_DIR/pion-context" "$PION_DIST_DIR/node_modules/.bin/context" "legacy Context link"
+fi
 
 # 2. Installed runtime (always) — install.sh rebuilds it from a checkout.
 for d in "$PION_DIST_DIR" "$PION_DIST_DIR.new" "$PION_DIST_DIR.old"; do
@@ -86,13 +88,8 @@ fi
 echo
 echo "Not touched (shared / general-purpose):"
 echo "    ~/.pi                    your personal pi config, untouched by design"
-echo "    ~/.context               offline doc packages (shared store; delete it"
-echo "                             yourself if nothing else uses the context CLI)"
-echo "    pi, context (global)     if present, those are YOUR installs; Pion vendored"
-echo "                             its own copies and never touched them. (Older Pion"
-echo "                             versions installed them globally; if yours came from"
-echo "                             that and nothing else needs them:"
-echo "                             npm rm -g @earendil-works/pi-coding-agent @neuledge/context)"
+echo "    ~/.context               existing standalone documentation"
+echo "    pi, context (global)     any separately installed tools"
 echo "    node, ripgrep,           left installed: general-purpose tools you may"
 echo "    bubblewrap, socat        have had before Pion; remove them yourself only"
 echo "                             if nothing else needs them."

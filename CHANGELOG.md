@@ -3,7 +3,8 @@
 ## Unreleased
 
 - **Smaller installs.** The installed runtime omits dependency type
-  declarations and source maps. Development checkouts keep both.
+  declarations, source maps, duplicate SDK sources and native Windows
+  sandbox binaries. Development checkouts keep them.
 - **Getting started.** `pion --help` works offline before setup. Type `/` in a
   chat for quick access to network mode, models, diagnostics and permissions.
 - **Diagnostics.** `pion doctor` and `/doctor` flag invalid model settings and
@@ -14,9 +15,9 @@
   without copying the rest of the chat at every assistant reply.
 - **Large folders.** The `ls` tool stops checking names once it knows the
   list is full and another visible entry exists.
-- **Offline docs.** `/context query` accepts topics without quotes and shows
-  the best matches first, with titles and sources. `/context search` uses
-  the catalog's registry for libraries such as FastAPI.
+- **Standalone docs.** Pion no longer installs Context, its slash command or
+  its skill. Existing documentation stays in place. See [Standalone
+  Context](docs/reference.md#standalone-context) to keep using it separately.
 - **Model startup.** Pion explains why it switched models. If the server
   returns an error or no models, Pion stops waiting for optional metadata.
 

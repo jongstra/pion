@@ -28,6 +28,8 @@ for (const [dir, marker] of [['.pi/skills/one', 'REPO_PI_SKILL'], ['.agents/skil
   mkdirSync(join(repo, dir), { recursive: true });
   writeFileSync(join(repo, dir, 'SKILL.md'), `---\nname: ${dir.split('/').pop()}\ndescription: ${marker}\n---\nbody\n`);
 }
+mkdirSync(join(fixture, '.agents/skills/personal'), { recursive: true });
+writeFileSync(join(fixture, '.agents/skills/personal/SKILL.md'), '---\nname: personal\ndescription: PERSONAL_SKILL\n---\nbody\n');
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
@@ -111,7 +113,8 @@ try {
     assert.ok(!lastRequest.includes(marker), `the repository configured pi: ${marker} reached the model`);
   }
   assert.ok(lastRequest.includes('REPO_AGENTS_MD'), "the project's AGENTS.md is still read");
-  assert.ok(lastRequest.includes('context-docs'), "Pion's own bundled skill is still offered");
+  assert.ok(lastRequest.includes('PERSONAL_SKILL'), "the user's own skills are still offered");
+  assert.doesNotMatch(lastRequest, /context-docs/);
   // Check the tool list in the prompt itself, separate from the callable schema.
   const prompt = () => JSON.parse(lastRequest).messages.find(m => m.role === 'system').content;
   assert.match(prompt(), /^- subagent: .*read-only.*work/m);

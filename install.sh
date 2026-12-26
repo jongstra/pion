@@ -2,36 +2,22 @@
 # Pion bootstrap — builds the Pion runtime from this checkout and installs it.
 # Linux / macOS / WSL2. POSIX sh. Run from the repo root: sh install.sh
 #
-# Model: the runtime is COPIED to ~/.pion/dist with its own pinned pi and
-# context vendored inside (package.json dependencies — single source of
-# truth). Nothing is installed globally and any pi/context you have via
-# npm/brew stays untouched and unused by pion. After installing you can move
-# or delete this checkout. Updating = git pull here, then re-run sh install.sh
-# (edits to the checkout do NOT take effect until you do). For development,
-# PION_DIR=<checkout> pion runs the checkout in place instead (needs
-# `npm install` there). Optional: set PION_REGISTRY to install from an
-# internal npm mirror.
+# Install a self-contained copy with pinned pi. Re-run after git pull.
+# PION_DIR=<checkout> pion runs a development checkout after npm ci.
+# PION_REGISTRY can point to an internal npm mirror.
 set -eu
 
-# Offer missing default docs in a terminal; explicit choices never prompt.
-# Command-line selection takes precedence over legacy environment defaults.
-DOCS=default
-DOCS_PROMPT=--prompt
-if [ "${PION_SKIP_DOC_PACKAGES:-}" = "1" ]; then
-  DOCS=none; DOCS_PROMPT=
-elif [ "${PION_SKIP_DOC_PACKAGES:-}" = "0" ] || [ "${PION_REFRESH_DOC_PACKAGES:-0}" = "1" ]; then
-  DOCS_PROMPT=
-fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --docs)
-      if [ "$#" -lt 2 ]; then echo 'ERROR: --docs needs none, default, or comma-separated catalog names.' >&2; exit 1; fi
-      DOCS="$2"; DOCS_PROMPT=; shift 2 ;;
+      # Older unattended installers explicitly skipped documentation.
+      if [ "${2:-}" != none ]; then
+        echo 'ERROR: Pion no longer bundles docs. See "Standalone Context" in docs/reference.md.' >&2
+        exit 1
+      fi
+      shift 2 ;;
     --help|-h)
-      echo 'Usage: sh install.sh [--docs none|default|python,node,...]'
-      echo 'Default: offer missing bundled docs in a terminal (No by default); skip docs in scripts and CI.'
-      echo 'Use --docs default for the bundled seven collections, or choose names from templates/context-catalog.txt.'
-      echo 'PION_REFRESH_DOC_PACKAGES=1 rebuilds selected docs; otherwise installed versions are kept.'
+      echo 'Usage: sh install.sh'
       exit 0 ;;
     *) echo "ERROR: unknown option '$1'. Use sh install.sh --help." >&2; exit 1 ;;
   esac
@@ -52,25 +38,15 @@ fi
 
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
 echo "==> Pion bootstrap from $PION_DIR"
-node "$PION_DIR/bin/install-docs.mjs" "$DOCS" --check
 PION_SOURCE=$PION_DIR
 . "$PION_DIR/lib/install-paths.sh"
-
-# Older Pion versions installed pi and context as npm globals; pion now runs
-# its own vendored copies and never uses the globals. Mention leftovers once
-# so nobody wonders what they are — but never remove them (they may be the
-# user's own tools).
-if command -v pi >/dev/null 2>&1 || command -v context >/dev/null 2>&1; then
-  echo "NOTE: Pion uses its own pi and context. Your existing tools stay untouched."
-fi
 
 # Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
 # checkout. Staged build + swap keeps the old runtime intact if npm ci fails,
 # and the dist path stays stable across updates (materialized sandbox profiles
 # embed its path). Production installs omit dev tools and optional peer packages;
 # all runtime dependencies are declared directly.
-# Leave our existing links in place across upgrades. Check both destinations
-# before staging, and use non-replacing link creation after the swap.
+# Keep our existing link across upgrades. Recheck before creating a new one.
 check_link() {
   if [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; then return; fi
   if [ -L "$1" ] || [ -e "$1" ]; then
@@ -78,9 +54,7 @@ check_link() {
   fi
 }
 PION_TARGET="$PION_DIST_DIR/bin/pion"
-CONTEXT_BIN="$PION_DIST_DIR/node_modules/.bin/context"
 check_link "$BIN_DIR/pion" "$PION_TARGET"
-check_link "$BIN_DIR/pion-context" "$CONTEXT_BIN"
 
 check_destinations() {
   if [ -d "$DIST_OLD" ] && [ -d "$PION_DIST_DIR" ]; then
@@ -97,16 +71,13 @@ if [ -d "$DIST_OLD" ]; then mv "$DIST_OLD" "$PION_DIST_DIR"; fi
 echo "==> Building Pion runtime at $PION_DIST_DIR"
 mkdir -p "$(dirname "$PION_DIST_DIR")"
 DIST_NEW="$(mktemp -d "$PION_DIST_DIR.new.XXXXXXXX")"
-SWAPPING= CREATED_PION= CREATED_CONTEXT=
+SWAPPING= CREATED_PION=
 rollback() {
   trap - 0 HUP INT TERM
   # A cleanup error must not prevent restoring the previous runtime.
   set +e
   if [ -n "$CREATED_PION" ] && [ "$(readlink "$BIN_DIR/pion")" = "$PION_TARGET" ]; then
     rm -f "$BIN_DIR/pion"
-  fi
-  if [ -n "$CREATED_CONTEXT" ] && [ "$(readlink "$BIN_DIR/pion-context")" = "$CONTEXT_BIN" ]; then
-    rm -f "$BIN_DIR/pion-context"
   fi
   if [ -n "$SWAPPING" ]; then
     # If the staged directory is gone, it has become the active runtime.
@@ -127,20 +98,38 @@ done
 # preserves whatever the checkout has); force it so the installed copy is
 # runnable regardless of how the tree was obtained (clone, tarball, zip).
 chmod +x "$DIST_NEW/bin/pion"
-echo "==> Installing Pion's pinned runtime dependencies (incl. vendored pi + context)"
+echo "==> Installing Pion's pinned runtime dependencies"
 (cd "$DIST_NEW" && npm ci --omit=dev --omit=peer --no-audit --no-fund --loglevel=error \
   ${PION_REGISTRY:+--registry "$PION_REGISTRY"})
 
-# Only the development checkout needs dependency declarations and source maps.
-# Trim regular files in the staged tree before validation. Leave links alone.
-find "$DIST_NEW/node_modules" -type f \( \
-  -name '*.d.ts' -o -name '*.d.[cm]ts' -o \
-  -name '*.d.ts.map' -o -name '*.d.[cm]ts.map' -o \
-  -name '*.js.map' -o -name '*.[cm]js.map' \
-\) -exec rm -f {} +
+# Work on regular files in the staged dependency tree. Never follow links.
+# Native Windows is not a Pion target. WSL uses the Linux sandbox.
+(
+  if [ -L "$DIST_NEW/node_modules" ]; then install_error 'Expected a local dependency directory.'; fi
+  cd "$DIST_NEW/node_modules"
+  find . -type f \( \
+    -name '*.d.ts' -o -name '*.d.[cm]ts' -o \
+    -name '*.d.ts.map' -o -name '*.d.[cm]ts.map' -o \
+    -name '*.js.map' -o -name '*.[cm]js.map' -o \
+    -path './@anthropic-ai/sandbox-runtime/vendor/srt-win/arm64/srt-win.exe' -o \
+    -path './@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe' \
+  \) -exec rm -f {} +
+
+  # These SDKs ship their TypeScript beside the compiled entry points.
+  # Keep sources that lack a matching runtime file, and all other packages.
+  find . -type f \( -path './openai/src/*.ts' -o -path './openai/src/*.cts' -o \
+    -path './@anthropic-ai/sdk/src/*.ts' -o -path './@anthropic-ai/sdk/src/*.cts' \) \
+    -exec node -e '
+      const fs = require("node:fs");
+      for (const file of process.argv.slice(1)) {
+        const compiled = file.replace("/src/", "/").replace(/ts$/, "js");
+        if (fs.statSync(compiled, { throwIfNoEntry: false })?.isFile()) fs.unlinkSync(file);
+      }
+    ' {} +
+)
 
 # Safety net: some npm versions (seen on 9.x) with --omit=peer skip creating the
-# vendored pi bin shim even though the package installs fine — context/srt/etc.
+# vendored pi bin shim even though the package installs fine — other tools
 # get linked, .bin/pi silently does not — which leaves `pi` missing from PATH
 # inside sessions (the launcher itself runs pi's modular dist/cli.js). Recreate it from the package's own bin
 # manifest when missing; a no-op on npm versions that link it correctly.
@@ -172,7 +161,6 @@ fi
 # Validate the actual production dependency layout before touching the old runtime.
 # The launcher runs pi's modular entry (see lib/launcher.mjs), so check that one.
 node "$DIST_NEW/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version >/dev/null
-"$DIST_NEW/node_modules/.bin/context" --version >/dev/null
 node "$DIST_NEW/bin/check-runtime.mjs"
 echo pion-runtime-v1 > "$DIST_NEW/.pion-runtime"
 
@@ -185,20 +173,14 @@ SWAPPING=1
 if [ -d "$PION_DIST_DIR" ]; then mv "$PION_DIST_DIR" "$DIST_OLD"; fi
 mv "$DIST_NEW" "$PION_DIST_DIR"
 
-echo "==> Linking pion + pion-context into $BIN_DIR"
+echo "==> Linking pion into $BIN_DIR"
 check_link "$BIN_DIR/pion" "$PION_TARGET"
-check_link "$BIN_DIR/pion-context" "$CONTEXT_BIN"
 if [ ! -L "$BIN_DIR/pion" ]; then
   ln -s "$PION_TARGET" "$BIN_DIR/pion"
   CREATED_PION=1
 fi
-if [ ! -L "$BIN_DIR/pion-context" ]; then
-  ln -s "$CONTEXT_BIN" "$BIN_DIR/pion-context"
-  CREATED_CONTEXT=1
-fi
 echo "==> Runtime checks"
 node "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" --version >/dev/null
-"$CONTEXT_BIN" --version >/dev/null
 PION_DIR= "$BIN_DIR/pion" --version
 
 # The sandbox engine needs ripgrep everywhere, plus bubblewrap + socat on
@@ -233,21 +215,21 @@ FIRST_INSTALL=1
 if [ -f "$PION_AGENT_DIR/models.json" ]; then FIRST_INSTALL=; fi
 PI_CODING_AGENT_DIR="$PION_AGENT_DIR" node "$PION_DIST_DIR/bin/prepare-config.mjs"
 
-# Required checks and config setup succeeded. Optional docs are independent.
+# Remove the retired launcher only after a successful swap. Leave other
+# installations, standalone tools and the user's documentation store alone.
 trap - 0 HUP INT TERM
 rm -rf "$DIST_OLD"
+if [ -L "$BIN_DIR/pion-context" ] && [ "$(readlink "$BIN_DIR/pion-context")" = "$PION_DIST_DIR/node_modules/.bin/context" ]; then
+  rm -f "$BIN_DIR/pion-context"
+  echo "==> Removed Pion's old Context link. Existing docs are still in ~/.context."
+fi
 
 echo "==> Pion runtime installed."
-# DOCS_PROMPT is either the single internal flag or empty.
-node "$PION_DIST_DIR/bin/install-docs.mjs" "$DOCS" ${DOCS_PROMPT:+"$DOCS_PROMPT"} || \
-  echo 'WARNING: optional docs are incomplete; Pion is installed. Retry the failed collections with /context install.' >&2
-
 echo
 echo "==> Ready. Run pion in your project folder."
 echo "    pion setup         Choose a model server and model"
 echo "    pion doctor        Check your configuration"
 echo "    pion --help        See commands and examples"
-echo "    pion-context list  List offline docs. Add more in a chat with /context install"
 echo "    To update, run git pull and sh install.sh in this checkout."
 
 # After everything else, because it may wait for a model server to be installed.

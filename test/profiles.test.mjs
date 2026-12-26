@@ -35,7 +35,7 @@ test("retraction ignores letter case, in the base profile and in saved profiles"
 test("OS layer denies bash reads of Pion's config home (key + transcripts; reads are default-allow)", () => {
   const p = baseProfile("restricted", org);
   assert.ok(p.filesystem.denyRead.includes("~/.pion/agent"));
-  // The runtime next door must stay readable (vendored context CLI, skills).
+  // The runtime next door must stay readable (organization skills).
   assert.ok(!p.filesystem.denyRead.includes("~/.pion"));
 });
 
@@ -53,12 +53,22 @@ test("every OS-layer secret deny entry is also tool-layer guarded (lists must no
   }
 });
 
-test("profile allows reading the package dir (agent reads SKILL.md and runs vendored context)", () => {
+test("profile allows reading the package dir (agent reads SKILL.md)", () => {
   const p = baseProfile("restricted", org);
   const entry = p.filesystem.allowRead.find(
     (x) => x.startsWith("/") && existsSync(`${x}/skills`) && existsSync(`${x}/org-config.json`),
   );
   assert.ok(entry, "package root (skills + vendored tools) missing from allowRead");
+});
+
+test("retire the automatic Context grant while preserving explicit grants and protections", () => {
+  const prior = baseProfile("restricted", org);
+  prior.filesystem.allowRead.push("~/.context", "/home/user/.context");
+  const { allowRead, denyWrite, denyRead } = reconcileSandbox(prior, "restricted", org).filesystem;
+  assert.ok(!allowRead.includes("~/.context"));
+  assert.ok(allowRead.includes("/home/user/.context"));
+  assert.ok(denyWrite.includes("~/.context"));
+  assert.ok(denyRead.includes("~/.context/auth.json"));
 });
 
 test("closed profile has org domains only — the locked-down baseline", () => {

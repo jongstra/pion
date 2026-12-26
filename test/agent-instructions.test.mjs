@@ -39,7 +39,7 @@ test('every shipped AGENTS.md is current or recognized for migration', () => {
   const current = sha(readFileSync(TEMPLATE));
   const check = (/** @type {string} */ hash) => assert.ok(hash === current || PREVIOUS_DEFAULTS.has(hash),
     `add ${hash} to PREVIOUS_DEFAULTS in lib/agent-instructions.mjs`);
-  check('c930a139d1eccdb81ebe7328a90f661762a8e46a0977288249dc5af698fc774a');
+  check('2d32e0adfa49b4489be24ca1aff8eae2ee9e7658e0e47ee311892a921b1a26b2');
   const file = 'templates/agent/AGENTS.md';
   const git = (/** @type {string[]} */ ...args) => execFileSync('git', args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
   let revisions;

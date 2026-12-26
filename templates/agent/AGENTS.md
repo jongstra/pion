@@ -11,6 +11,6 @@
   Pion command such as `/sandbox-allow domain <host>` or `/mode restricted`.
 - No `web_search` tool means closed mode: only the user's own model is reachable, so
   don't try to browse or download.
-- Before using a library API you're unsure of, look it up with the
-  `context-docs` skill.
+- When unsure about an API, check the project's installed version, types
+  and examples first.
 - Prefer small, reviewable commits with imperative messages.

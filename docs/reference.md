@@ -1,6 +1,6 @@
 # Pion reference
 
-Everything beyond getting started: configuration, modes in depth, offline docs,
+Everything beyond getting started: configuration, modes in depth,
 skills, the security model, and developing Pion. New here? Start with the
 [README](../README.md).
 
@@ -10,7 +10,7 @@ skills, the security model, and developing Pion. New here? Start with the
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
 [Permissions](#permissions) · [Subagents](#subagents) ·
-[Offline docs](#offline-documentation-lookup) · [Skills](#adding-skills) ·
+[Standalone Context](#standalone-context) · [Skills](#adding-skills) ·
 [Threat model](#what-the-sandbox-does-and-does-not-protect-against) ·
 [Uninstall](#uninstall) · [Developing](#developing-pion) · [Built on](#built-on)
 
@@ -171,15 +171,14 @@ needs a firewall allowance, and breaks when DHCP changes the IP.
 
 ## Install details
 
-`sh install.sh` does five things:
+Running `sh install.sh` prepares Pion for the first session.
 
-1. Builds the runtime in `~/.pion/dist`, with Pion's own pinned pi and
-   context inside (fetched through `$PION_REGISTRY` when set).
-2. Links `pion` and `pion-context` into `~/.local/bin`.
-3. Seeds missing files in `~/.pion/agent`, including a closed sandbox profile.
+1. Pion builds the runtime in `~/.pion/dist` with its pinned copy of pi and other
+   dependencies (fetched through `$PION_REGISTRY` when set).
+2. It links `pion` into `~/.local/bin`.
+3. It creates missing files in `~/.pion/agent`, including a closed sandbox profile.
    See [Updating](#updating) for changes to older defaults.
-4. Offers the offline docs (below).
-5. On a first install in a terminal, offers to [set up a model](#use-pion-setup).
+4. On a first install in a terminal, it offers to [set up a model](#use-pion-setup).
 
 If `pion` can't start yet, because of your `PATH` or a missing package, the
 last lines say what to do.
@@ -194,15 +193,15 @@ Then start `pion` in your project.
 
 Good to know:
 
-- **Your own pi is left alone.** Pion neither uses nor changes `~/.pi` or any
-  `pi`/`context` installed through npm or brew. Inside a Pion session its
-  pinned copies come first on the `PATH`.
+- **Your own pi is left alone.** Pion leaves `~/.pi` and your separately
+  installed programs alone. Inside a session Pion's pinned pi comes first on
+  the `PATH`.
 - **Pion runs from `~/.pion/dist`, not from the checkout.** You can move or
   delete the checkout. Edits to it, or a `git pull`, do nothing until
   `sh install.sh` runs again (see [Updating](#updating)).
-  To save disk space the installer leaves dependency type declarations
-  and JavaScript source maps out of the runtime. Use the checkout for
-  development and source-level debugging.
+  The installed runtime omits dependency type declarations, JavaScript source
+  maps, duplicate SDK sources and native Windows sandbox binaries. Use the
+  checkout for development and source-level debugging.
 - **`~/.pion/agent` is private.** The launcher keeps it `chmod 700` and the
   agent has no access to it: session transcripts hold everything the model
   saw.
@@ -212,9 +211,7 @@ Good to know:
   and the config directory. Use dedicated directories. Installation and
   removal stop if Pion cannot recognize existing data. Inspect it and
   choose an empty directory or move the data aside before retrying.
-  The installer
-  refuses to replace other programs at `pion` or `pion-context`. Choose
-  another command directory if either name is taken.
+  If another program owns the name `pion`, choose another command directory.
 - **Recovery.** Pion checks the new runtime before the swap. If a required
   check or config setup fails after the swap, it restores the prior runtime
   and removes launchers created by that attempt. Config changes already
@@ -230,27 +227,6 @@ Good to know:
   (`~/.pion/dist/BUILD_INFO`).
 - `install.sh` checks the prerequisites again and says what to install.
 - Working on Pion itself? See [Developing](#developing-pion).
-
-**Offline docs.** In a terminal the installer lists the collections of the
-default bundle you do not have yet and asks `Install these docs now? [y/N]`;
-Enter skips. It skips them without asking when the bundle is installed, when
-input or output is redirected, or when `CI` is set. To choose without a
-prompt, use the catalog names `/context` uses:
-
-    sh install.sh --docs python,node    # these collections (aliases work)
-    sh install.sh --docs default        # the bundle of seven
-    sh install.sh --docs none           # runtime only
-    sh install.sh --help
-
-To add the bundle later without rebuilding Pion (the installer prints this
-command when you skip):
-
-    node "$HOME/.pion/dist/bin/install-docs.mjs" default
-
-or one collection from inside Pion: `/context install python`. A wrong name
-is reported before anything is installed. Docs download only after the
-runtime is installed and checked; a collection that fails prints a retry
-command and leaves Pion usable.
 
 ## Set up a local model
 
@@ -509,7 +485,7 @@ config home, separate from a personal `~/.pi/agent`.
 | `models.json` | endpoint URLs, one provider per URL | `omlx` at `localhost:8000` on a Mac that can run oMLX, otherwise `unsloth` at `localhost:8888` |
 | `auth.json` | one API key per provider | `"unused"` for that server, until you enter its key |
 | `settings.json` | the default model and the list of allowed models | the small Sharp Spark on that server, only your endpoints allowed |
-| `AGENTS.md` | instructions the agent gets in **every** session | what is blocked and how to hand a blocked action to you, a closed-mode hint and a pointer to the offline docs; short on purpose, because it costs context in every session |
+| `AGENTS.md` | instructions the agent gets in **every** session | what is blocked and how to hand a blocked action to you, a closed-mode hint and how to check APIs against the installed version |
 
 [`pion setup`](#use-pion-setup) fills in the first three. The defaults come from
 [`templates/agent/`](../templates/agent/), which name Unsloth Studio because it
@@ -739,7 +715,7 @@ own mode; the default is `closed`.
   to fit your organization.
 
 Modes change the network and nothing else. The sandbox around commands, the
-secret-file guard and the offline docs work the same in all three. The model
+secret-file guard and folder permissions work the same in all three. The model
 endpoint is not part of this: pi talks to it from outside the sandbox, under
 its own rules.
 
@@ -1395,132 +1371,39 @@ Pion never runs a rejected call or a call written as text. Worker requests
 count towards usage. Start with `pion --exclude-tools subagent` to disable
 delegation.
 
-## Offline documentation lookup
+## Standalone Context
 
-Pion ships a local docs tool (`context`, pinned inside `~/.pion/dist`), so
-the agent looks up real library APIs instead of guessing them. Doc packages
-are SQLite files, and a query is a local read the agent runs inside the
-sandbox. No network is involved, so it works in closed mode. A bundled skill
-tells the agent to consult the docs before it uses an API it does not know.
+Pion no longer bundles [Context](https://github.com/neuledge/context).
+Updating removes Pion’s old `pion-context` link, `/context` command and
+`context-docs` skill. Your databases in `~/.context/packages` and any
+separate installation stay in place. Remove `--docs` from install scripts.
+Older scripts using `--docs none` still work.
 
-**Installing docs.** `sh install.sh --docs default` adds the bundled set from
-[`templates/context-packages.txt`](../templates/context-packages.txt):
-Python, Go, Rust, Node.js, pandas, Kubernetes and Helm.
-`--docs python,pandas` picks collections from the
-[catalog](../templates/context-catalog.txt), aliases included. A plain
-`sh install.sh` in a terminal offers the collections you miss, with No as
-the default; scripts skip the question, and so does an explicit `--docs`
-choice. The installer prints what is installed when it finishes. List the
-catalog names you want in the bundle, one per line. Older lists containing
-full catalog recipes still work.
+To look up a saved collection, run these commands in your own terminal.
+If you already have `context`, skip the installation. The version below
+matches the last one Pion shipped.
 
-Installed versions are kept unless you ask for a refresh. A collection that
-fails prints its `/context install <name>` command and the others continue; a
-failed download never fails the install. Older scripts still work:
-`PION_SKIP_DOC_PACKAGES=1` skips downloads, `PION_SKIP_DOC_PACKAGES=0`
-selects the bundle and `PION_REFRESH_DOC_PACKAGES=1` refreshes it. A `--docs`
-choice on the command line wins over these.
+```sh
+npm install --global @neuledge/context@2.0.5
+context list
+context query python/docs@main 'asyncio task groups'
+```
 
-**Refreshing.** A doc package is a snapshot: it holds the docs as they were
-when it was built and never updates itself. That is deliberate: the agent's
-doc store is read-only, and fetching new docs is your decision, like
-installing. Refreshing is the same command as installing:
-
-- one package: `/context install <name>` again, or `pion-context add …` for a
-  source outside the catalog;
-- some collections: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh --docs python,node`;
-- the whole bundle: `PION_REFRESH_DOC_PACKAGES=1 sh install.sh --docs default`.
-
-No schedule is needed: docs for the library version your project pins stay
-correct. Refresh after a major release, or when the agent cites something you
-know has changed.
-
-**Two ways to run it**, on the same store (`~/.context`):
-
-- **Inside Pion: `/context`**, in any mode and any project. You type slash
-  commands, so they run outside the agent's sandbox with your normal network
-  access; the agent itself can only read. Tab completes: on `/context` it
-  shows the subcommands, on a subcommand the packages
-  (`/context install typescript` is three Tabs). Press Enter on
-  `/context install` to choose a collection. Once you have docs,
-  `/context query` and `/context remove` offer a picker too.
-- **Outside Pion: `pion-context`**, installed next to `pion`.
-
-Everyday use:
-
-    /context list                                     # what's installed
-    /context query python/docs@main asyncio task groups
-    /context query pip/pandas@main 'dataframe groupby'
-
-Use the `name@version` from `/context list`. In a chat, quotes around a
-multiword topic are optional. Pion shows the best matches first, with
-their section titles and source paths. In a terminal, use quotes for a
-multiword topic, as in `pion-context query python/docs@main 'asyncio task groups'`.
-
-`install <package> [version]` pins one, so a library whose API changed
-between major versions can be installed at the version your project uses.
-Without a version you get the latest the registry has.
-
-### Getting docs for your language
-
-Three routes, the easiest first.
-
-1. **The catalog.** `/context install` + Enter opens a picker of languages
-   and tools Pion knows how to set up (python, go, rust, java, node,
-   typescript, csharp, react, vue, kubernetes, …). Or name one:
-
-       /context install typescript
-
-   The catalog is
-   [`templates/context-catalog.txt`](../templates/context-catalog.txt).
-   Organizations extend it with their stack; check a recipe's repository and
-   path before adding it.
-
-2. **The registry**, for libraries by package name (`react`, `fastapi`,
-   `npm/next`), not topics or languages:
-
-       /context search fastapi
-       /context install pip/fastapi
-       /context install react 18.2.0 --server staging
-
-   Search and install use the same registry for catalog libraries.
-   For example, `fastapi` resolves to `pip/fastapi`. An explicit registry
-   such as `npm/next` takes precedence. Registry installs accept a version
-   and a configured server name.
-   Source recipes such as `python` have their own tag. To change it,
-   use `/context add` with the source repository and your tag.
-
-   The full index is at
-   [github.com/neuledge/context → `registry/`](https://github.com/neuledge/context/tree/main/registry).
-   It is curated, not complete; a miss tells you which other route to try.
-
-3. **Any git repository's docs folder**, for everything else:
-
-       /context add <git-url> --path <docs-dir> --name <group>/<name> --tag <branch>
-
-   `--tag` (a branch or tag) is required when the command cannot ask, and
-   `--name` is the id you query by. `<docs-dir>` is the folder of `.md` files
-   in the repository (`Doc` in cpython, `content/en/docs` in
-   kubernetes/website). Sites that publish `llms.txt` work too:
-   `/context add https://example-docs.dev`.
-
-Doc packages land in `~/.context/packages` and are available in every project and
-session. Pion blocks agent access to the site credentials in `~/.context/auth.json`.
-You can also commit doc packages to a repository, so teammates get the docs
-without indexing. For a docs mirror, `context` supports per-server config
-(`--server`); see its documentation.
+Use a collection ID from `context list` in place of `python/docs@main`.
+You can paste the relevant excerpt into a chat. Check its version against
+the project’s lockfile, types or tests first. A branch name such as `main`
+can refer to an older snapshot, and a collection can omit parts of an API.
 
 ## Adding skills
 
 A skill is a markdown instruction file (`SKILL.md`). pi puts each skill's
 name and description in the system prompt, and the model reads the whole file
-when a task matches. Pion ships its own in [`skills/`](../skills/). Where
-more can come from:
+when a task matches. You can add skills in the following places.
 
 | Where | Loaded | Notes |
 |---|---|---|
 | `~/.agents/skills/` | in every Pion and plain-pi session | **the personal route.** `npx skills add -g <repo>` (the [`skills` CLI](https://github.com/vercel-labs/skills)) installs here, and `skills update`, `ls -g` and `remove` manage it |
-| `skills/` in the Pion repository | in every install | the reviewed route for the whole organization, like `context-docs` |
+| `skills/` in the Pion repository | in every install | the reviewed route for the whole organization |
 | `.agents/skills/` or `.pi/skills/` in a project | not in Pion | anyone who can commit to a repository could otherwise steer every session in it. Plain pi and other harnesses still read them |
 | `~/.pion/dist/skills/` | until the next install | the installed runtime is rebuilt by every `sh install.sh`: what you add there is wiped |
 | `~/.pion/agent/skills/` | does not work | Pion's config folder is closed to the agent: it would see the skill's name and could not read the file |
@@ -1824,16 +1707,11 @@ need a checkout to uninstall, and it always matches the layout of the
 version you actually installed. (Running `sh uninstall.sh` from a checkout
 works too.)
 
-Plain uninstall removes the `pion` and `pion-context` launchers and the
-installed runtime (`~/.pion/dist`), which contains the vendored pi and
-context, so **everything Pion installed goes in one go**. It keeps
-`~/.pion/agent` (config, sessions) so reinstalling later picks up where you
-left off, and `~/.context` (the doc store, shared with any context CLI). It
-never touches your `~/.pi` (plain pi) or any pi/context you installed
-yourself. (Older Pion versions installed pi + context as npm globals; if
-yours came from that era and nothing else needs them:
-`npm rm -g @earendil-works/pi-coding-agent @neuledge/context`.) A Pion
-checkout, if you kept one, you delete by hand.
+Plain uninstall removes the `pion` launcher, the installed runtime
+(`~/.pion/dist`) and any old `pion-context` link pointing there. It keeps
+`~/.pion/agent` (config and sessions), so reinstalling picks up where you
+left off. Your `~/.pi`, `~/.context`, separately installed tools and the
+source checkout remain yours.
 
 The current uninstaller accepts `-h` or `--help` alone to show usage.
 Unknown options and extra arguments stop it before anything is removed.
@@ -1858,7 +1736,6 @@ lists the main components and their upstream licenses.
 | ---------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- | ---------- |
 | [pi (`@earendil-works/pi-coding-agent`)](https://github.com/earendil-works/pi) · [pi.dev](https://pi.dev)        | 1.11.0  | The base coding agent (read/write/edit/bash + extensions). Pion is a Pi package.                                       | MIT        |
 | [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)                                 | 0.0.84  | The sandbox engine Pion uses directly (sandbox-exec on macOS, bubblewrap on Linux), with a small checked patch. | Apache-2.0 |
-| [Context (`@neuledge/context`)](https://github.com/neuledge/context) · [registry](https://neuledge.com/context/) | 2.0.5   | Offline, local documentation lookup (portable SQLite `.db` packages).                                                  | Apache-2.0 |
 
 Pion also uses [minimatch](https://github.com/isaacs/minimatch) (BlueOak-1.0.0)
 for model patterns and [TypeBox](https://github.com/sinclairzx81/typebox)

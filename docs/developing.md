@@ -132,10 +132,10 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
   `-dirty` suffix means Git reported changes in the checkout at build time,
   even if they were untracked files outside the runtime.
-  Validate any `--docs` selection before building. Offer missing default
-  docs only after runtime validation, in an interactive terminal outside CI
-  with no explicit docs choice. The default answer is no. A docs failure
-  must leave the runtime usable.
+  Trim only staged dependencies, before runtime validation. For the two
+  SDK source trees check for the matching compiled file. Keep the Linux
+  and macOS sandbox assets, including those needed in WSL. Remove an old
+  `pion-context` symlink only after success and only for this runtime.
 
 ### Test isolation
 
@@ -255,9 +255,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   wins silently). `extensions/completion-chain.ts` owns it; put any further
   editor customization there.
 - **Nothing blocking on the completion keystroke path**: `getArgumentCompletions`
-  runs per keystroke. No subprocess, no network, no slow IO: for example installed
-  doc packages are read straight from `~/.context/packages/` filenames
-  (`<group>__<name>@<version>.db`), never via `context list` (~570ms).
+  runs per keystroke. Keep subprocesses, network requests and slow disk
+  operations out of it.
 - **Slash commands run unsandboxed in the host process.** That is safe by
   design: only the human can type them; the agent cannot invoke registered
   commands. The sandbox constrains the agent, not the user. Never expose a
@@ -353,9 +352,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Profiles and restarts
 
-- **Keep the offline doc store read-only.** Commands need `~/.context/packages`
-  for offline queries. Keep `~/.context/auth.json` in `CREDENTIAL_PATHS` so
-  site cookies and tokens stay private.
+- Keep `~/.context/auth.json` in `CREDENTIAL_PATHS` and protect the shared
+  store against writes, including for people who use Context separately.
 
 - **Profile input is untrusted, including the user's own edits.** Every list
   in a profile or org config goes through `stringArray` in `lib/profiles.mjs`.
@@ -407,11 +405,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Dependency updates
 
-- **Vendored pins**: Pi, Context and the sandbox runtime are production
+- **Vendored pins.** Pi and the sandbox runtime are production
   dependencies. Dist installs with `npm ci --omit=dev --omit=peer`.
   Before validation, `install.sh` drops TypeScript declarations and their maps
-  and JavaScript source maps from the staged dependencies. The checkout
-  keeps them. To test the installed runtime with the loopback model, run
+  plus JavaScript source maps, duplicate SDK sources and native Windows
+  executables from the staged dependencies. The checkout keeps them. To test the installed runtime with the loopback model, run
   `PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs`.
   When changing pins, check the upstream licenses and notices, including
   the copy of Pi's MIT license in `lib/pi.LICENSE`. The installer ships
@@ -475,13 +473,6 @@ exercise the resulting behavior, including which refusals Pion remembers.
   for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
   applies to the v4 parser only. Pion passes its own policy to `SandboxManager`
   and does not use the runtime's config loader or external decider.
-  The docs tool (context, through linkedom) brings htmlparser2 10.1.0, which
-  asks for domutils 3. The last one, 3.2.2, has six known issues, most with
-  deeply nested pages, such as [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf).
-  The override uses the 4.1.2 that css-select already brings. linkedom uses
-  only htmlparser2's parser, not the functions with the issues. npm keeps an
-  existing lock entry when an override is new: remove the old entry from
-  `package-lock.json` first, then run `npm install --package-lock-only`.
 - On a **Pi or sandbox-runtime pin bump**: `npm install`, full test suite,
   `npm run adversarial` on a real host, and re-read the feature-detected
   integration points (`CustomEditor.prototype.tryTriggerAutocomplete`,
@@ -667,16 +658,11 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 - npm (observed on 9.x) with `--omit=peer` intermittently skips creating the
   vendored `node_modules/.bin/pi` shim even though the package installs fine:
-  the other bins (`context`, `srt`, …) link, only `pi` is dropped. `install.sh`
+  the other bins (`srt`, …) link, only `pi` is dropped. `install.sh`
   recreates it from the pi package's own `bin` manifest when `.bin/pi` is
   missing after `npm ci`. The repair **hardcodes `@earendil-works/pi-coding-agent`**,
   so update it on a pi rename/pin bump. The same block also `chmod +x`es
   `bin/pion`, since zip/tarball extraction strips the execute bit.
-
-- context's hosted registry search misses packages that exist (check the
-  GitHub index: neuledge/context `registry/`); maven ids are indexed but do
-  not resolve. The catalog (`templates/context-catalog.txt`) works around
-  both: verify recipes by installing, not by searching.
 
 ### Tool call recovery
 

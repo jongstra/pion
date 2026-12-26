@@ -130,7 +130,6 @@ protecting newly created files.
 | Check [settings and permissions](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
 | Continue the last chat or choose one | `pion -c` or `pion -r` |
 | Run a request in a script | `pion -p "Summarize the diff"` refuses actions that need a prompt |
-| Add [offline documentation](docs/reference.md#offline-documentation-lookup) | `/context install python` |
 | [Update](docs/reference.md#updating) from the Pion checkout | `git pull && sh install.sh` |
 | [Uninstall](docs/reference.md#uninstall) and keep settings and sessions | `sh ~/.pion/dist/uninstall.sh` |
 

@@ -253,10 +253,3 @@ test('preload refuses a separate minimatch under pi even at the same version', a
   const { checkExtensionManifest } = await import(pathToFileURL(join(pkg, 'lib/extension-check.mjs')).href);
   assert.throws(checkExtensionManifest, /pinned minimatch/);
 });
-
-test('context argument parsing preserves quoted topics without evaluating shell syntax', async () => {
-  const { parseArguments } = await import('../lib/arguments.mjs');
-  assert.deepEqual(parseArguments('query python/docs "asyncio task groups"'), ['query', 'python/docs', 'asyncio task groups']);
-  assert.deepEqual(parseArguments("query pkg '$(touch should-not-run)'"), ['query', 'pkg', '$(touch should-not-run)']);
-  assert.throws(() => parseArguments('query "unclosed'), /Unclosed/);
-});

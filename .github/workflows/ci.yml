@@ -60,14 +60,18 @@ jobs:
           export npm_config_cache="$(npm config get cache)"
           home=$(mktemp -d)
           export HOME="$home"
-          sh install.sh --docs none
+          sh install.sh
           "$HOME/.local/bin/pion" --version
           node "$HOME/.pion/dist/bin/check-runtime.mjs"
+          test ! -e "$HOME/.pion/dist/node_modules/@neuledge/context"
+          test ! -L "$HOME/.local/bin/pion-context"
+          ln -s "$HOME/.pion/dist/node_modules/.bin/context" "$HOME/.local/bin/pion-context"
           settings="$HOME/.pion/agent/settings.json"
           node -e 'const fs = require("node:fs"), file = process.argv[1]; fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file)), sentinel: "keep"}))' "$settings"
           cp "$settings" "$HOME/expected.json"
-          sh install.sh --docs none
+          sh install.sh
           cmp "$settings" "$HOME/expected.json"
+          test ! -L "$HOME/.local/bin/pion-context"
           sh "$HOME/.pion/dist/uninstall.sh"
           cmp "$settings" "$HOME/expected.json"
           test ! -e "$HOME/.pion/dist"

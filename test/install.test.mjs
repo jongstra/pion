@@ -18,19 +18,19 @@ function fixture(t) {
   return { dir, home, agent, dist, bin };
 }
 
-/** @param {ReturnType<typeof fixture>} f @param {string} script @param {string[]} args @param {Record<string, string>} [extra] @param {number} [status] @param {string} [input] */
-function run(f, script, args = [], extra = {}, status = 0, input = '') {
+/** @param {ReturnType<typeof fixture>} f @param {string} script @param {string[]} args @param {Record<string, string>} [extra] @param {number} [status] */
+function run(f, script, args = [], extra = {}, status = 0) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, HOME: f.home, PION_AGENT_DIR: f.agent, PION_DIST_DIR: f.dist,
     PION_BIN_DIR: f.bin, ...extra };
   delete env.PION_DIR;
-  const result = spawnSync('/bin/sh', [resolve(root, script), ...args], { cwd: f.dir, env, input, encoding: 'utf8', timeout: 30000 });
+  const result = spawnSync('/bin/sh', [resolve(root, script), ...args], { cwd: f.dir, env, input: '', encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, status, result.error?.message || result.stderr || result.stdout);
   return result;
 }
 
-/** @param {ReturnType<typeof fixture>} f @param {boolean} [terminal] */
-function stubInstaller(f, terminal = false) {
+/** @param {ReturnType<typeof fixture>} f */
+function stubInstaller(f) {
   const stubs = join(f.dir, 'stubs');
   mkdirSync(stubs);
   // Exercise the complete shell flow without downloads or running an installed
@@ -43,36 +43,18 @@ printf 'console.log("SETUP " + process.argv.slice(2) + " " + process.env.PI_CODI
 printf '{"version":"fixture"}\n' > node_modules/@earendil-works/pi-coding-agent/package.json
 printf 'process.exit(0);\n' > node_modules/@earendil-works/pi-coding-agent/dist/cli.js
 printf '#!/bin/sh\nexit 0\n' > node_modules/.bin/pi
-cp "$PION_TEST_CONTEXT" node_modules/.bin/context
-chmod +x node_modules/.bin/pi node_modules/.bin/context
+chmod +x node_modules/.bin/pi
 `, { mode: 0o700 });
   writeFileSync(join(stubs, 'node'), `#!/bin/sh
-case "$1" in */bin/check-runtime.mjs) exit 0 ;; esac
+case "$1" in
+  */bin/check-runtime.mjs) exit 0 ;;
+  "$PION_DIST_DIR/node_modules/@earendil-works/pi-coding-agent/dist/cli.js")
+    if [ "$PION_TEST_FAIL_FINAL" = 1 ]; then echo 'final check failed' >&2; exit 1; fi ;;
+esac
 exec "$PION_TEST_NODE" "$@"
 `, { mode: 0o700 });
-  const context = join(stubs, 'context-fixture');
-  writeFileSync(context, `#!/bin/sh
-if [ "$PION_TEST_FAIL_FINAL" = 1 ] && [ "$0" = "$PION_DIST_DIR/node_modules/.bin/context" ]; then
-  echo 'final check failed' >&2
-  exit 1
-fi
-case "$1" in
-  --version) exit 0 ;;
-  list) printf '%s\n' "$PION_TEST_INSTALLED_DOCS"; exit 0 ;;
-esac
-printf '%s\n' "$*" >> "$PION_TEST_DOC_LOG"
-case "$*" in *"$PION_TEST_FAIL_DOC"*) [ -z "$PION_TEST_FAIL_DOC" ] || exit 1 ;; esac
-exit 0
-`, { mode: 0o700 });
-  const tty = join(stubs, 'tty.mjs');
-  // Simulate terminal detection while exercising the real prompt and stdin.
-  writeFileSync(tty, 'process.stdin.isTTY = true; process.stdout.isTTY = true;');
   return { PATH: `${stubs}:${process.env.PATH}`, PION_TEST_NODE: process.execPath,
-    PION_TEST_CONTEXT: context, PION_TEST_DOC_LOG: join(f.dir, 'docs.log'), PION_TEST_INSTALLED_DOCS: '',
-    PION_TEST_FAIL_DOC: '', PION_TEST_FAIL_NPM: '', PION_TEST_FAIL_FINAL: '',
-    PION_SKIP_DOC_PACKAGES: '', PION_REFRESH_DOC_PACKAGES: '',
-    PION_LMSTUDIO_URL: 'http://localhost:1234/v1', CI: '',
-    NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''}${terminal ? ` --import=${pathToFileURL(tty).href}` : ''}` };
+    PION_TEST_FAIL_NPM: '', PION_TEST_FAIL_FINAL: '', PION_LMSTUDIO_URL: 'http://localhost:1234/v1' };
 }
 
 test('installer seeds closed policy and safely encodes the endpoint, preserving existing config', t => {
@@ -95,14 +77,27 @@ test('installer seeds closed policy and safely encodes the endpoint, preserving 
   assert.match(models, /^\/\/ Pion LLM endpoints/);
   run(f, 'install.sh', [], { ...extra, PION_LMSTUDIO_URL: 'http://different.example/v1' });
   assert.equal(readFileSync(join(f.agent, 'models.json'), 'utf8'), models);
-  assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false, 'non-interactive installs and updates do not download docs');
+  assert.ok(!manifest.dependencies['@neuledge/context']);
+  assert.ok(!lock.packages['node_modules/@neuledge/context']);
+  assert.ok(!manifest.pi.extensions.includes('./extensions/context.ts'));
+  assert.throws(() => readlinkSync(join(f.bin, 'pion-context')), { code: 'ENOENT' });
 });
 
-test('installer trims only dependency declarations and source maps in the staged runtime', t => {
+test('installer trims staged dependencies without following symlinks or dropping runtime sources', t => {
   const f = fixture(t), extra = stubInstaller(f);
   writeFileSync(join(f.home, 'outside.d.ts'), 'keep');
   writeFileSync(join(f.dir, 'stubs/npm'), `
 : > extensions/keep.d.ts
+mkdir -p node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64
+: > node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe
+mkdir -p node_modules/openai/src/sub node_modules/openai/sub node_modules/@anthropic-ai/sdk/src
+: > node_modules/openai/src/sub/foo.ts
+: > node_modules/openai/sub/foo.js
+: > node_modules/openai/src/foo.ts
+: > node_modules/openai/src/LICENSE
+: > node_modules/@anthropic-ai/sdk/src/entry.cts
+: > node_modules/@anthropic-ai/sdk/entry.cjs
+ln -s "$HOME" node_modules/openai/src/external
 mkdir -p 'node_modules/fixture/with spaces'
 cd 'node_modules/fixture/with spaces'
 for file in index.d.ts index.d.mts index.d.cts index.d.ts.map index.d.mts.map index.d.cts.map \\
@@ -116,7 +111,14 @@ ln -s "$HOME/outside.d.ts" link.d.ts
   const folder = join(f.dist, 'node_modules/fixture/with spaces');
   assert.deepEqual(readdirSync(folder).sort(), ['LICENSE', 'data.map', 'index.cjs', 'index.js', 'index.mjs', 'index.ts', 'link.d.ts', 'linked']);
   assert.equal(readFileSync(join(folder, 'link.d.ts'), 'utf8'), 'keep');
+  const installed = (/** @type {string} */ name) => existsSync(join(f.dist, 'node_modules', name));
   assert.ok(existsSync(join(f.dist, 'extensions/keep.d.ts')));
+  assert.ok(!installed('@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe'));
+  assert.ok(!installed('openai/src/sub/foo.ts'));
+  assert.ok(!installed('@anthropic-ai/sdk/src/entry.cts'));
+  for (const file of ['openai/sub/foo.js', 'openai/src/foo.ts', 'openai/src/LICENSE', 'openai/src/external/outside.d.ts', '@anthropic-ai/sdk/entry.cjs']) {
+    assert.ok(installed(file), file);
+  }
 });
 
 // An organization's own template: a guessed address must not become an endpoint.
@@ -206,89 +208,28 @@ test('only a first install without a given server address starts setup, and what
   assert.doesNotMatch(run(given, 'install.sh', [], stubInstaller(given)).stdout, /SETUP/);
 });
 
-test('interactive installation offers only missing default docs and skips a complete bundle', t => {
-  const f = fixture(t), extra = stubInstaller(f, true);
-  const installed = 'python/docs@main\ngo/docs@master\nrust/book@main\npip/pandas@main\nkubernetes/docs@main\nhelm/docs@main';
-  const result = run(f, 'install.sh', [], { ...extra, PION_TEST_INSTALLED_DOCS: installed }, 0, 'YeS\n');
-  assert.match(result.stdout, /Pion runtime installed\.[\s\S]*Missing from the default bundle: node\r?\n/);
-  assert.match(result.stdout, /Install these docs now\? \[y\/N\]/);
-  assert.match(result.stdout, /1 installed, 6 already present, 0 failed/);
-  assert.match(readFileSync(extra.PION_TEST_DOC_LOG, 'utf8'), /--name node\/docs --tag main\n$/);
-  rmSync(extra.PION_TEST_DOC_LOG);
-  const complete = run(f, 'install.sh', [], { ...extra, PION_TEST_INSTALLED_DOCS: installed + '\nnode/docs@main' });
-  assert.doesNotMatch(complete.stdout, /Install these docs now/);
-  assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false);
-});
-
-test('declining, Enter, EOF or an unrecognized answer skips optional docs and completes installation', t => {
-  const f = fixture(t), extra = stubInstaller(f, true);
-  f.dist = join(f.dir, "runtime with 'quotes' and $spaces");
-  let retry = '';
-  for (const input of ['n\n', '\n', '', 'maybe\n']) {
-    const result = run(f, 'install.sh', [], extra, 0, input);
-    assert.match(result.stdout, /Install these docs now\? \[y\/N\]/);
-    assert.match(result.stdout, /Skipped optional docs[\s\S]*==> Ready\./);
-    assert.equal(existsSync(extra.PION_TEST_DOC_LOG), false);
-    retry = result.stdout.split('\n').find(line => line.startsWith('  node '))?.trim() || '';
-    assert.ok(retry, 'skipping should show a command for the whole default bundle');
-  }
-  const resumed = spawnSync('/bin/sh', ['-c', retry], { cwd: f.home,
-    env: { ...process.env, ...extra, HOME: f.home }, encoding: 'utf8', timeout: 30000 });
-  assert.equal(resumed.status, 0, resumed.error?.message || resumed.stderr);
-  assert.match(resumed.stdout, /7 installed, 0 already present, 0 failed/);
-});
-
-test('installer honors explicit docs and legacy flags without prompting, even in a terminal', t => {
-  const f = fixture(t), extra = stubInstaller(f, true);
-  for (const [args, settings, expected] of [
-    [[], { CI: 'true' }, 0],
-    [[], { PION_SKIP_DOC_PACKAGES: '1' }, 0],
-    [[], { PION_SKIP_DOC_PACKAGES: '0' }, 7],
-    [[], { PION_REFRESH_DOC_PACKAGES: '1' }, 7],
-    [['--docs', 'none'], {}, 0],
-    [['--docs', 'default'], {}, 7],
-    [[], { PION_REFRESH_DOC_PACKAGES: '1', PION_SKIP_DOC_PACKAGES: '1' }, 0],
-    [['--docs', 'node'], { PION_SKIP_DOC_PACKAGES: '1' }, 1],
-  ]) {
-    rmSync(extra.PION_TEST_DOC_LOG, { force: true });
-    const result = run(f, 'install.sh', /** @type {string[]} */ (args), { ...extra, .../** @type {Record<string,string>} */ (settings) });
-    assert.doesNotMatch(result.stdout, /Install these docs now/);
-    const lines = existsSync(extra.PION_TEST_DOC_LOG) ? readFileSync(extra.PION_TEST_DOC_LOG, 'utf8').trim().split('\n') : [];
-    assert.equal(lines.length, expected);
-  }
-});
-
-test('doc selection uses catalog aliases, skips exact installed versions and does not mistake a similar name for a match', t => {
+test('upgrade retires only its own Context link and leaves standalone docs and tools alone', t => {
   const f = fixture(t), extra = stubInstaller(f);
-  const result = run(f, 'install.sh', ['--docs', 'py,python,node,typescript'], {
-    ...extra, PION_TEST_INSTALLED_DOCS: '  python/docs@main 1 MB\n  my-node/docs@main 1 MB\n  typescript@5 1 MB',
-  });
-  const calls = readFileSync(extra.PION_TEST_DOC_LOG, 'utf8').trim().split('\n');
-  assert.equal(calls.length, 1);
-  assert.match(calls[0], /--name node\/docs --tag main/);
-  assert.match(result.stdout, /1 installed, 2 already present, 0 failed/);
-  const refreshed = run(f, 'install.sh', ['--docs', 'python'], {
-    ...extra, PION_REFRESH_DOC_PACKAGES: '1', PION_TEST_INSTALLED_DOCS: 'python/docs@main',
-  });
-  assert.match(refreshed.stdout, /1 installed, 0 already present, 0 failed/);
-});
-
-test('optional docs can fail without invalidating a successful runtime installation', t => {
-  const f = fixture(t), extra = stubInstaller(f);
-  const result = run(f, 'install.sh', ['--docs', 'python,node'], { ...extra, PION_TEST_FAIL_DOC: 'python/docs' });
-  assert.ok(existsSync(join(f.dist, 'BUILD_INFO')));
-  assert.equal(readlinkSync(join(f.bin, 'pion')), join(f.dist, 'bin/pion'));
-  assert.match(result.stdout, /Pion runtime installed\.[\s\S]*Installing optional docs/);
-  assert.match(result.stdout, /1 installed, 0 already present, 1 failed/);
-  assert.match(result.stderr, /Retry inside Pion: \/context install python/);
-  assert.match(result.stderr, /Pion is installed/);
+  const link = join(f.bin, 'pion-context'), standalone = join(f.bin, 'context');
+  const docs = join(f.home, '.context/packages');
+  mkdirSync(docs, { recursive: true });
+  writeFileSync(join(docs, 'notes.db'), 'my docs');
+  writeFileSync(standalone, 'my tool');
+  symlinkSync(join(f.dist, 'node_modules/.bin/context'), link);
+  run(f, 'install.sh', ['--docs', 'none'], extra);
+  assert.throws(() => readlinkSync(link), { code: 'ENOENT' });
+  symlinkSync(standalone, link);
+  run(f, 'install.sh', [], extra);
+  assert.equal(readlinkSync(link), standalone);
+  assert.equal(readFileSync(standalone, 'utf8'), 'my tool');
+  assert.equal(readFileSync(join(docs, 'notes.db'), 'utf8'), 'my docs');
 });
 
 test('invalid docs or options fail before changing an existing runtime, and help is read-only', t => {
   const f = fixture(t), extra = stubInstaller(f);
   mkdirSync(f.dist);
   writeFileSync(join(f.dist, 'keep'), 'OLD_RUNTIME');
-  for (const args of [['--docs', 'pythno'], ['--docs'], ['--typo']]) {
+  for (const args of [['--docs', 'default'], ['--docs', 'python'], ['--docs'], ['--typo']]) {
     run(f, 'install.sh', args, extra, 1);
     assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'OLD_RUNTIME');
     assert.equal(existsSync(f.dist + '.new'), false);
@@ -298,15 +239,11 @@ test('invalid docs or options fail before changing an existing runtime, and help
   assert.equal(existsSync(join(f.agent, 'auth.json')), false);
 });
 
-test('install refuses conflicting launchers before changing either link or the runtime', t => {
+test('install refuses a conflicting launcher before changing the runtime', t => {
   const f = fixture(t), extra = stubInstaller(f);
-  const pion = join(f.bin, 'pion'), context = join(f.bin, 'pion-context');
+  const pion = join(f.bin, 'pion');
   mkdirSync(f.dist);
   writeFileSync(join(f.dist, 'keep'), 'old');
-  symlinkSync(join(f.dir, 'other-missing-program'), context);
-  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /pion-context/);
-  assert.equal(readlinkSync(context), join(f.dir, 'other-missing-program'));
-  assert.throws(() => readlinkSync(pion), { code: 'ENOENT' });
   writeFileSync(pion, 'my own launcher');
   assert.match(run(f, 'install.sh', [], extra, 1).stderr, /bin\/pion\b/);
   assert.equal(readFileSync(pion, 'utf8'), 'my own launcher');
@@ -414,12 +351,13 @@ test('failed final checks restore the runtime and remove only newly created laun
   writeFileSync(join(f.dist, '.pion-runtime'), 'pion-runtime-v1\n');
   writeFileSync(join(f.dist, 'keep'), 'old');
   symlinkSync(join(f.dist, 'bin/pion'), pion);
+  symlinkSync(join(f.dist, 'node_modules/.bin/context'), context);
   writeFileSync(join(f.agent, '.pion-agent'), 'pion-agent-v1\n');
   writeFileSync(join(f.agent, 'auth.json'), 'keep my config');
   assert.match(run(f, 'install.sh', [], extra, 1).stderr, /final check failed/);
   assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
   assert.equal(readlinkSync(pion), join(f.dist, 'bin/pion'));
-  assert.throws(() => readlinkSync(context), { code: 'ENOENT' });
+  assert.equal(readlinkSync(context), join(f.dist, 'node_modules/.bin/context'));
   assert.equal(readFileSync(join(f.agent, 'auth.json'), 'utf8'), 'keep my config');
 });
 

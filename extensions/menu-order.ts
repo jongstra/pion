@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // The first five fit the default popup. Keep pi's order for the rest and
 // its fuzzy ranking as soon as the user types a query.
-const TOP = ["mode", "model", "doctor", "allow", "sandbox", "revoke", "context", "compact", "hotkeys", "scoped-models"];
+const TOP = ["mode", "model", "doctor", "allow", "sandbox", "revoke", "compact", "hotkeys", "scoped-models"];
 const positions = new Map(TOP.map((name, i) => [name, i]));
 const rank = (label: string) => positions.get(label) ?? TOP.length;
 

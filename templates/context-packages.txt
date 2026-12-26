@@ -1,9 +1,0 @@
-# Optional documentation installed by sh install.sh --docs default.
-# Use one name per line from context-catalog.txt. Order is preserved.
-python
-go
-rust
-node
-pandas
-kubernetes
-helm

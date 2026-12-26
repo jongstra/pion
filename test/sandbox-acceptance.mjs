@@ -1,7 +1,6 @@
 // @ts-nocheck -- real pinned extension API on an isolated fixture.
 // Real registered-tool acceptance tests. Fake home and credentials only.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,11 +51,8 @@ config.filesystem.denyWrite.push('.pi/policy.json', '.pi/extensions'); // Old sa
 writeFileSync(join(home, '.bashrc'), 'USER_CONFIG');
 // Credential stores and start-up files beyond the original list. HOME is writable here.
 for (const dir of ['.ssh', '.azure', '.pi/agent', '.cache/huggingface', '.config/glab-cli', '.context']) mkdirSync(join(home, dir), { recursive: true });
-// Build a local package as the user, then query it as the sandboxed agent.
-const context = join(root, 'node_modules/.bin/context'), docs = join(fixture, 'docs');
-mkdirSync(docs);
-writeFileSync(join(docs, 'notes.md'), '# Pion\n\nIndigo is the offline lookup marker.\n');
-execFileSync(process.execPath, [context, 'add', docs, '--name', 'test/docs', '--pkg-version', '1'], { stdio: 'pipe' });
+const legacyDocs = join(home, '.context/notes.db');
+writeFileSync(legacyDocs, 'KEEP');
 writeFileSync(join(home, '.ssh/authorized_keys'), 'ORIGINAL_KEYS');
 const privateFiles = ['.azure/token', '.pi/agent/auth.json', '.context/auth.json', '.zsh_history', '.cache/huggingface/token', '.config/glab-cli/config.yml', '.pgpass'];
 for (const path of privateFiles) writeFileSync(join(home, path), 'PION_PRIVATE_VALUE');
@@ -83,8 +79,8 @@ try {
   const safe = text(await bash('git config --get-all safe.directory')).trim().split('\n');
   assert.ok(safe.includes(cwd), `missing project in Git config: ${safe}`);
   assert.ok(!safe.includes('/host-only-fixture'));
-  assert.match(text(await bash(`${shellQuote(context)} query test/docs@1 Indigo`)), /offline lookup marker/);
-  assert.equal(await blocked('read', { path: join(home, '.context/packages/test__docs@1.db') }), false);
+  assert.notEqual((await runSandboxed(`printf unsafe > ${shellQuote(legacyDocs)}`, cwd, { onData() {} })).exitCode, 0);
+  assert.equal(readFileSync(legacyDocs, 'utf8'), 'KEEP');
   // Inspect DURING a command: cleanup afterward cannot fix model-visible noise.
   const generic = ['.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.profile', '.ripgreprc', '.mcp.json'];
   const listing = text(await bash('ls -a; find .pi -maxdepth 1 -type f'));

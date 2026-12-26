@@ -59,12 +59,12 @@ test('pi uses Pion’s exact minimatch pin for model selection', () => {
 });
 
 // The repository's own version table is read by users deciding what Pion runs,
-// and it went stale on the previous bump. This sees the three rows whose
+// and it went stale on the previous bump. This sees the rows whose
 // versions come straight from package.json.
 test("the reference's pin table names the versions package.json installs", () => {
   const table = readFileSync(join(PKG_ROOT, 'docs/reference.md'), 'utf8');
   for (const [name, dep] of [['pi-coding-agent', '@earendil-works/pi-coding-agent'],
-    ['sandbox-runtime', '@anthropic-ai/sandbox-runtime'], ['neuledge/context', '@neuledge/context']]) {
+    ['sandbox-runtime', '@anthropic-ai/sandbox-runtime']]) {
     const row = table.split('\n').find(line => line.startsWith('|') && line.includes(name));
     assert.ok(row, `no table row for ${name}`);
     assert.ok(row.includes(`| ${pkg.dependencies[dep]} `) || row.includes(`| ${pkg.dependencies[dep]}  `),
@@ -105,16 +105,6 @@ test('the sandbox pin and its scoped Zod override still use the v3 schema API', 
   assert.equal(SandboxRuntimeConfigSchema.safeParse({ network: { ...network, allowLocalPorts: [0] }, filesystem }).success, false);
 });
 
-// Reads the lock file only. That the docs tool still converts pages the same
-// way was checked by hand, on 40 HTML files.
-test('the domutils override still fits the locked htmlparser2 and leaves no older copy', () => {
-  const { packages } = JSON.parse(readFileSync(join(PKG_ROOT, 'package-lock.json'), 'utf8'));
-  const parser = packages['node_modules/htmlparser2'];
-  assert.match(parser.dependencies.domutils, /^\^3\./, 'htmlparser2 asks for another domutils: review the override, and remove it if that one is fixed');
-  const copies = Object.keys(packages).filter(path => path.endsWith('node_modules/domutils')).map(path => packages[path].version);
-  assert.deepEqual(copies, [pkg.overrides[`htmlparser2@${parser.version}`]?.domutils]);
-});
-
 // session_start handlers run in this order: the mode must be settled before
 // the sandbox reads it, and the sandbox comes last.
 test('the security extensions are all loaded, the mode before the sandbox and the sandbox last', () => {
@@ -152,12 +142,11 @@ test('the file tools get their operations from the sandbox, in one place', () =>
 
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others
 // start something the agent does not choose: pi itself (launcher), ripgrep
-// with fixed arguments (secret-files), the docs tool for a command the user
-// typed (context.ts, install-docs), and `ip route` when install.sh runs in a
+// with fixed arguments (secret-files), and `ip route` when install.sh runs in a
 // container (prepare-config). A new name here needs that question answered:
 // can the agent decide what runs?
 test('only the known places start a process', () => {
-  assert.deepEqual(using(/node:child_process/), ['bin/install-docs.mjs', 'bin/prepare-config.mjs', 'extensions/context.ts',
+  assert.deepEqual(using(/node:child_process/), ['bin/prepare-config.mjs',
     'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
 });
 
