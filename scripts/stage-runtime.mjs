@@ -21,6 +21,16 @@ function collect(dir) {
 }
 collect('');
 
+// Never write through a link, including a hard link outside the stage.
+/** @param {string} name @param {string} source */
+function replaceEntry(name, source) {
+  if (!files.has(name)) throw new Error(`Missing regular entry point: ${name}`);
+  const file = join(modules, name);
+  const mode = lstatSync(file).mode & 0o777;
+  unlinkSync(file);
+  writeFileSync(file, source, { flag: 'wx', mode });
+}
+
 const pi = '@earendil-works/pi-coding-agent';
 const dist = pi + '/dist';
 const bundle = dist + '/bundle';
@@ -41,13 +51,24 @@ if (chunks.length) {
     throw new Error('Review the pinned Pi entry points before trimming the bundle.');
   }
   for (const [from, to] of entries) {
-    const file = join(modules, bundle, from);
     const statement = from === 'index.js' ? 'export * from' : 'import';
-    const mode = lstatSync(file).mode & 0o777;
-    unlinkSync(file);
-    writeFileSync(file, `#!/usr/bin/env node\n// Pion uses Pi's modular distribution.\n${statement} '../${to}';\n`, { flag: 'wx', mode });
+    replaceEntry(bundle + '/' + from, `#!/usr/bin/env node\n// Pion uses Pi's modular distribution.\n${statement} '../${to}';\n`);
   }
   for (const file of chunks) unlinkSync(join(modules, file));
+}
+
+// Pion always runs in Node. Keep both Node formats, ./web and the explicit
+// subpaths intact. The SDK's generic fallbacks expose the same names.
+const google = '@google/genai';
+if (files.has(google + '/package.json')) {
+  const sdk = JSON.parse(readFileSync(join(modules, google, 'package.json'), 'utf8'));
+  const entry = sdk.exports?.['.'], dir = google + '/dist/';
+  if (sdk.version === '3.6.1' && entry?.node?.import === './dist/node/index.mjs' && entry.node.require === './dist/node/index.cjs' &&
+      ['index.mjs', 'index.cjs', 'node/index.mjs', 'node/index.cjs'].every(name => files.has(dir + name))) {
+    const notice = '// Copyright 2025 Google LLC, Apache-2.0. Pion forwards this fallback to the Node build.\n';
+    replaceEntry(dir + 'index.mjs', notice + "export * from './node/index.mjs';\n");
+    replaceEntry(dir + 'index.cjs', notice + "module.exports = require('./node/index.cjs');\n");
+  }
 }
 
 // Pi's quickstart and usage guide still use interactive-mode.png.
@@ -55,7 +76,15 @@ const omit = new Set([
   ...['exy', 'tree-view', 'doom-extension'].map(image => `${pi}/docs/images/${image}.png`),
   ...['arm64', 'x64'].map(arch => `@anthropic-ai/sandbox-runtime/vendor/srt-win/${arch}/srt-win.exe`),
   'node-forge/dist/forge.min.js', 'node-forge/dist/forge.all.min.js', // browser builds
+  'openai/CHANGELOG.md', '@anthropic-ai/sdk/CHANGELOG.md', // Pi uses its own changelog
 ]);
+// protobufjs uses src/ for all three Node entry points. dist/ is for script tags.
+if (['index.js', 'light.js', 'minimal.js', 'src/index.js', 'src/index-light.js', 'src/index-minimal.js']
+    .every(name => files.has('protobufjs/' + name))) {
+  for (const dir of ['', 'light/', 'minimal/']) {
+    for (const file of ['protobuf.js', 'protobuf.min.js']) omit.add('protobufjs/dist/' + dir + file);
+  }
+}
 const compiledRoots = new Map([
   ['openai', ''], ['@anthropic-ai/sdk', ''], ['lovely-mermaid', 'dist/'],
   ['lru-cache', 'dist/esm/'], ['minimatch', 'dist/esm/'],

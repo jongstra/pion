@@ -2,7 +2,8 @@
 // links and Pi's public RPC export still resolve to. No account or model.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
 
@@ -18,7 +19,7 @@ for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) 
 const lock = JSON.parse(readFileSync(join(root, 'node_modules/.package-lock.json'), 'utf8'));
 const packages = Object.keys(lock.packages).length;
 console.log(`Pion installation weighs ${(bytes / 2 ** 20).toFixed(2)} MiB (${bytes} bytes, ${files} files, ${packages} packages).`);
-assert.ok(bytes <= 56 * 2 ** 20, 'Review runtime growth beyond 56 MiB');
+assert.ok(bytes <= 52 * 2 ** 20, 'Review runtime growth beyond 52 MiB');
 assert.ok(packages <= 130, 'Review the installed dependency tree beyond 130 packages');
 
 const pi = join(root, PI_PACKAGE);
@@ -38,3 +39,21 @@ assert.deepEqual(Object.keys(alternate), Object.keys(api));
 assert.equal(alternate.ModelRuntime, api.ModelRuntime);
 assert.deepEqual(readdirSync(join(pi, 'dist/bundle/chunks')).filter(file => file.endsWith('.js')), []);
 console.log('Installed Pi CLI, RPC and modular API verified.');
+
+const installed = createRequire(join(root, 'package.json'));
+const sdk = join(root, 'node_modules/@google/genai/dist');
+const [generic, node, web] = await Promise.all(['index.mjs', 'node/index.mjs', 'web/index.mjs'].map(file => import(join(sdk, file))));
+const original = resolve(import.meta.dirname, '../node_modules/@google/genai/dist');
+assert.deepEqual(Object.keys(generic), Object.keys(await import(join(original, 'index.mjs'))));
+assert.deepEqual(Object.keys(installed(join(sdk, 'index.cjs'))).sort(), Object.keys(installed(join(original, 'index.cjs'))).sort());
+assert.deepEqual(Object.keys(generic), Object.keys(node));
+assert.equal(generic.GoogleGenAI, node.GoogleGenAI);
+assert.equal(typeof web.GoogleGenAI, 'function');
+assert.equal(installed(join(sdk, 'index.cjs')), installed('@google/genai'));
+for (const name of ['', 'light', 'minimal']) {
+  const protobuf = installed(name ? 'protobufjs/' + name : 'protobufjs');
+  const bytes = protobuf.Writer.create().uint32(42).finish();
+  assert.equal(protobuf.Reader.create(bytes).uint32(), 42);
+  assert.ok(!existsSync(join(root, 'node_modules/protobufjs/dist', name, 'protobuf.js')));
+}
+console.log('Installed Google SDK and protobuf entry points verified.');

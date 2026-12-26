@@ -465,10 +465,13 @@ exercise the resulting behavior, including which refusals Pion remembers.
   tests, images and platform assets. It only visits regular files in the new
   tree. Review the Pi version, CLI bootstrap, RPC and library entry points
   before changing pins. The installed entries delegate to the modular files.
-  Keep the original paths for npm and Pi's public exports.
+  Keep the original paths for npm and Pi's public exports. Check the
+  generic and Node exports of `@google/genai` when updating that SDK.
+  The installed generic fallbacks reuse its Node builds. The browser
+  bundles of protobufjs are omitted. Its Node entry points load `src/`.
   Run `node --import ./test/isolate-home.mjs test/installed-runtime.mjs "$HOME/.pion/dist"`
   to check the entry points and report the sum of regular file sizes and
-  the installed package count. CI requires review above 56 MiB or 130 packages.
+  the installed package count. CI requires review above 52 MiB or 130 packages.
   To test the installed runtime with the loopback model, run
   `PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs`.
   When changing pins, check the upstream licenses and notices, including

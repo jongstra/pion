@@ -33,6 +33,10 @@ resume hint to reopen the saved session through the Pion launcher.
 The installer redirects Pi's bundled entry points to its modular build.
 https://github.com/earendil-works/pi/tree/v1.11.0
 
+Pion redirects the generic @google/genai entry points to the SDK's
+corresponding Node builds. The package includes its Apache-2.0 license.
+https://github.com/googleapis/js-genai
+
 Pion modifies @anthropic-ai/sandbox-runtime during installation.
 lib/runtime-patches.mjs records the changes to path matching, built-in
 denials and macOS isolation. The package includes its Apache-2.0 license.

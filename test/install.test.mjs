@@ -108,6 +108,13 @@ mkdir -p node_modules/openai/src/sub node_modules/openai/sub node_modules/@anthr
 : > node_modules/openai/sub/foo.js
 : > node_modules/openai/src/foo.ts
 : > node_modules/openai/src/LICENSE
+: > node_modules/openai/CHANGELOG.md
+: > node_modules/@earendil-works/pi-coding-agent/CHANGELOG.md
+mkdir -p node_modules/protobufjs/dist node_modules/@google/genai/dist/node
+: > node_modules/protobufjs/dist/protobuf.js
+printf '{"version":"3.6.1","exports":{".":{"node":{"import":"./dist/node/index.mjs","require":"./dist/node/index.cjs"}}}}' > node_modules/@google/genai/package.json
+ln -s "$HOME/outside.d.ts" node_modules/@google/genai/dist/index.mjs
+touch node_modules/@google/genai/dist/index.cjs node_modules/@google/genai/dist/node/index.cjs node_modules/@google/genai/dist/node/index.mjs
 : > node_modules/@anthropic-ai/sdk/src/entry.cts
 : > node_modules/@anthropic-ai/sdk/entry.cjs
 ln -s "$HOME" node_modules/openai/src/external
@@ -133,6 +140,11 @@ ln -s "$HOME/outside.d.ts" link.d.ts
   assert.ok(!installed('lovely-mermaid/src/render.ts'));
   assert.ok(!installed('@earendil-works/pi-coding-agent/docs/images/exy.png'));
   assert.ok(!installed('node-forge/dist/forge.min.js'));
+  assert.ok(!installed('openai/CHANGELOG.md'));
+  assert.equal(readlinkSync(join(f.dist, 'node_modules/@google/genai/dist/index.mjs')), join(f.home, 'outside.d.ts'));
+  assert.equal(readFileSync(join(f.dist, 'node_modules/@google/genai/dist/index.cjs'), 'utf8'), '', 'leave both SDK files alone if one is linked');
+  assert.ok(installed('protobufjs/dist/protobuf.js'), 'keep bundles without the corresponding Node files');
+  assert.ok(installed('@earendil-works/pi-coding-agent/CHANGELOG.md'));
   for (const file of ['openai/sub/foo.js', 'openai/src/foo.ts', 'openai/src/LICENSE', 'openai/src/external/outside.d.ts', '@anthropic-ai/sdk/entry.cjs',
     'zod/src/v4/core/tests/LICENSE', 'zod/src/v4/core/other.ts', 'lovely-mermaid/dist/render.js', 'lovely-mermaid/src/linked.ts',
     '@earendil-works/pi-coding-agent/docs/images/interactive-mode.png', 'node-forge/dist/other.min.js']) {
