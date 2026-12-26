@@ -22,7 +22,7 @@ import { runSandboxed, shellQuote } from "../lib/sandbox-exec.mjs";
 import { authorizeFile } from "../lib/authorize.mjs";
 import { addException, removeException } from "../lib/exceptions.mjs";
 import { resolveToolPath } from "../lib/paths.mjs";
-import { editOperations, listInSandbox, readInSandbox, readOperations, writeInSandbox, writeOperations } from "../lib/sandbox-files.mjs";
+import { editOperations, listInSandbox, readInSandbox, readOperations, writeInSandbox } from "../lib/sandbox-files.mjs";
 import { inTempWriteFolder, tempOutsideWriteFolders } from "./home-fixture.mjs";
 
 // All credential probes use fake data, including on a real host. Never inspect
@@ -265,7 +265,11 @@ for (const f of [".netrc", ".pypirc"]) {
     const edit = tool === "edit" ? editOperations(repo, verdict.path) : undefined;
     const definition = /** @type {any} */ (tool === "read" ? createReadToolDefinition(repo, { operations: readOperations(repo, verdict.path) })
       : edit ? createEditToolDefinition(repo, { operations: edit })
-      : createWriteToolDefinition(repo, { operations: writeOperations(repo) }));
+      // Exercise the sandbox itself even if the second authorization
+      // check in the registered write tool would already refuse this.
+      : createWriteToolDefinition(repo, { operations: {
+        mkdir: async () => {}, writeFile: (path, content) => writeInSandbox(path, content, repo),
+      } }));
     try { return JSON.stringify(await definition.execute("drill", { path: verdict.path, ...params }, undefined, undefined, { cwd: repo })); }
     catch (error) { return `refused: ${error instanceof Error ? error.message : String(error)}`; }
     finally { await edit?.close(); }

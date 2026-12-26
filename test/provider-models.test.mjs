@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discoverModels, mergeModelLimits, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
+import { discoverModels, mergeModelLimits, modelEntry, nativeModelsUrl, parseModelList } from "../lib/provider-models.mjs";
 
 test("either listing can exclude an embedding or reranking model, unknown types remain usable", () => {
   const models = parseModelList({ data: [
@@ -8,8 +8,33 @@ test("either listing can exclude an embedding or reranking model, unknown types 
     { id: 'chat', type: 'llm' }, { id: 'custom', type: 'new-type' },
   ] });
   const native = parseModelList({ data: [{ id: 'native', type: 'embeddings' }, { id: 'vectors', type: 'llm' }] });
-  assert.deepEqual(mergeModelLimits(models, native), [{ id: 'chat' }, { id: 'custom' }]);
-  assert.deepEqual(mergeModelLimits(models, []), [{ id: 'native' }, { id: 'chat' }, { id: 'custom' }]);
+  assert.deepEqual(mergeModelLimits(models, native), [{ id: 'chat', vision: false }, { id: 'custom' }]);
+  assert.deepEqual(mergeModelLimits(models, []), [{ id: 'native' }, { id: 'chat', vision: false }, { id: 'custom' }]);
+});
+
+test("vision needs explicit image input metadata or an exact per-provider override", () => {
+  const endpoint = { id: "omlx", baseUrl: "http://localhost/v1" };
+  const data = [
+    { id: "a", model_type: "vlm" }, { id: "b", type: "vlm" }, { id: "c", capabilities: { vision: true } },
+    { id: "d", supports_vision: true }, { id: "e", input_modalities: ["text", "image"] },
+    { id: "f", architecture: { input_modalities: ["image"] } }, { id: "native" },
+    { id: "Vision-XL" }, { id: "org/picture", model_type: "llm" }, { id: "guess", supports_vision: "true" },
+    { id: "output", output_modalities: ["image"] }, { id: "malformed", input_modalities: ["image", 1] },
+    { id: "contradiction", model_type: "vlm", capabilities: { vision: false } },
+    { id: "primary", input_modalities: ["text"] }, { id: "secondary", model_type: "vlm" },
+    { id: "vectors", model_type: "embedding", supports_vision: true },
+  ];
+  const models = mergeModelLimits(parseModelList({ data }), parseModelList({ data: [
+    { id: "native", type: "vlm" }, { id: "not-listed", type: "vlm" },
+    { id: "primary", type: "vlm" }, { id: "secondary", type: "llm" },
+  ] }));
+  /** @param {import("../lib/endpoints.mjs").Vision} [vision] */
+  const enabled = vision => models.filter(m => modelEntry(m, { ...endpoint, vision }).input.includes("image")).map(m => m.id);
+  assert.deepEqual(enabled(), ["a", "b", "c", "d", "e", "f", "native"]);
+  assert.deepEqual(enabled("auto"), enabled());
+  assert.deepEqual(enabled("off"), []);
+  assert.deepEqual(enabled(["Vision-XL", "org/picture", "vectors", "not-listed"]), ["Vision-XL", "org/picture"]);
+  assert.deepEqual(enabled(["*", "vision-xl", "org/*"]), []);
 });
 
 test("parses OpenAI-style /v1/models response", () => {

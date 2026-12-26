@@ -6,7 +6,7 @@ skills, the security model, and developing Pion. New here? Start with the
 
 [Prerequisites](#install-the-prerequisites) · [Platform notes](#platform-notes) ·
 [Install details](#install-details) · [Local model](#set-up-a-local-model) ·
-[Session options](#session-options) · [Run limits](#run-limits) ·
+[Image input](#image-input) · [Session options](#session-options) · [Run limits](#run-limits) ·
 [Review changes](#review-changes) · [Troubleshooting](#troubleshooting) ·
 [Diagnostics](#diagnostics) · [Updating](#updating) ·
 [Configuration](#configuring-your-pion-install) · [Modes](#modes) ·
@@ -446,7 +446,10 @@ shell commands can remain.
 `edit` reads and saves each ordinary file in one sandbox. Before saving,
 it checks that the file still has the same identity and contents. If
 another editor changed or replaced it, read the current file and retry.
-These checks do not lock the file against other writers.
+`write` checks the file version approved before the save, including
+whether the file existed. This catches changes while a tool waits for
+Git or another save. Cancellation can interrupt a pending write. It
+cannot undo a completed rename. These checks do not lock the file.
 
 The folder must allow writes. A grant for just one file may prevent
 replacement. Pion refuses to break hard links. It preserves ordinary
@@ -487,7 +490,8 @@ are saved for this view.
 
 - **`pion doctor`** prints the configured default model, versions, configuration
   paths, dependencies and permissions. It contacts no endpoint.
-- **`/doctor`** shows the active model beside the saved default. When they
+- **`/doctor`** shows the active model, its [image input](#image-input)
+  setting and the saved default. When the models
   differ, it explains an automatic fallback or identifies a session choice
   such as `--model` or a manual switch. It also shows loaded tools, session
   exceptions, how many [subagents run at once](#run-more-or-fewer-at-once) and
@@ -498,7 +502,8 @@ are saved for this view.
 - Both flag invalid server addresses, malformed settings, an empty or
   invalid `enabledModels` list and a missing default provider. They show
   home protection, the file tools' sensitive-file rule and whether a local
-  port grant is active. The text summary skips empty grant lists.
+  port grant is active. Paths that cannot be resolved appear separately
+  in `unavailablePaths` in JSON. The saved grants stay unchanged.
 - Add `--json` to either for the full report with the rule lists. The fields
   `modelIssues`, `protectHome`, `guardMode` and `localPorts` contain these
   checks. Model configuration warnings leave the exit status unchanged.
@@ -734,6 +739,33 @@ reports:
 Leave `contextWindow` out when the server reports it: Pion asks again at every
 start, so a changed server setting (mlx-serve `--ctx-size`, for example)
 applies after a restart. Set it only when an endpoint omits or misreports it.
+
+### Image input
+
+Run `pion @screen.png "Review this layout"` or ask Pion to read an image
+in the project. The `images` column in `pion --list-models` shows which
+models accept images. Check **Image input** in `/doctor` for the active model.
+
+**Vision defaults to `auto`, including after an upgrade.** Pion uses the
+model list it already fetches at startup. It looks for `model_type` or
+`type` set to `vlm`, a true `capabilities.vision` or `supports_vision`, or
+`image` in `input_modalities` or `architecture.input_modalities`. It never
+guesses from the model name or sends a test image. Missing or conflicting
+information keeps the model text-only.
+
+To override detection, add one of these settings beside the provider's
+`baseUrl` in `~/.pion/agent/models.json` and restart Pion.
+
+- `"vision": "off"` disables image input for that server.
+- `"vision": ["org/model-id"]` enables it only for those exact, case-sensitive
+  model IDs. Use this when the server omits or misreports support. The
+  [approved model list](#default-model-and-curation-settingsjson) still applies.
+
+Images in a chat, including images read by workers, can reach your model
+outside the command sandbox. Switching to a vision model can include
+earlier images from the same chat. To block image input across providers,
+set `"images": { "blockImages": true }` in `~/.pion/agent/settings.json`.
+This setting does not restrict file access or erase saved chat history.
 
 ### Keys (`auth.json`)
 
@@ -1331,15 +1363,18 @@ Searching follows the same rules. `grep` and `find` skip secret and denied
 files, hidden and nested ones included, whatever globs the agent passes. `ls`
 leaves protected entries out. Search does not follow links to folders.
 In a Git repository, filename filters such as `*.js` and `src/**/*.js`
-still respect `.gitignore`. An explicit file path can select an ignored
-file if read permissions allow it.
+still respect `.gitignore`. Directory searches skip `.git` entries,
+including those in nested repositories and worktrees. An explicit path
+can select a Git directory or an ignored file if read permissions allow it.
 `grep` counts matches separately from context lines. Both searches stop
 once an extra result or the 50,000-byte output limit proves they must
 truncate. Narrow the search when the result says it was cut short.
 
 For ordinary text, `read` streams the file and keeps the selected lines.
 Pion still counts to the end and checks that the read completed. The
-100 MiB input limit applies even when asking for one line.
+100 MiB input limit applies even when asking for one line. Reads and edits
+reject named pipes and other special files. Reads time out after 30 seconds
+without progress.
 
 ### How commands run
 
@@ -1442,7 +1477,7 @@ under Apache-2.0. See the [attributions and upstream notice](../NOTICE).
   If the size or modification time changes, Pion warns again.
   What the model has seen and was told is taken from the
   conversation, so it holds after a restart or a resume, and ends where a
-  compaction summed it up. Creating new files is always allowed. This guards
+  compaction summed it up. A new file needs no earlier read. This guards
   against a mistake, not against a model that insists: what it then replaces
   is gone unless it is in git.
 - **Tool feedback.** After a successful edit, Pion tells the model the first
@@ -1539,10 +1574,11 @@ on.
 ### Limits and errors
 
 Each worker has the same [per-reply limit](#endpoints-modelsjson) as the
-main agent, reduced to fit its own remaining context. It can make up to
-50 model requests and 200 tool calls. When it is about to run out of requests,
-tool calls or context, Pion asks it to report what it has. The main agent then
-sees that the task stopped early and may be unfinished.
+main agent, reduced to fit its own remaining context. Each worker gets up
+to **50 turns and 200 tool calls**. Retries can add model requests to a turn.
+In print mode, [`--max-requests`](#run-limits) caps requests across the
+entire run. Near a turn, tool or context limit, Pion asks the worker to
+report what it has and tells the main agent that the task may be unfinished.
 
 The parent receives up to 16,000 characters of each report and 48,000 per
 call. The reports get shorter if they would fill more than half the room left

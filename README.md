@@ -10,7 +10,8 @@ Agent commands run in an **OS sandbox** on macOS, Linux and WSL, with
 </video>
 
 Pion sends prompts and tool results to your configured model outside the
-command sandbox, even in closed mode. Choose a model you trust with your code.
+command sandbox, even in closed mode. This can include images you attach
+or Pion reads. Choose a model you trust with your files.
 
 [Quick start](#quick-start) · [Workflows](#example-workflows) · [How it works](#how-it-works) ·
 [Subagents](#delegate-a-task) · [Troubleshooting](docs/reference.md#troubleshooting) ·
@@ -58,6 +59,11 @@ Try *“Fix the failing checkout test, then run it again.”* Use
 [`/changes`](docs/reference.md#review-changes) to see which files Pion
 edited and what else changed. In a Git project, `/changes src/checkout.ts`
 compares that file with `HEAD`, including any earlier edits.
+
+For screenshots, try `pion @screen.png "Review this layout"`.
+[Vision](docs/reference.md#image-input) defaults to `auto`, including on
+upgrade. Pion enables image input when the server reports support. Check
+`/doctor` or set `"vision": "off"` for the provider in `models.json`.
 
 Use `/model` to switch models. **Enter** selects one for this chat and
 **Ctrl+S** saves a default. To [use just one server](docs/reference.md#session-options),

@@ -142,8 +142,8 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   The token estimate sums pi's text estimate for that JSON across requests.
   Elapsed time includes startup and tools. These numbers tell you how much
   Pion sends for this script. Model quality and inference speed need a live test.
-- `npm run --silent bench:tasks` grades [five coding tasks](../test/task-cases.mjs)
-  in separate temporary projects. It uses scripted replies by default.
+- `npm run --silent bench:tasks` grades [six scripted tasks](../test/task-cases.mjs)
+  in separate temporary projects.
   See [Comparing coding runs](#comparing-coding-runs) for the live option.
 - `sh install.sh` deploys the checkout to `~/.pion/dist`. Check
   `~/.pion/dist/BUILD_INFO` for the installed version and commit. A
@@ -164,9 +164,15 @@ in a public template. The scripted port task first attempts a private
 key read under `--strict-secrets`. The fixture rejects requests containing
 that file's marker and counts any contact with the unselected provider.
 The grader checks the requested answer and exact file contents, including
-untouched files. It never executes
-generated code. An incomplete reply or a failed check makes the command
+untouched files. It never executes generated code.
+An incomplete reply or a failed check makes the command
 exit with a nonzero status.
+
+The sixth task runs only with scripted replies. It repeats the rename in a
+temporary Git repository with an earlier change and a saved session. The
+grader checks for one starting snapshot with the earlier change and both
+edit records in order. The temporary session is deleted with the project.
+Live runs keep the original five tasks.
 
 The scripted run checks the launcher, tools, recovery and grading. Its
 replies and token counts are synthetic. To compare model behavior, choose
@@ -192,7 +198,8 @@ and elapsed time including startup. Missing usage gives `null` for tokens.
 write attempt. Some repeats are intentional. `failedTools` counts error
 results and `repairs` counts follow-ups after a tool call arrived as text.
 `firstInputBytes` counts messages and tool schemas on the first request,
-and `firstRequestMs` includes the fixture setup and launch. The benchmark
+and `firstRequestMs` includes server setup and launch, after the temporary
+project is ready. The benchmark
 sets `PI_TIMING=1` and reads two numbers from stderr. `launcherMs` measures
 the launcher process up to spawning Pi. `childImportsMs` measures the Pi
 process up to the first line of Pion's preload, after its static imports
@@ -202,7 +209,10 @@ import can move the same cost to a later step.
 
 In scripted runs `toolTurnMs` sums the intervals from a batch of tool calls to the
 next request, including the round trip through Pi. It is `null` on live
-runs. Compare repeated runs of the same tasks on the same host.
+runs. For the Git task, `firstEditMs` includes the starting snapshot and
+`nextEditMs` measures the next edit in a separate turn. `searchBytes` counts
+UTF-8 text returned by `find` and `grep` once per tool result. Compare
+repeated runs of the same tasks on the same host.
 
 ### Test isolation
 
@@ -888,9 +898,10 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   sandbox with a temporary Git directory so status cannot use repository
   filters or a filesystem monitor. Keep the index read-only. Use a single
   literal pathspec for a named diff, independent of the summary limit.
-  Share resolved deny roots within one synchronous listing and recheck
-  access after each await. Session entries are metadata, never commands
-  or a source of file permissions.
+  Share resolved deny and write roots within one synchronous listing.
+  Check every path and discard those roots after each await. Only a
+  complete status can show a clean tree. Session entries are metadata,
+  never commands or a source of file permissions.
 - **The launcher runs pi's modular entry** (`dist/cli.js`), never `.bin/pi`.
   Upstream's `.bin/pi` is the bundled CLI (`dist/bundle/cli.js`) with its
   own private ModelRuntime. The preload cannot patch that copy, and an
@@ -949,6 +960,12 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
 
 ### Model requests and sandbox startup
 
+- **Image input.** Use explicit capabilities from existing model listings.
+  Keep unknown or conflicting metadata text-only unless the user lists
+  exact model IDs. The main agent and workers must both honor
+  `images.blockImages`. Run `node test/launcher-acceptance.mjs --vision`
+  to check the HTTP bodies for attachments and tool reads using a
+  disposable server and image.
 - Per-provider `lmStudioMetadata: false` suppresses the optional LM Studio
   request during model discovery, including in setup. It takes precedence
   over `PION_LMS_PROVIDER`. Keep setup's separate unauthenticated server
@@ -1009,7 +1026,8 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   `--glob` rules override Git ignores. Narrow the walk with file types
   and check path patterns on NUL-delimited names before counting results.
   Required exclusions follow user filters and match literal punctuation
-  as well as nested secrets.
+  as well as nested secrets. Prune `.git` entries during ordinary walks.
+  Keep explicit permitted roots and repository protection scans working.
   Count matches separately from context lines using ripgrep's NUL filename
   separator. Stop once output is known to exceed the limit. Only that internal
   stop is a success. Report file-access errors as incomplete results, propagate
@@ -1091,6 +1109,8 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
     verify the random end marker even for a request for one line.
     `waitForChildProcess` may give up on a slow pipe. Images, unusual ranges
     and edits need all the bytes. A cut-off edit would cut the file.
+    Refuse special files inside the sandbox. Bound idle time as well,
+    since the path can change after the type check.
   - Each ordinary edit keeps one sandbox open while Pi matches the text
     and computes the diff. Keep the original open on descriptor 3. Start
     the writer only on a match, after rechecking edit access. A sandbox
@@ -1151,22 +1171,18 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
   wraps at them, and the next screen line could then read like the question.
   `grant` refuses what `cannotBeShown`, and hosts that are not `isHostSyntax`:
   a command chooses the host it asks the proxy for.
-- **The write guard reads on the host** (`readRealFile`), outside the sandbox: a
-  regular file only, of exactly the size the model supplied or saw, never
-  waiting and never following a link. What the model has seen it reads from
-  the conversation at the moment of the write (`writeHistory`, on
-  `buildSessionProjection`): the full reads, the model's own writes, and
-  those with its own edits made to them the way pi's edit tool makes them
-  (exact text only; a loose match means reading the file again). It keeps
-  nothing in memory. Before, a map was filled by events and emptied at every
-  session start, so after a reinstall and `--resume` a write to a file the
-  model had written itself was refused, and so was a write after an edit.
-  The path is not resolved a second time: `guard.ts` hands over where the file
-  really is, a path that is not its own real path is refused, and the file is
-  only opened at that path with no link followed (`readRealFile`,
-  `statRealFile`). A command that keeps running could otherwise put a link on
-  the way, and the guard would compare, or tell the size and time of, a file
-  that was never checked.
+- **The write guard reads on the host.** `inspectWriteTarget` opens the
+  approved real path without following links or waiting on pipes. It
+  reads a regular file once and only if its size matches content the
+  model has seen. `writeHistory` reconstructs that content from full
+  reads, writes and exact edits in the current conversation, including
+  after a resume. A loose match requires another read.
+  Keep the approved path and file version (including absence) in
+  `approvedWrites`, keyed by the validated arguments Pi passes from
+  `tool_call` to `execute`. Calls can reuse an ID. Consume each approval
+  once, recheck access after queuing, and pass the version and cancellation
+  signal to the writer. Compare the version before staging and check
+  again before rename. Template creation needs an exclusive open.
   Nothing has to be forgotten when a file changes: the write is allowed at
   once only when the file is, byte for byte, one of the contents the model has
   seen. Otherwise it is refused once (`toldOf`): the refusal begins with the

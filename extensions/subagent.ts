@@ -27,7 +27,11 @@ function modelRequests(pi: ExtensionAPI, ctx: ExtensionToolContext, model: NonNu
       signal?.throwIfAborted();
       requireSandbox();
       const started = slots.running;
-      const reply = await ctx.modelRegistry.streamSimple(model, { messages }, {
+      // Workers bypass Pi's main conversation filter. Respect the same image
+      // block here, even if it changed after the worker read an image.
+      const requestModel = model.input?.includes('image') && pi.getSettings().images?.blockImages
+        ? { ...model, input: ['text' as const] } : model;
+      const reply = await ctx.modelRegistry.streamSimple(requestModel, { messages }, {
         ...options, signal, reasoning: ctx.thinkingLevel === 'off' ? undefined : ctx.thinkingLevel,
       }).result();
       pi.appendUsage({ kind: 'subagent', provider: reply.provider, model: reply.model, usage: reply.usage });

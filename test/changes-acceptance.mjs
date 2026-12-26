@@ -91,7 +91,11 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   put('large', 'x'.repeat(128 * 1024 + 1));
   for (const path of ['large', 'binary']) assert.match(await show(path), /^Cannot show this comparison/);
   for (let i = 0; i < 251; i++) put('extra' + i, '');
-  assert.match(await show(), /Git status unavailable.*Pion wrote or edited/s);
+  assert.match(await show(), /Git summary too large.*Pion wrote or edited.*\/changes <path>/s);
+  id = 'no-tool-history';
+  const overflow = await show();
+  assert.match(overflow, /Git summary too large.*\/changes <path>/s);
+  assert.doesNotMatch(overflow, /No file changes to show|extra250/);
   assert.match(await show(odd), /-initial\n\+earlier\n\+updated/);
   assert.match(await show('old'), /-old/);
   assert.match(await show('both'), /-base\n\+staged\n\+unstaged/);

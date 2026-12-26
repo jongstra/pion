@@ -134,7 +134,7 @@ export async function runWorker(batch: Batch, task: string, update: (turn: numbe
   for (let turn = 1; turn <= maxTurns; turn++) {
     update(turn);
     if (!stopped && ran) {
-      if (turn === maxTurns) wrapUp('your request limit', '');
+      if (turn === maxTurns) wrapUp('your turn limit', '');
       else if (!remaining) wrapUp('your tool call limit', '');
       else if (readBudget(estimateContextTokens(messages).tokens, contextWindow, reportTokens) < minRoom) wrapUp('the end of your context window', '');
     }
@@ -142,5 +142,5 @@ export async function runWorker(batch: Batch, task: string, update: (turn: numbe
     const report = await accept(reply);
     if (report) return report;
   }
-  return { error: 'Worker reached its request limit without a report.' };
+  return { error: 'Worker reached its turn limit without a report.' };
 }

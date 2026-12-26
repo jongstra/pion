@@ -1,12 +1,12 @@
 // @ts-nocheck -- real extension commands with a fake sandbox and session.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
 const { cwd, docs, ctx, run, loaded, extension, skip } = await commandFixture('closed');
-const { changeSummary, filePair } = await import('../lib/changes.mjs');
+const { baseline, changeSummary, filePair, gitStatus } = await import('../lib/changes.mjs');
 const { sandboxManager } = await import('../lib/sandbox-state.mjs');
 
 test('named comparisons overlap the reads and join both sandboxes on either failure', async t => {
@@ -76,8 +76,27 @@ test('older sessions cannot silently start a new baseline partway through work',
     const result = await handler({ toolName: 'edit', input: { path: 'example' } }, ctx);
     assert.ok(!result?.block, result?.reason);
   }
-  assert.match(await run('changes'), /No file changes to show/);
+  const summary = await run('changes');
+  assert.match(summary, /Git status unavailable/);
+  assert.doesNotMatch(summary, /No file changes to show/);
   assert.ok(!recorded, 'no new snapshot in an old session');
+});
+
+test('excessive Git output never becomes a partial baseline', async t => {
+  const dir = join(cwd, 'big');
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  t.mock.method(sandboxManager, 'wrapWithSandboxArgv', async () => ({
+    argv: ['/bin/bash', '-c', 'head -c 131073 /dev/zero'], env: {},
+  }));
+  assert.equal(await gitStatus(dir), 'too-large');
+  assert.equal(await baseline(dir), undefined);
+});
+
+test('only a complete empty Git result can claim a clean tree', () => {
+  const show = status => changeSummary(cwd, new Set(), undefined, status, () => true);
+  assert.match(show({ head: '', files: new Map() }), /No file changes to show/);
+  for (const status of [undefined, 'too-large']) assert.doesNotMatch(show(status), /No file changes to show/);
+  assert.match(show('too-large'), /250 paths or 128 KiB.*\/changes <path>/s);
 });
 
 test('summaries separate recorded files from current status and abandon stale baselines', () => {

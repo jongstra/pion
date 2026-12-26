@@ -1,6 +1,7 @@
 // @ts-nocheck -- real pinned extension API on an isolated fixture.
 // Real registered-tool acceptance tests. Fake home and credentials only.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,6 +173,29 @@ try {
   }
   assert.equal(readFileSync(join(cwd, literal), 'utf8'), 'second');
   assert.equal(readFileSync(plain, 'utf8'), 'unchanged');
+  const competing = { path: 'created-by-editor', content: 'overwrite' };
+  assert.equal(await blocked('write', competing), false);
+  writeFileSync(competing.path, 'newer');
+  await assert.rejects(tool('write').execute('acceptance', competing, undefined, undefined, ctx), /changed before write/);
+  assert.equal(readFileSync(competing.path, 'utf8'), 'newer');
+  const cancelled = { path: 'cancelled-write', content: 'discard' };
+  assert.equal(await blocked('write', cancelled), false);
+  const stop = new AbortController();
+  const wrap = sandboxManager.wrapWithSandboxArgv;
+  sandboxManager.wrapWithSandboxArgv = async (...args) => {
+    const wrapped = await wrap.apply(sandboxManager, args);
+    stop.abort();
+    return wrapped;
+  };
+  try {
+    await assert.rejects(tool('write').execute('acceptance', cancelled, stop.signal, undefined, ctx), /abort/i);
+  } finally { sandboxManager.wrapWithSandboxArgv = wrap; }
+  assert.equal(existsSync(cancelled.path), false);
+  const pipe = { path: 'unconnected.pipe' };
+  execFileSync('mkfifo', [pipe.path]);
+  assert.equal(await blocked('read', pipe), false);
+  await assert.rejects(tool('read').execute('acceptance', pipe, AbortSignal.timeout(5000), undefined, ctx), /Only regular files/);
+  rmSync(pipe.path);
   // Use the real wrapper for a conflict, an abandoned match and a change to
   // the sandbox rules while the original descriptor is still open.
   const pending = { path: literal, edits: [{ oldText: 'missing', newText: 'ignored' }] };

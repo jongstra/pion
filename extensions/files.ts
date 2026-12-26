@@ -5,6 +5,7 @@ import { editOperations, readOperations, writeOperations } from '../lib/sandbox-
 import { agentDirectory } from '../lib/paths.mjs';
 import { readJson } from '../lib/settings.mjs';
 import { visible } from '../lib/display.mjs';
+import { approvedWrites } from '../lib/write-guard.mjs';
 import { requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 
 // Pi already rejected this edit. Add locations from its sandboxed snapshot only.
@@ -81,7 +82,11 @@ export default function (pi: ExtensionAPI) {
     description: 'Create or replace a whole file, creating parent directories as needed.',
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
-      return createWriteToolDefinition(ctx.cwd, { operations: writeOperations(ctx.cwd) }).execute(id, params, signal, update, ctx);
+      const expected = approvedWrites.get(params);
+      approvedWrites.delete(params);
+      if (!expected || expected.path !== params.path) throw new Error('Write approval missing or path changed. Retry the tool call.');
+      return createWriteToolDefinition(ctx.cwd, { operations: writeOperations(ctx.cwd, signal, expected) })
+        .execute(id, params, signal, update, ctx);
     },
   });
 }

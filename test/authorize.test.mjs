@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 process.env.PI_CODING_AGENT_DIR = tempFolder("pion-agent-");
 const { authorizeFile } = await import("../lib/authorize.mjs");
+const { reviewAccess } = await import("../lib/permission-overview.mjs");
 const { effectivePolicy } = await import("../lib/policy.mjs");
 
 const cwd = realpathSync(tempFolder("pion-authz-"));
@@ -18,6 +19,23 @@ const session = () => ({ domains: [], readPaths: [], writePaths: [], secretPaths
 const decide = (tool, path, allowances = session(), guardMode = "prompt") =>
   /** @type {{verdict: string, path?: string, reason?: string, key?: string, kind?: string}} */ (
     authorizeFile(tool, path, cwd, { ...effectivePolicy(cwd), guardMode }, allowances));
+
+test("a synchronous review resolves grants once and still checks each path", () => {
+  const base = session();
+  let calls = 0;
+  const grants = { ...base, get writePaths() { calls++; return base.writePaths; } };
+  const check = reviewAccess(cwd, grants);
+  assert.equal(check(join(cwd, ".env")), false);
+  assert.equal(calls, 0);
+  for (let i = 0; i < 250; i++) assert.ok(check(join(cwd, "f" + i)));
+  const link = join(cwd, "alias");
+  symlinkSync(join(cwd, ".env"), link);
+  assert.equal(check(link), false);
+  assert.equal(check(join(cwd, ".env.local")), false);
+  assert.equal(calls, 1);
+  assert.ok(reviewAccess(cwd, grants)(join(cwd, "f0")));
+  assert.equal(calls, 2);
+});
 
 test("ordinary project files are allowed and come back as the checked path", () => {
   const result = decide("read", "src/../src/app.ts");

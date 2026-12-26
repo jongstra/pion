@@ -2,7 +2,8 @@
 // models and their live context limits from <baseUrl>/models automatically.
 // Omit contextWindow to follow server-side changes after restarting Pion. API
 // keys live in auth.json under the same provider ids. Add/rename/remove
-// providers freely.
+// providers freely. Vision defaults to "auto" when the server reports image
+// input. Set "vision": "off" or list exact model IDs, e.g. "vision": ["my-vlm"].
 {
   "providers": {
     "unsloth": { "baseUrl": "http://localhost:8888/v1" }

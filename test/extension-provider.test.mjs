@@ -132,15 +132,16 @@ test("provider registers discovered models, fallback windows and explicit limits
       { id: "small-output", max_output_tokens: 8192 },
       { id: "large-output", max_completion_tokens: 500000 },
     ] }));
-    else if (url === "/api/v0/models") res.end(JSON.stringify({ data: [{ id: "large-output", loaded_context_length: 65536 }] }));
-    else if (url === "/bare/v1/models" || url === "/known/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
+    else if (url === "/api/v0/models") res.end(JSON.stringify({ data: [{ id: "large-output", type: "vlm", loaded_context_length: 65536 }] }));
+    else if (url === "/bare/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model" }] }));
+    else if (url === "/known/v1/models") res.end(JSON.stringify({ data: [{ id: "nameless/model", model_type: "vlm" }] }));
     else { res.writeHead(404); res.end("{}"); } // No optional LM Studio metadata.
   });
   const baseUrl = base + "/v1";
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
     stub: { baseUrl }, capped: { baseUrl, maxTokens: 100000 }, bare: { baseUrl: base + "/bare/v1" },
     custom: { baseUrl, lmStudioMetadata: false },
-    omlx: { baseUrl: base + "/known/v1" }, unsloth: { baseUrl: base + "/known/v1" },
+    omlx: { baseUrl: base + "/known/v1" }, unsloth: { baseUrl: base + "/known/v1", vision: "off" },
   } }));
   writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ stub: { type: "api_key", key: "k" } }));
   const fresh = await discoverAndLoadExtensions([PKG_ROOT], cwd, agentDir);
@@ -163,7 +164,11 @@ test("provider registers discovered models, fallback windows and explicit limits
   assert.equal(model("capped", "test/model-a")?.maxTokens, 100000);
   assert.equal(model("bare", "nameless/model")?.contextWindow, DEFAULT_CONTEXT_WINDOW);
   assert.deepEqual(requests.filter(url => url.startsWith("/known/")), ["/known/v1/models", "/known/v1/models"]);
-  assert.ok(model("omlx", "nameless/model"));
+  assert.deepEqual(model("omlx", "nameless/model").input, ["text", "image"]);
+  assert.deepEqual(model("unsloth", "nameless/model").input, ["text"]);
+  assert.deepEqual(model("bare", "nameless/model").input, ["text"]);
+  assert.deepEqual(model("stub", "large-output").input, ["text", "image"]);
+  assert.deepEqual(model("custom", "large-output").input, ["text"]);
   assert.deepEqual(model("unsloth", "nameless/model").samplingParams, { enable_tools: false });
 });
 

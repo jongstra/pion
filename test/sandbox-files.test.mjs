@@ -1,6 +1,7 @@
 // The file operations behind read, write and edit, with the sandbox wrapper
 // replaced by a plain shell. What the real sandbox refuses: test/adversarial.mjs.
 import { test, after } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ process.env.PI_CODING_AGENT_DIR = agent;
 const { sandboxManager, sandboxState } = await import('../lib/sandbox-state.mjs');
 const { readInSandbox, readOperations, writeInSandbox, editOperations, prepareGrantedTarget, writeTemplate } = await import('../lib/sandbox-files.mjs');
 const { default: files } = await import('../extensions/files.ts');
+const { default: guardWrites } = await import('../extensions/write-guard.ts');
 const { searchResults } = await import('../lib/search.mjs');
 const { default: searchTools } = await import('../extensions/search.ts');
 const original = { wrapWithSandboxArgv: sandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: sandboxManager.cleanupAfterCommand };
@@ -30,6 +32,23 @@ sandboxState.ready = true;
 const tools = {};
 for (const extension of [files, searchTools]) extension(/** @type {any} */ ({ on() {}, registerTool: (/** @type {any} */ tool) => { tools[tool.name] = tool; } }));
 const run = (/** @type {string} */ name, /** @type {object} */ params) => tools[name].execute('id', params, undefined, undefined, { cwd });
+
+/** Drive the real approval hook with the same validated input Pi gives the tool.
+ * @param {string} path @param {string} [known] */
+async function approve(path, known) {
+  const input = { path, content: 'replacement' };
+  const messages = known === undefined ? [] : [
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'read', name: 'read', arguments: { path } }] },
+    { role: 'toolResult', toolCallId: 'read', content: [{ type: 'text', text: known }] },
+  ];
+  /** @type {Record<string, any>} */
+  const handlers = {};
+  guardWrites(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers[name] = fn; } }));
+  const decision = await handlers.tool_call({ toolName: 'write', toolCallId: 'id', input },
+    { cwd, sessionManager: { buildSessionProjection: () => ({ messages }) } });
+  assert.ok(!decision?.block, decision?.reason);
+  return input;
+}
 
 test('ambiguous edits report only match lines from the existing sandbox read', async () => {
   const path = join(cwd, 'duplicate.ts');
@@ -70,7 +89,9 @@ test('a missing approved path never redirects a read or edit to another spelling
 test('read, edit and write do their file work in the sandbox, and not at all without it', async () => {
   const path = join(cwd, 'deep', 'er', 'a.txt');
   commands = [];
-  await run('write', { path, content: 'one\ntwo\n' });
+  const input = await approve(path);
+  input.content = 'one\ntwo\n';
+  await run('write', input);
   assert.equal(readFileSync(path, 'utf8'), 'one\ntwo\n');
   const read = await run('read', { path });
   assert.match(read.content[0].text, /one\ntwo/);
@@ -84,6 +105,95 @@ test('read, edit and write do their file work in the sandbox, and not at all wit
     }
   } finally { sandboxState.ready = true; }
   assert.equal(readFileSync(path, 'utf8'), 'one\nthree\n');
+});
+
+test('a write uses its own approval once, even for overlapping calls with the same ID', async () => {
+  const path = join(cwd, 'concurrent-write');
+  const first = await approve(path), second = await approve(path);
+  await assert.rejects(run('write', { ...first }), /approval missing/);
+  await run('write', first);
+  await assert.rejects(run('write', second), /changed before write/);
+  await assert.rejects(run('write', first), /approval missing/);
+  const changed = await approve(path, first.content);
+  changed.path = path + '.other';
+  await assert.rejects(run('write', changed), /path changed/);
+  assert.ok(!existsSync(changed.path));
+});
+
+test('an intervening save, creation or removal survives whole-file writes, including templates', async () => {
+  for (const name of ['file.txt', '.env.example']) {
+    const dir = join(cwd, 'racing-' + name);
+    mkdirSync(dir);
+    const path = join(dir, name);
+    const missing = await approve(path);
+    writeFileSync(path, 'editor');
+    await assert.rejects(run('write', missing), /changed before write\. Read it again\./);
+    assert.equal(readFileSync(path, 'utf8'), 'editor');
+    const sameSize = await approve(path, 'editor');
+    writeFileSync(join(dir, 'temp'), 'newest');
+    renameSync(join(dir, 'temp'), path);
+    await assert.rejects(run('write', sameSize), /changed before write/);
+    assert.equal(readFileSync(path, 'utf8'), 'newest');
+    const removed = await approve(path, 'newest');
+    rmSync(path);
+    await assert.rejects(run('write', removed), /changed before write\. Read it again\./);
+    assert.deepEqual(readdirSync(dir), []);
+    await run('write', await approve(path));
+    const allowed = await approve(path, 'replacement');
+    allowed.content = 'final';
+    await run('write', allowed);
+    assert.equal(readFileSync(path, 'utf8'), 'final');
+  }
+});
+
+test('individual write cancellation before spawn leaves the destination absent', async () => {
+  const cancel = new AbortController();
+  const path = join(cwd, 'cancel-write.txt'), input = await approve(path);
+  rewrite = command => { cancel.abort(); return command; };
+  try {
+    await assert.rejects(tools.write.execute('id', input, cancel.signal, undefined, { cwd }), /abort/i);
+    assert.ok(!existsSync(path));
+  } finally { rewrite = command => command; }
+});
+
+test('individual cancellation interrupts a stalled write and cannot undo a completed rename', async t => {
+  const path = join(cwd, 'interrupted');
+  const during = new AbortController(), after = new AbortController();
+  try {
+    rewrite = command => '(head -c 1; sleep 10) | (' + command + ')';
+    const timer = setTimeout(() => during.abort(), 150);
+    t.after(() => clearTimeout(timer));
+    await assert.rejects(writeInSandbox(path, 'contents', cwd, during.signal, 'absent'), /abort/i);
+    assert.ok(!existsSync(path));
+  } finally { rewrite = command => command; }
+  t.mock.method(sandboxManager, 'cleanupAfterCommand', () => after.abort());
+  await writeInSandbox(path, 'saved', cwd, after.signal, 'absent');
+  assert.ok(after.signal.aborted);
+  assert.equal(readFileSync(path, 'utf8'), 'saved');
+});
+
+test('a stalled reader is stopped and cleaned up', async t => {
+  const schedule = setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (/** @type {() => void} */ fn, /** @type {number} */ ms) =>
+    schedule(fn, ms === 30_000 ? 150 : ms));
+  const cleanup = t.mock.method(sandboxManager, 'cleanupAfterCommand');
+  rewrite = () => 'exec sleep 10';
+  try { await assert.rejects(readInSandbox(join(cwd, 'stalled'), cwd), /stalled for 30 seconds/); }
+  finally { rewrite = command => command; }
+  assert.equal(cleanup.mock.callCount(), 1);
+});
+
+test('read and edit refuse a named pipe without waiting for a writer', async () => {
+  const path = join(cwd, 'unconnected.pipe');
+  execFileSync('mkfifo', [path]);
+  try {
+    const signal = AbortSignal.timeout(3000);
+    await assert.rejects(readInSandbox(path, cwd, signal), /Only regular files/);
+    const edit = editOperations(cwd, path, signal);
+    try { await assert.rejects(edit.readFile(path), /Only regular files/); }
+    finally { await edit.close(); }
+    assert.equal(signal.aborted, false);
+  } finally { rmSync(path); }
 });
 
 test('one sandbox preserves the edit snapshot, executable bits and literal arguments', async () => {
@@ -152,6 +262,7 @@ test('non-matches, cancellation and revoked access release the pending command e
   let cleaned = 0;
   sandboxManager.cleanupAfterCommand = () => { cleaned++; };
   writeFileSync(path, 'original');
+  const pendingWrite = await approve(path, 'original');
   try {
     await assert.rejects(run('edit', { path, edits: [{ oldText: 'missing', newText: 'no' }] }), /Could not find/i);
     assert.equal(cleaned, 1);
@@ -168,6 +279,9 @@ test('non-matches, cancellation and revoked access release the pending command e
       assert.equal(readFileSync(path, 'utf8'), 'original');
       assert.equal(cleaned, change === 'cancel' ? 2 : 3);
     }
+    await assert.rejects(run('write', pendingWrite), /access or path changed/);
+    assert.equal(readFileSync(path, 'utf8'), 'original');
+    assert.equal(cleaned, 3, 'revocation blocks the write before launch');
   } finally {
     sandboxManager.cleanupAfterCommand = cleanup;
     rmSync(profile, { force: true });
@@ -190,7 +304,7 @@ test('text streams from one open, including the sniffed header, before the produ
   writeFileSync(path, bytes);
   commands = [];
   // The producer pauses halfway through the emoji. The end marker arrives later.
-  rewrite = command => command.replace(`/bin/cat -- '${path}'`,
+  rewrite = command => command.replace('/bin/cat -- "$file"',
     `head -c 8192 '${path}'; for ((i=0;i<200;i++)); do [ -f release ] && break; sleep 0.02; done; [ -f release ] || exit 1; tail -c +8193 '${path}'`);
   try {
     const file = readOperations(cwd, path);
@@ -464,6 +578,25 @@ test('newlines in grep paths do not count as matches and a dash is a real file',
     const found = (await run('grep', { path, pattern: 'hit', limit: 1, context: 1 })).content[0].text;
     assert.ok(found.includes(name + ':2:hit'), found);
     assert.ok(found.endsWith(name + '-3-after'), found);
+  }
+});
+
+test('recursive searches skip Git internals but keep dotfiles and explicit approved roots', async () => {
+  const path = join(cwd, 'git-project');
+  for (const dir of ['.git/objects', 'src/.git', 'worktree', '.github/workflows']) mkdirSync(join(path, dir), { recursive: true });
+  for (const name of ['.git/objects/obj', '.git/config', 'src/.git/log', 'worktree/.git', '.github/workflows/build.yml', '.gitignore', 'app.ts']) {
+    writeFileSync(join(path, name), '# source-marker\n');
+  }
+  for (const tool of ['find', 'grep']) {
+    const params = tool === 'find' ? { pattern: '*' } : { pattern: 'source-marker' };
+    const all = (await run(tool, { path, ...params })).content[0].text;
+    assert.match(all, /\.github\/workflows\/build\.yml/);
+    assert.match(all, /\.gitignore/);
+    assert.match(all, /app\.ts/);
+    assert.doesNotMatch(all, /\.git\/|worktree\//);
+    const git = (await run(tool, { path: join(path, '.git'), ...params })).content[0].text;
+    assert.match(git, /objects\/obj/);
+    assert.match(git, /config/);
   }
 });
 

@@ -1,5 +1,24 @@
 # What changed
 
+## 0.8.0 (December 2026)
+
+- [Image input](docs/reference.md#image-input) defaults to `auto`, including
+  on upgrade. Models that report support can receive attachments and images
+  Pion reads. Check `/doctor`, set `"vision": "off"` or list exact model IDs.
+- [Whole-file writes](docs/reference.md#saving-files) check for intervening
+  changes and respect cancellation while queued or saving.
+- File reads and edits reject named pipes. Stalled reads time out after
+  30 seconds without progress.
+- Recursive `find` and `grep` skip Git internals.
+- [`/changes`](docs/reference.md#review-changes) resolves allowed folders
+  once per listing and explains when Git cannot show a complete summary.
+- [Diagnostics](docs/reference.md#diagnostics) flag paths they cannot resolve
+  and keep the rest of the report.
+- Worker limits now say [50 turns](docs/reference.md#limits-and-errors).
+  Retries can add requests within a turn.
+- The [scripted benchmark](docs/developing.md#comparing-coding-runs) now
+  measures search output and two consecutive edits in a saved Git session.
+
 ## 0.7.2 (December 2026)
 
 - `edit` reads and [saves an ordinary file](docs/reference.md#saving-files)

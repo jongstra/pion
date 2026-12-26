@@ -151,6 +151,53 @@ async function benchmark(settings) {
     estimatedInputTokens: inputs.reduce((sum, input) => sum + estimateTextTokens(input), 0), elapsedMs }));
 }
 
+// Inspect the actual HTTP bodies, including attachments, tool results and
+// the worker's separate conversation. The image is a one-pixel fixture.
+async function visionChecks(settings) {
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  writeFileSync(join(repo, 'dot.png'), Buffer.from(pixel, 'base64'));
+  const read = call('read', { path: 'dot.png' });
+  // Pi moves legacy transcripts at the top of the agent directory on startup.
+  const saved = ['--session', join(fixture, 'image-session.jsonl')];
+  for (const [type, vision, blockImages, enabled] of [
+    ['vlm', undefined, false, true], ['llm', 'auto', false, false],
+    [undefined, undefined, false, false], ['vlm', 'off', false, false],
+    [undefined, ['fixture'], false, true], ['vlm', undefined, true, false],
+  ]) {
+    model = { id: 'fixture', model_type: type, context_length: 65536 };
+    json('models.json', { providers: { audit: { baseUrl, vision } } });
+    const script = [[read], [call('subagent', { tasks: ['Check this image'] })], [read], 'WORKER_DONE', 'DONE'];
+    const turns = [];
+    respond = request => { turns.push(request.messages); return script.shift() ?? 'UNEXPECTED'; };
+    const args = enabled && !vision ? saved : ['--no-session'];
+    const result = await launch({ ...settings, images: { blockImages } }, [...args, '@dot.png']);
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.sent, 5, result.output);
+    assert.match(JSON.stringify(turns[1]), /Read image file/);
+    assert.match(JSON.stringify(turns[3]), /Read image file/);
+    const images = turns.map(messages => messages.flatMap(m => Array.isArray(m.content)
+      ? m.content.filter(p => p.type === 'image_url').map(p => p.image_url.url) : []));
+    assert.deepEqual(images.map(urls => urls.length), enabled ? [1, 2, 0, 1, 2] : [0, 0, 0, 0, 0],
+      JSON.stringify({ type, vision, blockImages }));
+    for (const url of images.flat()) assert.equal(url, 'data:image/png;base64,' + pixel);
+    if (!enabled) assert.ok(!JSON.stringify(turns).includes(pixel));
+  }
+  // Apply the current setting to earlier images when resuming the same chat.
+  respond = () => 'DONE';
+  model = { id: 'fixture', model_type: 'vlm', context_length: 65536 };
+  for (const vision of ['off', 'auto']) {
+    json('models.json', { providers: { audit: { baseUrl, vision } } });
+    const resumed = await launch(settings, saved);
+    assert.equal(resumed.code, 0, resumed.output);
+    assert.equal(resumed.sent, 1);
+    assert.equal(lastRequest.includes(pixel), vision === 'auto');
+  }
+  json('models.json', { providers: { audit: { baseUrl } } });
+  model = { id: 'fixture' };
+  respond = () => 'PION_SMOKE_OK';
+  console.log('PION IMAGE INPUT: ALL PASS');
+}
+
 async function limits(settings) {
   const run = (max, extra = [], config = settings) =>
     launch(config, ['--no-session', '--max-requests', String(max), '--max-duration', '15s', ...extra]);
@@ -205,8 +252,10 @@ async function limits(settings) {
 async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   if (process.argv.includes('--benchmark')) return benchmark(settings);
+  if (process.argv.includes('--vision')) return visionChecks(settings);
   await limits(settings);
   if (process.argv.includes('--limits')) return;
+  await visionChecks(settings);
   const ok = await launch(settings);
   assert.equal(ok.code, 0, ok.output);
   assert.match(ok.stdout, /PION_SMOKE_OK/);
@@ -428,6 +477,10 @@ async function checks() {
     [call('edit', { path, edits: [{ oldText: 'Updated', newText: 'Changed' }] })],
     [call('read', { path: secret }), call('bash', { command: 'cat example.txt test.log; exit 1' })],
     'WORK_COMPLETE',
+    // The main agent has a different tool dispatcher. Verify that both
+    // dispatchers pass the same validated arguments from approval to save.
+    [call('write', { path: 'report.txt', content: 'Draft' })],
+    [call('write', { path: 'report.txt', content: 'Final' })],
     'DONE',
   ];
   const turns = [];
@@ -436,7 +489,7 @@ async function checks() {
   const workSession = join(sessions, 'work.jsonl');
   const delegated = await launch(settings, ['--session', workSession]);
   assert.equal(delegated.code, 0, delegated.output);
-  assert.equal(turns.length, 8, delegated.output + JSON.stringify(turns.at(-1)?.messages.slice(-2)));
+  assert.equal(turns.length, 10, delegated.output + JSON.stringify(turns.at(-1)?.messages.slice(-2)));
   const names = request => request.tools.map(t => t.function.name).sort();
   assert.equal(turns[0].max_completion_tokens, 250000);
   assert.equal(turns[2].max_completion_tokens, turns[0].max_completion_tokens, 'the worker inherits the active model limit');
@@ -457,10 +510,11 @@ async function checks() {
   assert.match(turns[6].messages.at(-1).content, /^ChangedFIRST FAILURE.*\[Pion: 1999 identical lines total, including the one above\].*LAST FAILURE.*Full output:.*Command exited with code 1/s);
   assert.doesNotMatch(JSON.stringify(turns), /LINKED_CANARY/);
   assert.match(turns[7].messages.at(-1).content, /WORK_COMPLETE/);
+  assert.equal(readFileSync(join(repo, 'report.txt'), 'utf8'), 'Final');
   const records = readFileSync(workSession, 'utf8').trim().split('\n').map(line => JSON.parse(line))
     .filter(e => e.customType === 'pion-changes').map(e => e.data);
-  assert.equal(records.length, 3, 'one snapshot and two successful, distinct worker writes');
-  assert.deepEqual(records.slice(1).map(e => e.path.slice(e.cwd.length + 1)).sort(), [path, other]);
+  assert.equal(records.length, 4, 'one snapshot, two worker files and one parent file');
+  assert.deepEqual(records.slice(1).map(e => e.path.slice(e.cwd.length + 1)).sort(), [path, other, 'report.txt']);
   assert.doesNotMatch(JSON.stringify(turns), /pion-changes/);
 
   // Only the active read tools are offered. A worker cannot call a hidden

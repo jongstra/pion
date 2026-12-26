@@ -124,14 +124,16 @@ test("subagent: a worker that reaches a limit reports what it found and is marke
     assert.match(last.content.at(-1).text, reportNote);
     assert.doesNotMatch(JSON.stringify(requests.at(-2).messages), reportNote);
   };
-  replies.push(...Array(49).fill(read), says("Findings"));
+  const busy = { stopReason: "error", errorMessage: "503 server overloaded" };
+  replies.push(busy, busy, ...Array(49).fill(read), says("Findings"));
   await early();
-  assert.equal(requests.length, 50);
+  assert.equal(requests.length, 52, "retries add requests within a turn");
+  assert.match(requests.at(-1).messages.at(-1).content.at(-1).text, /your turn limit/);
   replies.push(...Array(50).fill(read));
   assert.match((await run()).content[0].text, /Failed\. No final report/);
-  assert.equal(requests.length, 100);
+  assert.equal(requests.length, 102);
 
-  // The context fills up long before the request limit.
+  // The context fills up long before the turn limit.
   requests.length = 0;
   replies.push(read, { ...read, usage: { totalTokens: 21000 } }, says("Findings"));
   await early();

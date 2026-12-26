@@ -1,12 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { diagnostics, formatDiagnostics, plainPiOnPath } from '../lib/doctor.mjs';
 import { DEFAULT_CONTEXT_WINDOW } from '../lib/endpoints.mjs';
-import { setLocalPorts } from '../lib/exceptions.mjs';
+import { savedFile, setLocalPorts } from '../lib/exceptions.mjs';
 import { applyMode } from '../lib/mode.mjs';
 import { providerState } from '../lib/provider-state.mjs';
 
@@ -17,7 +17,7 @@ after(() => rmSync(fixture, { recursive: true, force: true }));
 process.env.PI_CODING_AGENT_DIR = agent;
 writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: {
   local: { baseUrl: 'https://user:PASSWORD@models.example/v1?token=TOKEN#fragment' },
-  capped: { baseUrl: 'https://capped.example/v1', maxTokens: 32768, contextWindow: 150000, maxSubagents: 6 },
+  capped: { baseUrl: 'https://capped.example/v1', maxTokens: 32768, contextWindow: 150000, maxSubagents: 6, vision: ['vlm'] },
 } }));
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({
   defaultProvider: 'local', defaultModel: 'org/model:oq6', enabledModels: ['local/**'],
@@ -35,6 +35,16 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     const text = formatDiagnostics(report);
     assert.equal(report.defaultModel, 'local/org/model:oq6');
     assert.match(text, /^Default model: local\/org\/model:oq6$/m);
+    assert.deepEqual(report.endpoints.map(e => e.vision), ['auto', ['vlm']]);
+    assert.match(text, /Vision: auto/);
+    assert.match(text, /Vision: only vlm/);
+    assert.doesNotMatch(text, /Image input:/);
+    for (const enabled of [true, false]) {
+      const model = /** @type {any} */ ({ provider: 'local', id: 'm', input: enabled ? ['text', 'image'] : ['text'] });
+      const live = await diagnostics(fixture, { model });
+      assert.equal(live.activeVision, enabled);
+      assert.ok(formatDiagnostics(live).includes('Image input: ' + (enabled ? 'enabled' : 'off') + ' for this model'));
+    }
     assert.doesNotMatch(text, /Active model:|Fallback reason:/);
     assert.match(text, /^Pion .*Pi .*Node /);
     assert.match(text, /Model scope: local\/\*\*/);
@@ -77,6 +87,30 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
   } finally { globalThis.fetch = original; }
 });
 
+test('doctor reports stale grants once and leaves settings and other diagnostics intact', async t => {
+  const project = join(fixture, 'stale'), good = join(fixture, 'valid'), bad = join(fixture, 'missing-grant');
+  mkdirSync(project);
+  mkdirSync(good);
+  symlinkSync(join(fixture, 'unmounted'), bad);
+  applyMode(project, 'closed');
+  const path = savedFile(project, 'project');
+  const config = JSON.parse(readFileSync(path, 'utf8'));
+  config.filesystem.allowRead.push(bad, good);
+  const before = JSON.stringify(config);
+  writeFileSync(path, before);
+  const { sandboxState } = await import('../lib/sandbox-state.mjs');
+  sandboxState.allowances.writePaths.push(bad);
+  t.after(() => { sandboxState.allowances.writePaths.pop(); });
+  const report = await diagnostics(project);
+  assert.deepEqual(report.unavailablePaths, [bad]);
+  assert.ok(report.extraReadGrants.includes(realpathSync(good)));
+  assert.ok(!report.extraReadGrants.includes(bad) && !report.extraWriteGrants.includes(bad));
+  assert.deepEqual(report.sessionGrants.writePaths, [bad]);
+  assert.equal(report.defaultModel, 'local/org/model:oq6');
+  assert.ok(formatDiagnostics(report).includes('Unavailable paths: ' + bad));
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
 test('doctor shows a saved local port grant only where it applies', async () => {
   const project = join(fixture, 'ports');
   mkdirSync(project);
@@ -112,6 +146,20 @@ test('doctor warns about a plain pi on the PATH, and not about other programs or
 /** @param {string[]} args @param {string} [home] */
 const runDoctor = (args, home = agent) => spawnSync('/bin/sh', [join(root, 'bin/pion'), ...args], {
   cwd: fixture, env: { ...process.env, PION_DIR: root, PION_AGENT_DIR: home }, encoding: 'utf8', timeout: 15000,
+});
+
+test('standalone doctor survives an unavailable default cache and reports the global image block', () => {
+  const home = join(fixture, 'old-cache'), dir = join(home, 'agent');
+  mkdirSync(dir, { recursive: true });
+  symlinkSync(join(home, 'unmounted'), join(home, '.cache'));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ images: { blockImages: true } }));
+  const result = spawnSync('/bin/sh', [join(root, 'bin/pion'), 'doctor', '--json'], {
+    cwd: fixture, env: { ...process.env, HOME: home, PION_DIR: root, PION_AGENT_DIR: dir }, encoding: 'utf8', timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.unavailablePaths, ['~/.cache']);
+  assert.match(formatDiagnostics(report), /Image input: off globally/);
 });
 
 test('doctor reports invalid model configuration without quoting private file contents', () => {

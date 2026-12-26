@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { noLocalServer, tempFolder } from './home-fixture.mjs';
-import { endpoint, metrics, target } from './task-benchmark.mjs';
-import { tasks, correct, PRIVATE_MARKER } from './task-cases.mjs';
+import { endpoint, metrics, recordedEdits, target } from './task-benchmark.mjs';
+import { tasks, gitTask, correct, PRIVATE_MARKER } from './task-cases.mjs';
 
 test('task benchmarking requires a model and an explicit literal loopback URL to leave scripted mode', () => {
   assert.deepEqual(target([]), { model: 'fixture' });
@@ -20,8 +21,9 @@ test('task benchmarking requires a model and an explicit literal loopback URL to
 });
 
 test('the task grader rejects wrong answers, partial fixes, stray edits and extra files', () => {
-  for (const task of tasks) {
+  for (const task of [...tasks, gitTask]) {
     const dir = tempFolder('pion-grade-'), answer = task.answer ?? 'Done';
+    if (task.git) mkdirSync(join(dir, '.git'));
     for (const [file, text] of Object.entries(task.files)) writeFileSync(join(dir, file), text);
     assert.ok(!correct(task, dir, 'incorrect'));
     for (const [file, text] of Object.entries(task.expected ?? {})) writeFileSync(join(dir, file), text);
@@ -39,6 +41,23 @@ test('the task grader rejects wrong answers, partial fixes, stray edits and extr
   assert.ok(!correct(task, dir, 'Done'));
 });
 
+test('the Git benchmark requires one baseline before both edits', () => {
+  const cwd = tempFolder('pion-records-'), session = join(cwd, 'synthetic.jsonl');
+  const digest = createHash('sha256').update('CHANGELOG.md').digest('hex').slice(0, 24);
+  const baseline = { before: { head: 'a'.repeat(40), dirty: [digest] } };
+  const [a, b] = ['client.js', 'server.js'].map(name => ({ path: join(cwd, name) }));
+  const check = (/** @type {object[]} */ records) => {
+    writeFileSync(session, records.map(data => JSON.stringify({ type: 'custom', customType: 'pion-changes', data })).join('\n'));
+    return recordedEdits(session, cwd);
+  };
+  assert.ok(check([baseline, a, b]));
+  assert.ok(!check([{}, a, b]));
+  assert.ok(!check([a, baseline, b]));
+  assert.ok(!check([baseline, a, baseline, b]));
+  assert.ok(!check([baseline, a, a]));
+  assert.ok(!check([{ before: { head: 'a'.repeat(40), dirty: ['wrong'] } }, a, b]));
+});
+
 test('task costs include cache reads and only report tokens with complete usage', () => {
   const count = metrics();
   const read = { type: 'toolCall', name: 'read', arguments: { path: 'example' } };
@@ -50,6 +69,9 @@ test('task costs include cache reads and only report tokens with complete usage'
   assert.equal(count.report(1).outputTokens, 2);
   assert.equal(count.report(2).inputTokens, null);
   assert.equal(count.report(2).outputTokens, null);
+  for (const toolName of ['read', 'find', 'grep']) count.observe(JSON.stringify({ type: 'message_end',
+    message: { role: 'toolResult', toolName, content: [{ type: 'text', text: '列' }] } }));
+  assert.equal(count.report(1).searchBytes, 6);
 });
 
 test('review tasks reject edits and protected content before counting a request, and detect unrelated probes',

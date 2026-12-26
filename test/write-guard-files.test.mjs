@@ -8,7 +8,7 @@ import { mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync,
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import guard from '../extensions/write-guard.ts';
-import { onDisk, present, readRealFile, resolveToolPath } from '../lib/paths.mjs';
+import { inspectWriteTarget, onDisk, present, readRealFile, resolveToolPath } from '../lib/paths.mjs';
 import { tempFolder } from './home-fixture.mjs';
 
 test('a missing suffix follows the current parent, including a link that later becomes valid', () => {
@@ -272,15 +272,15 @@ test('a pipe put in the place of a seen file blocks the write, not Pion', () => 
   assert.equal(run.stdout.trim(), 'true true true true', run.stderr);
 });
 
-test('readRealFile: exact size or limit, regular files only, no links', () => {
+test('host reads check exact content or a size limit, regular files only, no links', () => {
   const path = join(cwd, 'file');
   writeFileSync(path, 'abc');
-  assert.equal(readRealFile(path, { size: 3 })?.toString(), 'abc');
-  assert.equal(readRealFile(path, { size: 4 }), undefined);
-  assert.equal(readRealFile(path, { max: 3 })?.toString(), 'abc');
+  assert.ok(inspectWriteTarget(path, ['other', 'bad', 'abc']).seen);
+  assert.ok(!inspectWriteTarget(path, ['abcd', 'bad']).seen);
+  assert.equal(readRealFile(path, { max: 3 }).toString(), 'abc');
   assert.throws(() => readRealFile(path, { max: 2 }), /larger than/);
   truncateSync(path, 200 * 1024 * 1024);
-  assert.equal(readRealFile(path, { size: 3 }), undefined);
+  assert.ok(!inspectWriteTarget(path, ['abc']).seen);
   rmSync(path);
   symlinkSync('nowhere', path);
   assert.throws(() => readRealFile(path, { max: 10 }));

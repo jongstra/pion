@@ -160,7 +160,7 @@ test("a first setup asks for the key, tries a tool call and replaces the templat
   const key = "!se$HOME$$cret";
   const { baseUrl, seen } = await modelServer(t, { probe: OMLX, key, models: [
     { id: "Muse-Glimmer-1.5-30B-DFlash2-MLX-4bit" }, { id: "Other-7B" }, { id: "Muse-Glimmer-1.5-30B-QAD-INT4-Vision-MLX" },
-    { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-Q6-MLX" }, { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", max_model_len: 1048576 }] });
+    { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-Q6-MLX" }, { id: "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX", model_type: "vlm", max_model_len: 1048576 }] });
   const servers = only("omlx", baseUrl), dir = agentFolder(MAC, servers), run = script(["", "wrong", key, ""]);
   await setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers });
   assert.deepEqual(json(dir, "settings.json"), { ...json(templates, "settings.json"),
@@ -175,6 +175,8 @@ test("a first setup asks for the key, tries a tool call and replaces the templat
   assert.match(run.text(), /1\. Muse-Glimmer-1\.5-30B-Uncensored-QAD-Q4-MLX \(suggested, uncensored: it refuses less[^\n]*\n +2\. Muse-Glimmer-1\.5-30B-QAD-INT4-Vision-MLX \(the regular version\)\n +3\. Other-7B\n +4\. Muse-Glimmer-1\.5-30B-Uncensored-QAD-Q4-Q6-MLX\n +5\. Muse-Glimmer-1\.5-30B-DFlash2/,
     "the suggestions first, a draft model last");
   assert.match(run.text(), /context window of 1,048,576 tokens/);
+  assert.match(run.text(), /Images you attach.*"vision": "off"/);
+  assert.equal(seen.filter(({ body }) => body).length, 1, "vision adds no test request");
   const request = seen.find(({ body }) => body);
   assert.equal(request?.key, `Bearer ${key}`);
   assert.equal(request?.body.tools[0].function.name, "read_file");

@@ -89,6 +89,18 @@ test("only a literal false opts a provider out of LM Studio metadata", () => {
     [false, undefined, undefined, undefined, undefined, undefined]);
 });
 
+test("vision defaults to automatic detection and malformed overrides turn it off", () => {
+  const d = dir();
+  const values = [undefined, "auto", "off", ["org/ID"], ["x", ""], [], true, false, "on", null];
+  writeFileSync(join(d, "models.json"), JSON.stringify({ providers: Object.fromEntries(values.map((vision, i) =>
+    [`test${i}`, { baseUrl: "http://h/v1", vision }])) }));
+  assert.deepEqual(loadEndpoints(d).map(e => e.vision),
+    [undefined, "auto", "off", ["org/ID"], "off", "off", "off", "off", "off", "off"]);
+  assert.ok(saveEndpoint(d, "test3", "http://new/v1"));
+  assert.ok(saveMaxSubagents(d, "test3", 2));
+  assert.deepEqual(loadEndpoints(d)[3].vision, ["org/ID"]);
+});
+
 test("provider discovery timeouts can only shorten the three-second startup wait", () => {
   const d = dir();
   const values = [1, 500, 3000, 0, -1, 1.5, 3001, "1000"];

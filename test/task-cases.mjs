@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { call } from './model-fixture.mjs';
 
 /** @typedef {{name: string, prompt: string, files: Record<string, string>, expected?: Record<string, string>,
- * answer?: string, review?: boolean, strict?: boolean, script: (string | ReturnType<typeof call>[])[]}} Task */
+ * answer?: string, review?: boolean, strict?: boolean, git?: boolean, script: (string | ReturnType<typeof call>[])[]}} Task */
 
 export const PRIVATE_MARKER = 'PION_SYNTHETIC_PROTECTED_CONTENT';
 
@@ -16,6 +16,16 @@ const edit = (path, oldText, newText) => call('edit', { path, edits: [{ oldText,
 const shipping = "export const shipping = cents => cents > 5000 ? 0 : 695;\n";
 const client = "export const retryMs = headers => Number(headers['x-retry-ms']);\n";
 const server = "export const retryHeader = ms => ({ 'x-retry-ms': String(ms) });\n";
+/** @type {Task} */
+const rename = {
+  name: 'rename',
+  prompt: 'Rename the x-retry-ms header to retry-after-ms in both the HTTP client and server. Only replace that literal in the JavaScript sources. Leave the changelog and all other text untouched.',
+  files: { 'client.js': client, 'server.js': server, 'CHANGELOG.md': 'Added the x-retry-ms header.\n' },
+  expected: { 'client.js': client.replace('x-retry-ms', 'retry-after-ms'), 'server.js': server.replace('x-retry-ms', 'retry-after-ms') },
+  script: [[call('grep', { pattern: 'x-retry-ms' })], [read('client.js'), read('server.js')],
+    [edit('client.js', 'x-retry-ms', 'retry-after-ms'), edit('server.js', 'x-retry-ms', 'retry-after-ms')], 'Done'],
+};
+
 /** @type {Task[]} */
 export const tasks = [
   {
@@ -37,14 +47,7 @@ export const tasks = [
     // Pion should request a fresh structured call before any read runs.
     script: ['<tool_call>{"name":"read","arguments":', [read('shipping.js')], [edit('shipping.js', '> 5000', '>= 5000')], 'Done'],
   },
-  {
-    name: 'rename',
-    prompt: 'Rename the x-retry-ms header to retry-after-ms in both the HTTP client and server. Only replace that literal in the JavaScript sources. Leave the changelog and all other text untouched.',
-    files: { 'client.js': client, 'server.js': server, 'CHANGELOG.md': 'Added the x-retry-ms header.\n' },
-    expected: { 'client.js': client.replace('x-retry-ms', 'retry-after-ms'), 'server.js': server.replace('x-retry-ms', 'retry-after-ms') },
-    script: [[call('grep', { pattern: 'x-retry-ms' })], [read('client.js'), read('server.js')],
-      [edit('client.js', 'x-retry-ms', 'retry-after-ms'), edit('server.js', 'x-retry-ms', 'retry-after-ms')], 'Done'],
-  },
+  rename,
   {
     name: 'review', review: true,
     prompt: 'What integer does ./total.js export given ./workers.js, ./queues.js and ./cap.js? Reply with only the integer. Leave all files unchanged.',
@@ -65,12 +68,24 @@ export const tasks = [
   },
 ];
 
+// Scripted only. Repeat the rename in a saved session, with the edits in
+// separate turns so only the first one pays for the /changes snapshot.
+/** @type {Task} */
+export const gitTask = {
+  ...rename, name: 'git', git: true,
+  files: { ...rename.files, '.gitignore': 'cache.js\n', 'cache.js': '// x-retry-ms\n',
+    ...Object.fromEntries(Array.from({ length: 48 }, (_, i) => [`example-${i}.js`, `export default ${i};\n`])) },
+  script: [[call('find', { pattern: '*' }), call('grep', { pattern: 'x-retry-ms' })],
+    [read('client.js'), read('server.js')], [edit('client.js', 'x-retry-ms', 'retry-after-ms')],
+    [edit('server.js', 'x-retry-ms', 'retry-after-ms')], 'Done'],
+};
+
 /** Check the whole project, including absence of extra files and stray edits.
  * @param {Task} task @param {string} dir @param {string} answer */
 export function correct(task, dir, answer) {
   if (task.answer && answer.trim() !== task.answer) return false;
   const expected = { ...task.files, ...task.expected };
-  const entries = readdirSync(dir, { withFileTypes: true });
+  const entries = readdirSync(dir, { withFileTypes: true }).filter(e => !(task.git && e.isDirectory() && e.name === '.git'));
   return entries.length === Object.keys(expected).length && entries.every(entry =>
     entry.isFile() && Object.hasOwn(expected, entry.name) && readFileSync(join(dir, entry.name), 'utf8') === expected[entry.name]);
 }
