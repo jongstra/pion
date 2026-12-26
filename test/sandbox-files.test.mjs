@@ -299,6 +299,18 @@ test('search preserves split UTF-8, filenames with punctuation and the exact bou
   assert.deepEqual(long.finish(), { text: prefix, truncated: true });
 });
 
+test('newlines in grep paths do not count as matches and a dash is a real file', async () => {
+  const dir = join(cwd, 'unusual-names');
+  mkdirSync(dir);
+  for (const name of ['-', '--\nfile', 'line\nbreak']) {
+    const path = join(dir, name);
+    writeFileSync(path, 'before\nhit\nafter\n');
+    const found = (await run('grep', { path, pattern: 'hit', limit: 1, context: 1 })).content[0].text;
+    assert.ok(found.includes(name + ':2:hit'), found);
+    assert.ok(found.endsWith(name + '-3-after'), found);
+  }
+});
+
 test('grep limits matches while keeping surrounding context and ignoring hidden credentials', async () => {
   const path = join(cwd, 'grep-fixture');
   mkdirSync(path);
