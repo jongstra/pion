@@ -4,14 +4,37 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const gitIn = (cwd, ...args) => execFileSync('git', args, { cwd, env: {
+  HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+} });
+
+async function reviewSha256(base, gitStatus, filePair) {
+  const sha256 = join(base, 'sha256');
+  mkdirSync(sha256);
+  gitIn(sha256, 'init', '-q', '--object-format=sha256');
+  const file = join(sha256, 'file.txt');
+  writeFileSync(file, 'original\n');
+  gitIn(sha256, 'add', '.');
+  const initial = await gitStatus(sha256);
+  assert.equal(initial?.head, '');
+  assert.equal(initial.files.get('file.txt'), 'A ');
+  gitIn(sha256, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  gitIn(sha256, 'config', 'core.fsmonitor', 'touch CALLED');
+  writeFileSync(file, 'changed\n');
+  const modified = await gitStatus(sha256, file);
+  assert.equal(modified?.head.length, 64);
+  assert.equal(modified.files.get('file.txt'), ' M');
+  assert.deepEqual(await filePair(sha256, file, modified), { previous: 'original\n', current: 'changed\n' });
+  assert.ok(!existsSync(join(sha256, 'CALLED')));
+}
+
 export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   const { applyMode } = await load('lib/mode.mjs');
   const { filePair, gitStatus } = await load('lib/changes.mjs');
   const root = join(realpathSync(base), 'review'), cwd = join(root, 'src');
   mkdirSync(cwd, { recursive: true });
-  const git = (...args) => execFileSync('git', args, { cwd: root, env: {
-    HOME: process.env.HOME, PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-  } });
+  await reviewSha256(base, gitStatus, filePair);
+  const git = (...args) => gitIn(root, ...args);
   git('init', '-q');
   const put = (path, text) => writeFileSync(join(cwd, path), text);
   const odd = "it's [1] $(touch INJECTED).txt";
@@ -26,10 +49,15 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
   const linked = join(base, "linked tree's files");
   git('worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  mkdirSync(join(root, '.git/info'), { recursive: true });
+  writeFileSync(join(root, '.git/info/exclude'), '/src/cache/\n');
+  mkdirSync(join(linked, 'src/cache'));
+  writeFileSync(join(linked, 'src/cache/local'), 'generated');
   const tracked = join(linked, 'src/old');
   writeFileSync(tracked, 'linked\n');
   const linkedStatus = await gitStatus(linked);
   assert.equal(linkedStatus?.files.get('src/old'), ' M');
+  assert.equal(linkedStatus.files.size, 1, 'linked worktrees share repository-local ignores');
   assert.deepEqual(await filePair(linked, tracked, linkedStatus), { previous: 'old\n', current: 'linked\n' });
   const ambiguous = join(root, 'newline\nfolder');
   mkdirSync(ambiguous);
@@ -38,6 +66,9 @@ export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   put('both', 'staged\n');
   git('add', 'src/both');
   put('unrelated', 'private notes');
+  mkdirSync(join(cwd, 'cache'));
+  for (let i = 0; i < 256; i++) put('cache/' + i, 'generated');
+  assert.equal((await gitStatus(cwd, join(cwd, 'cache/1')))?.files.size, 0);
   writeFileSync(join(root, 'outside'), 'outside');
   git('config', 'filter.custom.clean', 'touch CALLED; cat');
   git('config', 'core.fsmonitor', 'touch MONITOR; exit 1');

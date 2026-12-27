@@ -6,12 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { seedConfig } from "../lib/config-home.mjs";
 import { loadEndpoints } from "../lib/endpoints.mjs";
 import { storedApiKey } from "../lib/pi-credentials.mjs";
+import { discoverModels } from "../lib/provider-models.mjs";
 import { checkToolCall } from "../lib/model-check.mjs";
 import { MODELS, SERVERS, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
 import { SetupStopped, setup, typedAddress } from "../lib/setup.mjs";
@@ -61,7 +62,10 @@ async function modelServer(t, { probe = {}, key, openList = false, models = [], 
       seen.push({ url, key: req.headers.authorization, ...(body && { body: JSON.parse(body) }) });
       res.setHeader("content-type", "application/json");
       if (url in probe) return res.end(JSON.stringify(probe[url]));
-      if (key && !(openList && url === "/v1/models") && req.headers.authorization !== `Bearer ${key}`) { res.statusCode = 401; return res.end("{}"); }
+      if (key && !(openList && url === "/v1/models") && req.headers.authorization !== `Bearer ${key}`) {
+        res.statusCode = 401;
+        return res.end(JSON.stringify({ error: { message: `Rejected credential ${req.headers.authorization}` } }));
+      }
       if (url === "/v1/models") return res.end(JSON.stringify({ data: models }));
       if (downloads && url === "/admin/api/hf/download") { repo = JSON.parse(body).repo_id; return res.end('{"success":true}'); }
       if (downloads && url === "/admin/api/hf/tasks") {
@@ -302,7 +306,8 @@ test("a missing, malformed or late key can still be entered", { skip }, async t 
   const late = script(["1", "1", "1", "sk-abc…def", "wrong", "1", "right"]);
   await setup({ agentDir: dir, templates, io: late.io, machine: MAC, servers });
   assert.equal(storedApiKey(dir, "omlx"), "right");
-  assert.match(late.text(), /The request failed: 401[^]*What now\?\n +1\. Enter an API key\n +2\. Choose again/);
+  assert.match(late.text(), /rejected the key \(HTTP 401\)[^]*What now\?\n +1\. Enter an API key\n +2\. Choose again/);
+  assert.doesNotMatch(late.text(), /Rejected credential|Bearer|wrong|right/);
   assert.match(late.text(), /has a character that an API key cannot have/);
   assert.doesNotMatch(late.text(), /needs a model that calls tools/, "the model is not to blame");
   assert.deepEqual(seen.filter(({ body }) => body).map(({ key }) => key), ["Bearer unused", "Bearer wrong", "Bearer right"]);
@@ -317,6 +322,34 @@ test("a missing, malformed or late key can still be entered", { skip }, async t 
   const first = script(["1"]);
   await assert.rejects(setup({ agentDir: agentFolder(), templates, io: first.io, machine: MAC, servers: only("omlx", locked.baseUrl) }), SetupStopped);
   assert.match(first.text(), /The server asks for an API key\. You created it when you set up oMLX/);
+});
+
+test('clearing a rejected key tests and saves the placeholder used on restart', { skip }, async t => {
+  const { baseUrl, seen } = await modelServer(t, { models: [{ id: 'm' }] });
+  const previous = process.env.FIXTURE_API_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FIXTURE_API_KEY;
+    else process.env.FIXTURE_API_KEY = previous;
+  });
+  for (const fromEnv of [false, true]) {
+    const dir = agentFolder();
+    const invalid = 'bad-…';
+    process.env.FIXTURE_API_KEY = fromEnv ? invalid : 'other';
+    writeFileSync(join(dir, 'models.json'), JSON.stringify({ providers: { fixture: { baseUrl, lmStudioMetadata: false } } }));
+    writeFileSync(join(dir, 'auth.json'), JSON.stringify(fromEnv ? {} : { fixture: { type: 'api_key', key: invalid } }));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledModels: ['fixture/**'] }));
+    const answers = ['', baseUrl, ''];
+    const before = contents(dir);
+    const run = (/** @type {string[]} */ input) => setup({ agentDir: dir, templates, servers: [], machine: LINUX, io: script(input).io });
+    await assert.rejects(run([...answers, 'q']), SetupStopped);
+    assert.deepEqual(contents(dir), before);
+    seen.length = 0;
+    await run([...answers, '']);
+    const key = storedApiKey(dir, 'fixture');
+    assert.equal(key, 'unused');
+    assert.equal((await discoverModels(loadEndpoints(dir)[0], key)).status, 'available');
+    assert.deepEqual(seen.map(r => r.key), ['Bearer unused', 'Bearer unused', 'Bearer unused']);
+  }
 });
 
 test("quitting at a hidden key prompt never sends the answer or saves settings", { skip }, async t => {
@@ -439,6 +472,81 @@ test("the setup probe respects model and provider reply limits", { skip }, async
   assert.equal(await checkToolCall({ ...server, maxTokens: 256 }, model, "k"), null);
   assert.equal(await checkToolCall(server, { id: "m" }, "k"), null);
   assert.deepEqual(seen.map(({ body }) => body.max_completion_tokens ?? body.max_tokens), [512, 256, 8192]);
+});
+
+test("a new address needs consent before resolving or sending a matching key", { skip }, async t => {
+  const { baseUrl, seen } = await modelServer(t, { models: [{ id: "m" }] });
+  const previous = process.env.NEW_WORK_API_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEW_WORK_API_KEY;
+    else process.env.NEW_WORK_API_KEY = previous;
+  });
+  process.env.NEW_WORK_API_KEY = "fixture-env";
+  for (const id of ["orphan", "new-work"]) {
+    const dir = agentFolder(), marker = join(dir, "resolved");
+    const config = { agentDir: dir, templates, machine: LINUX, servers: [] };
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ orphan: { type: "api_key", key: `!touch '${marker}'; echo fixture-key` } }));
+    const before = contents(dir);
+    const cancel = script(["1", baseUrl, id, "q"]);
+    await assert.rejects(setup({ ...config, io: cancel.io }), SetupStopped);
+    assert.ok(cancel.text().includes(baseUrl));
+    assert.match(cancel.text(), id === "orphan" ? /auth\.json/ : /NEW_WORK_API_KEY/);
+    assert.doesNotMatch(cancel.text(), /fixture-(key|env)/);
+    assert.equal(existsSync(marker), false);
+    assert.equal(seen.length, 0);
+    assert.deepEqual(contents(dir), before);
+    const rename = script(["1", baseUrl, id, "", "separate", "q"]);
+    await assert.rejects(setup({ ...config, io: rename.io }), SetupStopped);
+    assert.ok(seen.length && seen.every(r => !r.key || r.key === "Bearer unused"));
+    assert.equal(existsSync(marker), false);
+    seen.length = 0;
+    const allow = script(["1", baseUrl, id, "2", "1"]);
+    await setup({ ...config, io: allow.io });
+    assert.equal(seen[0]?.key, id === "orphan" ? "Bearer fixture-key" : "Bearer fixture-env");
+    assert.doesNotMatch(allow.text(), /fixture-(key|env)/);
+    assert.equal(json(dir, "settings.json").defaultProvider, id);
+    seen.length = 0;
+  }
+});
+
+test("a changed address, key, model or damaged file wins over a slow setup", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { models: [{ id: "m" }] });
+  for (const [file, text] of [
+    ["models.json", JSON.stringify({ providers: { office: { baseUrl: baseUrl + "/other" } } })],
+    ["auth.json", JSON.stringify({ office: { type: "api_key", key: "replacement" } })],
+    ["settings.json", JSON.stringify({ defaultModel: "another" })],
+    ["settings.json", "{"], ["auth.json", "{"], ["settings.json", "null"], ["auth.json", "null"],
+  ]) {
+    const dir = agentFolder(), run = script(["1", baseUrl, "1"]);
+    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { office: { baseUrl } } }));
+    writeFileSync(join(dir, "settings.json"), "{}");
+    const expected = contents(dir);
+    expected[FILES.indexOf(file)] = text;
+    const say = run.io.say;
+    run.io.say = (...lines) => {
+      if (lines.includes("It works.")) writeFileSync(join(dir, file), text);
+      say(...lines);
+    };
+    await assert.rejects(setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers: [] }), /changed during setup|not valid JSON/);
+    assert.doesNotMatch(run.text(), /Saved\./);
+    assert.deepEqual(contents(dir), expected);
+  }
+});
+
+test("invalid settings on a fresh install are reported before replacing the template", { skip }, async t => {
+  const { baseUrl } = await modelServer(t, { probe: OMLX, models: [{ id: "m" }] });
+  const servers = only("omlx", baseUrl);
+  for (const name of ["settings.json", "auth.json"]) {
+    const dir = agentFolder(MAC, servers), run = script(["1", "1"]);
+    const say = run.io.say;
+    run.io.say = (...lines) => {
+      if (lines.includes("It works.")) writeFileSync(join(dir, name), "null");
+      say(...lines);
+    };
+    await assert.rejects(setup({ agentDir: dir, templates, io: run.io, machine: MAC, servers }), /not valid JSON/);
+    assert.equal(json(dir, name), null);
+    assert.doesNotMatch(run.text(), /Saved\./);
+  }
 });
 
 test("another address gets a name of its own, or the one it already has", { skip }, async t => {

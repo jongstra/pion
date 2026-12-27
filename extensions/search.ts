@@ -6,6 +6,7 @@ import { listInSandbox } from '../lib/sandbox-files.mjs';
 import { matchesDeniedPath } from '../lib/guard.mjs';
 import { resolveToolPath } from '../lib/paths.mjs';
 import { requireSandbox } from '../lib/sandbox-state.mjs';
+import { LISTING_TRUNCATED } from '../lib/tool-notices.mjs';
 
 export default function (pi: ExtensionAPI) {
   const cwd = process.cwd();
@@ -30,8 +31,7 @@ export default function (pi: ExtensionAPI) {
       const names = await listInSandbox(root, ctx.cwd, signal);
       const roots = new Map<string, string[]>();
       const limit = Math.max(1, Math.min(2000, Math.floor(params.limit ?? 500)));
-      const notice = '\n[Pion: listing truncated; narrow the path or raise the entry limit.]';
-      const maxBytes = 50 * 1024 - Buffer.byteLength(notice);
+      const maxBytes = 50 * 1024 - Buffer.byteLength(LISTING_TRUNCATED);
       const lines: string[] = [];
       let bytes = 0, truncated = false;
       // Stop at the first visible entry that won't fit. A hidden entry
@@ -43,7 +43,7 @@ export default function (pi: ExtensionAPI) {
         if (lines.length >= limit || bytes + size > maxBytes) { truncated = true; break; }
         lines.push(line); bytes += size;
       }
-      return { content: [{ type: 'text', text: lines.join('\n') + (truncated ? notice : '') || '(empty)' }], details: {} };
+      return { content: [{ type: 'text', text: lines.join('\n') + (truncated ? LISTING_TRUNCATED : '') || '(empty)' }], details: {} };
     },
   });
 }

@@ -1,7 +1,8 @@
 // @ts-nocheck -- real pinned extension loading with fake OS initialization.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { commandFixture } from './command-fixture.mjs';
 
@@ -259,6 +260,31 @@ test('/project-add refuses what cannot be a project folder, without a question',
   assert.match(await run('project-add', other), /interactive/);
   ctx.hasUI = true;
   assert.deepEqual(list(), []);
+});
+
+test('a changed path at lock acquisition cannot redirect a grant or erase the old one', { skip }, async () => {
+  const pending = join(home, 'Projects/pending');
+  mkdirSync(pending);
+  saveGrant(cwd, 'project', 'read', pending);
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    rename(from, to);
+    if (to.endsWith('/.pion-state.lock')) {
+      rmSync(pending, { recursive: true });
+      symlinkSync(docs, pending);
+    }
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.match(await run('project-add', pending), /no longer the folder/);
+    assert.ok(saved().allowRead.includes(pending));
+    assert.ok(!saved().allowWrite.includes(docs) && !saved().allowWrite.includes(pending));
+  } finally {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+    rmSync(pending);
+    await run('sandbox-revoke', 'project read ' + pending);
+  }
 });
 
 test('the list of added folders is only a list: it grants nothing', { skip }, async () => {

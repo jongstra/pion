@@ -39,6 +39,37 @@ jobs:
           export npm_config_cache="$(npm config get cache)"
           node --import ./test/isolate-home.mjs test/upgrade.mjs
 
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      PION_REQUIRE_OS_SANDBOX: '1'
+      PION_AUTOSTART_LMS: '0'
+      PI_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: command -v rg || brew install ripgrep
+      - run: npm ci
+      - name: Check the installed macOS sandbox and resume a saved session
+        run: |
+          export npm_config_cache="$(npm config get cache)"
+          home=$(mktemp -d)
+          export HOME="$home"
+          sh install.sh </dev/null
+          export PION_TEST_ROOT="$HOME/.pion/dist"
+          "$HOME/.local/bin/pion" --version
+          node "$PION_TEST_ROOT/bin/check-runtime.mjs"
+          node --import ./test/isolate-home.mjs test/installed-runtime.mjs "$PION_TEST_ROOT"
+          node test/sandbox-acceptance.mjs
+          node test/launcher-acceptance.mjs --vision
+
   release:
     runs-on: ubuntu-24.04
     strategy:

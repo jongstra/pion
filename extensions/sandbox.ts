@@ -204,6 +204,10 @@ export default function (pi: ExtensionAPI) {
   const notGiven = (reason: string, byUser = false): Refusal => ({ reason, byUser });
   // A refusal carries an actionable reason; a successful grant reports its scope.
   async function grant(kind: 'domain' | 'read' | 'write', target: string, ctx: ExtensionContext, reason?: string): Promise<Refusal | undefined> {
+    if (kind !== 'domain') {
+      try { target = grantRule(kind, target, ctx.cwd); }
+      catch { return notGiven('The path cannot be resolved. Review it and try again.'); }
+    }
     // What a question cannot show is not asked: the user would not see what they allow.
     if (kind === 'domain' ? !isHostSyntax(target) : cannotBeShown(target)) {
       return notGiven(kind === 'domain' ? 'This host name is not valid; only plain host names and addresses can be allowed.'
@@ -233,7 +237,7 @@ export default function (pi: ExtensionAPI) {
     if (kind === 'domain' && (now.mode === 'closed' || now.network.deniedDomains.some(p => domainMatches(target, p))))
       return notGiven('Network permissions changed during approval. Ask again.');
     // A broad human grant never removes a deny; the runtime checks denies first.
-    const value = grantRule(kind, choice.value, ctx.cwd);
+    const value = kind === 'domain' ? grantRule(kind, choice.value, ctx.cwd) : choice.value;
     if (kind === 'domain' && value === '*' && now.mode !== 'open') {
       return notGiven('Allowing all domains requires /mode open and its confirmation. No exception was added.');
     }

@@ -32,7 +32,7 @@ function marked(ctx: ExtensionContext) {
   return entry?.type === 'custom' && entry.data === true;
 }
 
-function apply(ctx: ExtensionContext, mode: Access['mode'], options?: Partial<Access>) {
+function apply(ctx: ExtensionContext, mode?: Access['mode'], options?: Parameters<typeof applyMode>[3]) {
   if (applyMode(ctx.cwd, mode, undefined, options).corrupt)
     ctx.ui.notify('This project’s sandbox.json did not parse and was rebuilt. Re-add any domains or paths you added by hand.', 'warning');
 }
@@ -87,7 +87,7 @@ export default function (pi: ExtensionAPI) {
     if (capped || current.daily && current.dailyMode === 'open' && !openModeAllowed(ctx.cwd))
       ctx.ui.notify('Open mode is forbidden by a policy file. Using Restricted for Open requests. See /sandbox.', 'warning');
     // Keep launch-only presets out of the saved project profile.
-    apply(ctx, capped ? 'restricted' : saved);
+    apply(ctx);
     const notice = repoStateNotice(ctx.cwd);
     if (notice) ctx.ui.notify(notice, 'warning');
     if (current.sensitive) {
@@ -155,7 +155,7 @@ export default function (pi: ExtensionAPI) {
         }
         git.reset();
         if (current.daily) process.env.PION_DAILY_GIT_OFF = ask ? '0' : '1';
-        else if (!current.sensitive) apply(ctx, savedMode, { gitAuth: ask ? 'ask' : 'off' });
+        else if (!current.sensitive) apply(ctx, savedMode, { gitAuth: ask ? 'ask' : 'off', expected: savedProject });
         const limit = ceiling(ctx.cwd);
         if (limit) limit.gitAuth = ask ? 'ask' : 'off';
         await sandboxState.checkNetwork?.();
@@ -193,7 +193,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       git.reset();
-      apply(ctx, mode, { gitAuth, ...(preference && { dailyMode: preference }) });
+      apply(ctx, mode, { gitAuth, expected: savedProject, ...(preference && { dailyMode: preference }) });
       if (!fresh && (sensitive || mode !== 'closed') && sensitive !== marked(ctx)) pi.appendEntry(marker, sensitive);
       audit(ctx.cwd, 'mode', { from: current.mode, to: mode, gitAuth });
       if (mode === 'closed') ctx.ui.notify('Domain exceptions are suspended. /new starts a separate chat.', 'info');

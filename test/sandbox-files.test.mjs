@@ -146,6 +146,34 @@ test('an intervening save, creation or removal survives whole-file writes, inclu
   }
 });
 
+test('template edits keep intervening changes, replacements and deletions', async () => {
+  const dir = join(cwd, 'template-edits');
+  mkdirSync(dir);
+  for (const name of ['.env.example', '.env.sample', '.env.template']) {
+    const path = join(dir, name);
+    for (const change of ['changed', 'replaced', 'deleted']) {
+      writeFileSync(path, 'PORT=4000');
+      const edit = editOperations(cwd, path);
+      try {
+        await edit.access(path);
+        if (change === 'deleted') rmSync(path);
+        else if (change === 'replaced') {
+          writeFileSync(join(dir, 'temp'), 'PORT=5000');
+          renameSync(join(dir, 'temp'), path);
+        } else writeFileSync(path, 'PORT=5000');
+        assert.equal((await edit.readFile(path)).toString(), 'PORT=4000');
+        await assert.rejects(edit.writeFile(path, 'PORT=6000'), /changed before write/);
+      } finally { await edit.close(); }
+      if (change === 'deleted') assert.ok(!existsSync(path));
+      else {
+        assert.equal(readFileSync(path, 'utf8'), 'PORT=5000');
+        await run('edit', { path, edits: [{ oldText: '5000', newText: '6000' }] });
+        assert.equal(readFileSync(path, 'utf8'), 'PORT=6000');
+      }
+    }
+  }
+});
+
 test('individual write cancellation before spawn leaves the destination absent', async () => {
   const cancel = new AbortController();
   const path = join(cwd, 'cancel-write.txt'), input = await approve(path);

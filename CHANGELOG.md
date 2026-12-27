@@ -1,5 +1,23 @@
 # What changed
 
+## 0.9.4 (December 2026)
+
+- Pion coordinates saved permissions and model settings across local
+  sessions. A permission prompt refuses a path redirected during approval.
+- `edit` checks for competing changes to environment templates before saving.
+- `web_fetch` preserves code, comparisons and line breaks in plain text,
+  Markdown and JSON.
+- `pion setup` asks before using an existing key for a new server and hides
+  keys echoed in authentication errors. Press **Enter** at the replacement
+  prompt to save `unused` for a server that needs no key.
+- Folded results keep log and file contents compact, even when lines
+  resemble warnings. Trimmed commands keep the exit code and permission
+  notices when space allows.
+- Sandbox checks read the home folder once per evaluation.
+- `/changes` supports SHA-256 repositories, respects `.git/info/exclude`
+  and compares conflicted files against the current branch.
+- macOS CI checks the installed sandbox and saved-session replay.
+
 ## 0.9.3 (December 2026)
 
 - Timed-out shell commands keep the last output and the timeout message.

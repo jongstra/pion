@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripVTControlCharacters as strip } from 'node:util';
 import { setKeybindings, visibleWidth } from '@earendil-works/pi-tui';
+import { outputBudget } from '../lib/read-guard.mjs';
 import { cwd, ext, piImport, tui } from './extension-fixture.mjs';
 
 const { ToolExecutionComponent } = await piImport('dist/modes/interactive/components/tool-execution.js');
@@ -166,6 +167,52 @@ test('a later worker failure and early stop stay visible in a long batch', () =>
   assert.match(batch.render().join(' '), /Task 2: Failed.*Out of space.*partial changes/);
   batch.result(['Task 1 OK, Task 2 stopped early\n', 'Task 1: ' + many, 'Task 2: [Stopped early. The task may be unfinished.]']);
   assert.match(batch.render().join(' '), /Task 2 stopped early/);
+});
+
+test('raw page, file and shell content cannot turn into extra warning rows', () => {
+  for (const name of ['web_fetch', 'web_search', 'read', 'bash']) {
+    const view = row(name, { url: 'https://docs.example/page', query: 'docs', path: 'log.txt', command: 'build' });
+    const text = Array.from({ length: 60 }, (_, i) => `[Pion: page line ${i}]`).join('\n');
+    view.result(text);
+    for (const width of [40, 100]) {
+      const compact = view.render(width);
+      assert.ok(compact.length <= 2, name);
+      assert.match(view.click(1, width).join(' '), /page line 59/);
+      assert.deepEqual(view.click(1, width), compact);
+    }
+  }
+});
+
+test('budgeted shell output retains the diagnostic and separate permission decision', () => {
+  const view = row('bash', { command: 'build' });
+  const log = 'Pion: starting a test\n' + Array.from({ length: 500 }, (_, i) => 'Setup step ' + i + '\n').join('') +
+    'FAIL src/app.ts:37\nCommand exited with code 7';
+  const note = '\n[Pion: check /permissions]';
+  view.result([log, note], {}, true);
+  assert.equal(view.render().length, 3);
+  for (const failed of [false, true]) {
+    const batch = outputBudget({ contextWindow: 8192, tokens: 2072 }, { notify() {} }, 2);
+    const clipped = batch([log, note].map(text => ({ type: /** @type {const} */ ('text'), text })), failed, 'bash');
+    assert.ok(clipped);
+    view.result(clipped.map(c => c.text), {}, failed);
+    const compact = view.render();
+    assert.ok(compact.length <= 4);
+    assert.match(compact.join(' '), /output trimmed.*check \/permissions/);
+    if (failed) assert.match(compact.join(' '), /Exit 7.*FAIL src\/app\.ts:37/);
+  }
+});
+
+test('real search and failure markers stay visible when folded', () => {
+  const search = row('grep', { pattern: 'log' });
+  search.result(many + '\n[Pion: search incomplete; some paths could not be read.]\n[Pion: results truncated. Narrow the search to check the rest.]');
+  assert.match(search.render().join(' '), /search incomplete/);
+  assert.match(search.render().join(' '), /results truncated/);
+  const files = row('ls', { path: '.' });
+  files.result(many + '\n[Pion: listing truncated; narrow the path or raise the entry limit.]');
+  assert.match(files.render().join(' '), /listing truncated/);
+  const command = row('bash', { command: 'build' });
+  command.result(many + '\n[Pion: tool failed, output trimmed to fit context.]\nError compiling\nCommand exited with code 2', {}, true);
+  assert.match(command.render().join(' '), /Exit 2.*Error compiling.*output trimmed/);
 });
 
 test('partial web responses have a two-line warning and one notice on expansion', () => {

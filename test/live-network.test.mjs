@@ -141,7 +141,7 @@ test('chat switches clear temporary grants, preserve saved rules and discard del
   const grants = sandboxState.allowances;
   for (const reason of ['new', 'resume', 'fork']) {
     for (const kind of ['read', 'write', 'secret', 'domain', 'local'])
-      addException(cwd, grants, { scope: 'session', kind, value: 'sample.example' });
+      addException(cwd, grants, { scope: 'session', kind, value: kind === 'read' || kind === 'write' ? `${cwd}/sample` : 'sample.example' });
     await event('session_start', { reason });
     assert.deepEqual(grants, { domains: [], readPaths: [], writePaths: [] });
     assert.ok(runtime().network.allowedDomains.includes('other.example'));

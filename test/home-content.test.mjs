@@ -3,9 +3,28 @@
 // content is everything that is not hidden.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blockedHomeReads, groupDenies, homeContentDenies, mayHaveBlockedRead, NOT_IN_A_PROFILE, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
+import { blockedHomeReads, groupDenies, homeContentDenies, homeListing, linkedTools, mayHaveBlockedRead, NOT_IN_A_PROFILE, pathsInCommand, pathToolFolders, protectedTarget } from '../lib/home-content.mjs';
 
 const home = '/home/dev';
+
+test('only a successful home listing is shared for one evaluation', () => {
+  let reads = 0;
+  const names = ['.gitconfig@', 'Notes', 'Numbers'];
+  const read = (/** @type {string} */ dir) => {
+    if (dir === home && ++reads === 1) throw new Error('temporary failure');
+    return lister({ [home]: names })(dir);
+  };
+  const list = homeListing(home, read);
+  assert.throws(() => list(home), /temporary failure/);
+  assert.deepEqual(linkedTools({ home, path: [], list }), [home + '/.gitconfig']);
+  const closed = homeContentDenies({ home, keep: [], list });
+  assert.deepEqual(groupDenies(closed, [], list), [home + '/N*']);
+  assert.equal(reads, 2);
+  assert.notEqual(list('/bin'), list('/bin'));
+  names.push('New');
+  assert.ok(homeContentDenies({ home, keep: [], list: homeListing(home, read) }).includes(home + '/New'));
+  assert.equal(reads, 3);
+});
 /** A fake home folder: path → entries; a name ending in `@` is a symlink.
  * @param {Record<string, string[]>} tree */
 const lister = (tree) => (/** @type {string} */ dir) => (tree[dir] ?? []).map(name =>

@@ -252,12 +252,12 @@ asks which server and model to use, and saves them after a test. Type
    address, or at the one in your settings. It leaves out oMLX on a machine
    that can't run it. If the one you want isn't running, it shows how to
    install it, and waits. It installs nothing itself. For a server elsewhere,
-   choose *Another address*.
-2. **Enter the API key** if the server asks for one. It stays hidden and goes
-   to that server only. Setup first checks that the program on that port
-   really is oMLX, Unsloth Studio or LM Studio. Some servers list their
-   models without a key and ask for it at the first chat: you can enter it
-   then too.
+   choose *Another address*. If a new server's short name matches an
+   existing API key, choose a different name or approve using that key.
+2. **Enter the API key** if the server asks for one. Setup checks the
+   identity of built-in servers before sending a key. The key stays hidden.
+   Some servers list their models without a key and ask for it at the
+   first chat. You can enter it then too.
 3. **Choose a model.** If the oMLX on this Mac doesn't have the suggested
    model yet, you can choose to download it here. The download runs in oMLX, so
    it goes on if you stop setup. For the other servers, setup shows how to get
@@ -294,8 +294,9 @@ already covers your choice, setup keeps that list. Otherwise a new server
 allows all its models. On a configured server, setup asks whether to add
 the selected ID or allow all its models. For a single ID, setup escapes
 wildcards so they cannot match other models if that ID disappears.
-Stopping setup saves nothing. In a container or without a terminal, the
-installer doesn't offer it.
+Stopping setup saves nothing. If another session changes the server, key
+or model choice during the test, run setup again to review the new settings.
+In a container or without a terminal, the installer doesn't offer setup.
 
 ### Turn off Unsloth's own tools
 
@@ -403,9 +404,11 @@ all. Drag to select text. File links still open the file.
   If a command times out, expand it to see its last output.
   Permission prompts and Pion warnings stay visible.
 
-Web tools read up to 512,000 bytes per response. `web_fetch` also limits
-extracted text to 50,000 UTF-16 code units. When either limit cuts a page
-short, Pion includes a notice in the text sent to the model.
+`web_fetch` extracts text from HTML and preserves formatting in responses
+labelled as plain text, Markdown or JSON. Web tools read up to 512,000 bytes
+per response. `web_fetch` also limits extracted text to 50,000 UTF-16 code
+units. When either limit cuts a page short, Pion includes a notice in the
+text sent to the model.
 
 Folding only changes the display. The model and saved chat keep the result
 subject to the usual size and context limits.
@@ -516,7 +519,8 @@ permission bits, including executable bits. File identity changes and
 custom metadata such as extended attributes may be lost.
 
 The [environment templates](#secret-files) `.env.example`, `.env.sample`
-and `.env.template` keep their separate, in-place write with link checks.
+and `.env.template` are written in place. Before saving, Pion checks for
+links and changes to the file since the edit began.
 
 ## Review changes
 
@@ -535,8 +539,10 @@ and lists other changes separately. Shell commands and other editors
 can both change files, so the list can't tell who made those edits.
 Branches of a chat share the same working tree.
 
-Use `/changes src/checkout.ts` to compare a file with the current `HEAD`.
-The diff includes earlier edits and staged changes. A new file appears
+Use `/changes src/checkout.ts` to compare a file with the current `HEAD`
+in a SHA-1 or SHA-256 repository. In a merge conflict, `HEAD` is your side
+of the merge. The listing respects `.gitignore` and the repository's
+`.git/info/exclude`. The diff includes earlier edits and staged changes. A new file appears
 as additions. Pion checks current read access and skips links, binary
 files and large comparisons. The command displays the diff locally
 without sending it to the model, staging files or undoing work.
@@ -847,7 +853,8 @@ One entry per provider in `models.json`:
 ```
 
 - pi wants a key that is not empty. For a server that asks for none, such as a
-  local LM Studio, use `"unused"`.
+  local LM Studio, use `"unused"`. When `pion setup` asks for a replacement
+  key, press **Enter** to test this value. Saving replaces the old key.
 - A key may be a **`!command`**: pi runs it and uses its output, for example
   `"key": "!security find-generic-password -s pion -w"` (macOS Keychain) or
   any secret-manager command.
@@ -1066,6 +1073,10 @@ Use **`/permissions`** for a read-only summary of this project. It shows
 folder access, home protection, sensitive-file checks, network mode, local
 ports and grants by scope. A saved grant can be suspended in closed mode.
 Deny rules always apply.
+
+Pion coordinates permission updates across local sessions. If another
+session changes the mode while the menu is open, reopen the menu to
+review the current settings before choosing again.
 
 Use **`/permissions <path>`** to check what the `read`, `edit` and `write`
 tools would do. For example, `/permissions "src/old file.ts"` shows

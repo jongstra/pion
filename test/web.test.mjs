@@ -6,7 +6,8 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchText, LocalDestinationError, webExcerpt, WEB_TRUNCATED } from "../lib/web.mjs";
+import { fetchText, LocalDestinationError, webExcerpt } from "../lib/web.mjs";
+import { WEB_TRUNCATED } from "../lib/tool-notices.mjs";
 
 const open = { allowed: ["*"], denied: [] };
 /** @param {Record<string, string[]>} table */
@@ -46,6 +47,34 @@ test("byte limits distinguish EOF from a partial response and preserve whole UTF
   const link = '<a class="result__a" href="https://example.com/">Title</a>';
   assert.deepEqual(webExcerpt(await read([Buffer.from(link), Buffer.alloc(512000, ' ')]), true),
     { text: 'Title\nhttps://example.com/\n' + WEB_TRUNCATED, truncated: true });
+});
+
+test('only HTML pages lose markup and indentation, including after redirects', async () => {
+  const code = 'type Result<T> = T | Error;\n  if (a < b && c > 0) return 1;\n';
+  const json = '{"type":"Map<K, V>", "spaces":"a  b"}';
+  for (const [type, text, expected] of [
+    ['Text/Plain; charset=UTF-8', code, code], ['text/markdown', code, code],
+    ['application/javascript', code, code], ['application/json', json, json],
+    ['application/problem+json', json, json], ['text/html', '<p>Title</p><script>hidden</script>', 'Title'],
+    ['application/xhtml+xml', '<h1>Heading</h1>', 'Heading'], ['', '<p>Unlabelled</p>', 'Unlabelled'],
+  ]) {
+    let calls = 0;
+    const page = await fetchText('https://public.example/', open, undefined, async () => ++calls === 1
+      ? new Response(null, { status: 302, headers: { location: '/file', 'content-type': 'text/html' } })
+      : new Response(Buffer.from(text), { headers: type ? { 'content-type': type } : {} }), async () => ['93.184.216.34']);
+    assert.equal(calls, 2);
+    assert.deepEqual(webExcerpt(page), { text: expected, truncated: false }, type);
+  }
+  const prefix = ' '.repeat(50000 - WEB_TRUNCATED.length - 2);
+  assert.deepEqual(webExcerpt({ text: prefix + '😺' + code, truncated: false, mediaType: 'text/plain' }),
+    { text: prefix + '\n' + WEB_TRUNCATED, truncated: true });
+});
+
+test('comparisons and malformed tags cannot swallow the next HTML element', () => {
+  const text = 'a < b<p>next</p> 1 < 2 && 3 > 0<script>if (a < b) hidden()</script ><style>hidden</style>';
+  assert.equal(webExcerpt({ text, truncated: false }).text, 'a < b next 1 < 2 && 3 > 0');
+  const broken = '<script '.repeat(4000) + '<p>last</p>';
+  assert.ok(webExcerpt({ text: broken, truncated: false }).text.endsWith('<script last'));
 });
 
 test("a web excerpt reserves room for exactly one notice and never splits a surrogate pair", () => {
@@ -95,7 +124,7 @@ test("a host allowed by name may live on a private address", async () => {
   const policy = { allowed: ["docs.corp.example", "*.corp.example", "localhost", "*"], denied: [] };
   for (const url of ["https://docs.corp.example/", "https://wiki.corp.example/", "http://localhost:1234/"]) {
     const { request, urls } = recorder();
-    assert.deepEqual(await fetchText(url, policy, undefined, request, lookup), { text: "ok", truncated: false });
+    assert.deepEqual(await fetchText(url, policy, undefined, request, lookup), { text: "ok", truncated: false, mediaType: 'text/plain' });
     assert.deepEqual(urls, [url]);
   }
 });
@@ -103,7 +132,7 @@ test("a host allowed by name may live on a private address", async () => {
 test("public hosts still work, and a name that does not resolve fails clearly", async () => {
   const { request, urls } = recorder();
   const lookup = resolver({ "public.example": ["93.184.216.34"] });
-  assert.deepEqual(await fetchText("https://public.example/", open, undefined, request, lookup), { text: "ok", truncated: false });
+  assert.deepEqual(await fetchText("https://public.example/", open, undefined, request, lookup), { text: "ok", truncated: false, mediaType: 'text/plain' });
   await assert.rejects(() => fetchText("https://nowhere.example/", open, undefined, request, lookup), /could not be resolved/);
   assert.equal(urls.length, 1);
 });
@@ -136,8 +165,9 @@ test('socket lookup is pinned per hop, with the original Host and fresh checks o
   const requests = [];
   const server = createServer((req, res) => {
     requests.push(req.headers.host + String(req.url));
-    if (req.url === '/') res.writeHead(302, { location: '/next' });
-    res.end('local test');
+    if (req.url === '/') res.writeHead(302, { location: '/next', 'content-type': 'text/html' });
+    else res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('local <T> test');
   });
   t.after(() => { server.close(); });
   server.listen(0, '127.0.0.1');
@@ -153,7 +183,7 @@ test('socket lookup is pinned per hop, with the original Host and fresh checks o
     assert.equal(name, host);
     lookups++;
     return ['127.0.0.1'];
-  }), { text: 'local test', truncated: false });
+  }), { text: 'local <T> test', truncated: false, mediaType: 'text/plain' });
   assert.equal(lookups, 2);
   assert.deepEqual(requests, [authority + '/', authority + '/next']);
   lookups = 0;

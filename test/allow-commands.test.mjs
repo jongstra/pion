@@ -30,6 +30,22 @@ afterEach(async () => {
   await start();
 });
 
+test('a symlink swap during /allow cannot redirect a temporary or saved grant', { skip }, async t => {
+  for (const [index, scope] of ['Allow for this session', 'Allow for this project', 'Allow for all projects'].entries()) {
+    const path = join(home, 'Projects', 'pending-' + index);
+    mkdirSync(path);
+    const select = t.mock.method(ctx.ui, 'select', async title => {
+      assert.ok(title.includes(path));
+      rmSync(path, { recursive: true });
+      symlinkSync(docs, path);
+      return scope;
+    });
+    assert.match(await run('allow', 'write ' + path), /path changed during approval/);
+    select.mock.restore();
+    assert.ok(!userExceptions(cwd, sandboxState.allowances).some(g => g.value === path || g.value === docs));
+  }
+});
+
 test('a target is a website or a path; what could be both is asked', () => {
   const kind = (text, existing = []) => classifyTarget(text, path => existing.includes(path));
   for (const [text, expected] of [

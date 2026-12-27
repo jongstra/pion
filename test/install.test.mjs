@@ -210,7 +210,15 @@ import { syncBuiltinESMExports } from 'node:module';
 const exists = fs.existsSync, answers = JSON.parse(process.env.PION_TEST_ANSWERS);
 fs.existsSync = path => path === '/.dockerenv' || exists(path);
 syncBuiltinESMExports();
-globalThis.fetch = async url => { if (url in answers) return Response.json(answers[url]); throw new Error('off'); };
+globalThis.fetch = async url => {
+  if (answers.edit) {
+    const dir = process.env.PI_CODING_AGENT_DIR;
+    if (exists(dir + '/.pion-state.lock')) throw new Error('lock held during server discovery');
+    fs.writeFileSync(dir + '/models.json', JSON.stringify({ providers: { edited: { baseUrl: 'https://edited.example/v1' } } }));
+  }
+  if (url in answers) return Response.json(answers[url]);
+  throw new Error('off');
+};
 `);
   const chosen = (/** @type {Record<string, unknown>} */ answers) => {
     const agent = join(f.dir, `agent-${Object.keys(answers).length}-${Object.keys(answers)[0]?.length}`);
@@ -220,6 +228,7 @@ globalThis.fetch = async url => { if (url in answers) return Response.json(answe
     return [...loadEndpoints(agent).map(({ id, baseUrl }) => `${id} ${baseUrl}`), /NOTE: no model server/.test(result.stderr)];
   };
   const host = 'http://host.docker.internal';
+  assert.deepEqual(chosen({ edit: true, [`${host}:8000/health`]: { engine_pool: {} } }), ['edited https://edited.example/v1', false]);
   assert.deepEqual(chosen({}), [`unsloth ${host}:8888/v1`, true]);
   assert.deepEqual(chosen({ [`${host}:8888/api/health`]: { service: 'Unsloth UI Backend' } }), [`unsloth ${host}:8888/v1`, false]);
   assert.deepEqual(chosen({ [`${host}:8000/health`]: { engine_pool: {} }, [`${host}:1234/api/v0/models`]: { data: [] } }), [`omlx ${host}:8000/v1`, false]);

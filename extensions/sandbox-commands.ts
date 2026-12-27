@@ -192,9 +192,6 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
       audit(ctx.cwd, 'declined', { kind: access, target: path });
       ctx.ui.notify('Nothing was changed.', 'info'); return;
     }
-    // While the question stood, a command may have put a link there.
-    const again = checkFolder(path, access, ctx.cwd);
-    if ('reason' in again || again.path !== path) { ctx.ui.notify(`${visible(path)} is no longer the folder you were asked about. Nothing was changed.`, 'warning'); return; }
     try { addFolder(ctx.cwd, path, access); }
     catch (error) { ctx.ui.notify(visible(error instanceof Error ? error.message : String(error)), 'warning'); return; }
     await refresh(ctx);

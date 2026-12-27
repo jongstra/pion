@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { visible } from '../lib/display.mjs';
 import { normalizeToolPath, toolPath } from '../lib/paths.mjs';
 import { savedImageOmission } from '../lib/read-guard.mjs';
-import { WEB_TRUNCATED } from '../lib/web.mjs';
+import { FAILURE_NOTE, LISTING_TRUNCATED, OUTPUT_TRIMMED, SEARCH_INCOMPLETE, SEARCH_TRUNCATED, WEB_TRUNCATED } from '../lib/tool-notices.mjs';
 import { incompleteTask, readPage, watchImage, type ToolStatus } from './tool-status.ts';
 
 type Context = Parameters<NonNullable<ToolRenderers['renderCall']>>[2];
@@ -173,18 +173,37 @@ function summary(name: string, text: string, theme: Theme, ctx: Context) {
   return name === 'read' ? '' : short(text.split('\n', 1)[0]);
 }
 
-// Pion appends permission decisions as separate text blocks. Budgeted tool
-// results may also have an inline note. Show those without unfolding the log.
-function separateNotices(blocks: string[], name: string, error: boolean) {
+// Permission decisions are appended as separate blocks. Recognize only
+// the tool's own inline markers, never arbitrary "[Pion: ...]" lines in
+// a file, command log or fetched page. Expansion uses the original blocks.
+function separateNotices(blocks: string[], name: string, error: boolean, partial: boolean) {
   const notices = new Set<string>();
   const output: string[] = [];
-  for (const raw of blocks) {
-    const text = name === 'bash' ? stripTerminalSequences(raw) : raw;
-    if ((error && /^Pion:/i.test(text)) || (/^\s*\[Pion: /.test(text) && text.trimEnd().endsWith(']') && !text.includes(']\n'))) {
+  for (const [index, raw] of blocks.entries()) {
+    let text = name === 'bash' ? stripTerminalSequences(raw) : raw;
+    const denial = error && /^Pion:/i.test(text) && (name !== 'bash' ||
+      text.length <= 1024 && lineCount(text) <= 6 && !/\nCommand (?:exited|timed out|aborted|terminated)/.test(text));
+    if (denial || (index > 0 && text.startsWith('\n[Pion: ') && text.endsWith(']'))) {
       notices.add(text.trim());
       continue;
     }
-    output.push(text.replace(/^\[Pion: [^\n]*\]$/gm, line => { notices.add(line); return ''; }));
+    if (error && text.includes(FAILURE_NOTE)) {
+      notices.add(FAILURE_NOTE.trim());
+      text = text.replace(FAILURE_NOTE, '');
+    }
+    const take = (note: string) => {
+      if (!text.endsWith(note)) return;
+      notices.add(note.trim());
+      text = text.slice(0, -note.length);
+    };
+    take(OUTPUT_TRIMMED);
+    if (name === 'ls') take(LISTING_TRUNCATED);
+    if (name === 'find' || name === 'grep') {
+      take(SEARCH_TRUNCATED);
+      take(SEARCH_INCOMPLETE);
+    }
+    if (partial && text.endsWith(WEB_TRUNCATED)) text = text.slice(0, -WEB_TRUNCATED.length);
+    output.push(text);
   }
   return { notices, log: output.join('\n').trimEnd() };
 }
@@ -232,8 +251,7 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
         return row;
       }
 
-      const { notices, log } = separateNotices(blocks, name, isError);
-      if (partial) notices.delete(WEB_TRUNCATED); // Included in the preview.
+      const { notices, log } = separateNotices(blocks, name, isError, partial);
       const page = name === 'read' && !isError && readPage(log, (ctx.args ?? {}) as Record<string, unknown>, details?.truncation?.outputLines);
       if (diff) {
         if (expanded) full(renderDiff(diffText(diff)));

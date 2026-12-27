@@ -148,13 +148,15 @@ test('oversized failed commands keep the diagnostic, exit code and permission no
   const log = Array.from({ length: 500 }, (_, i) => 'Setup step ' + i + '\n').join('') +
     'FAIL src/app.ts:37\nCommand exited with code 7';
   const note = '\n[Pion: check /permissions]';
-  const result = batch([...text(log), ...text(note)], true, 'bash')?.[0].text ?? '';
+  const [trimmed, decision] = batch([...text(log), ...text(note)], true, 'bash') ?? [];
+  const result = trimmed.text;
   assert.match(result, /^Setup step 0.*tool failed, output trimmed.*FAIL src\/app\.ts:37/s);
-  assert.ok(result.endsWith('Command exited with code 7' + note));
+  assert.ok(result.endsWith('Command exited with code 7'));
+  assert.equal(decision.text, note);
   assert.doesNotMatch(result, /Setup step 50\b/);
   const next = batch(text('y'.repeat(10000)), true, 'bash')?.[0].text ?? '';
   assert.ok(next.includes('tool failed'));
-  assert.ok(estimateTextTokens(result) + estimateTextTokens(next) <= 1000);
+  assert.ok(estimateTextTokens(result) + estimateTextTokens(note) + estimateTextTokens(next) <= 1000);
 });
 
 test('a very long last line, a long permission note and a tiny budget still report failure', () => {
@@ -165,6 +167,20 @@ test('a very long last line, a long permission note and a tiny budget still repo
     assert.match(result, /tool failed/);
     if (tokens >= 10) assert.ok(result.endsWith(' END'));
     assert.ok(estimateTextTokens(result) <= Math.max(4, tokens));
+  }
+});
+
+test('a short note cannot displace the exit code or split Unicode near the context limit', () => {
+  const note = '\n[Pion: check /permissions]';
+  const log = '😺'.repeat(500) + '\nCommand exited with code 127';
+  for (let tokens = 15; tokens <= 100; tokens++) {
+    const guard = outputBudget({ contextWindow: 8192, tokens: 3072 - tokens }, ui);
+    const result = guard([...text(log), ...text(note)], true, 'bash');
+    assert.ok(result);
+    assert.match(result[0].text, /Command exited with code 127$/);
+    assert.doesNotMatch(result[0].text, /[\ud800-\udfff]/u);
+    if (result[1]) assert.equal(result[1].text, note);
+    assert.ok(result.reduce((sum, item) => sum + estimateTextTokens(item.text), 0) <= tokens);
   }
 });
 

@@ -42,6 +42,20 @@ test('named comparisons overlap the reads and join both sandboxes on either fail
   }
 });
 
+test('merge conflicts compare against our HEAD, including add/add and delete conflicts', async t => {
+  const name = 'conflict.txt', path = join(cwd, name);
+  writeFileSync(path, 'work tree\n');
+  t.mock.method(sandboxManager, 'cleanupAfterCommand', () => {});
+  t.mock.method(sandboxManager, 'wrapWithSandboxArgv', async command => ({
+    argv: ['/bin/bash', '-c', command.includes('git cat-file') ? 'printf ours' : command], env: {},
+  }));
+  for (const code of ['AA', 'AU', 'UD', 'UU', 'DD', 'DU', 'UA', ' A', 'A ', 'AM', '??', 'DM']) {
+    const status = { files: new Map([[name, code]]), head: 'a'.repeat(40) };
+    const previous = ['AA', 'AU', 'UD', 'UU', 'DM'].includes(code) ? 'ours' : '';
+    assert.deepEqual(await filePair(cwd, path, status), { current: 'work tree\n', previous }, code);
+  }
+});
+
 test('a session outside Git can review file tools and respects revoked grants', { skip }, async () => {
   const entries = [];
   loaded.runtime.getActiveTools = () => ['read', 'edit', 'write'];

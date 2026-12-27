@@ -28,6 +28,10 @@ session with `webToolsForMode`. Execution checks policy again.
 A clone can ship any `.pi/` file, so nothing in the repository may widen what
 the agent can do. Never read `pion.json` or `sandbox.json` from the project.
 
+Use `withProfileLock` in `lib/profile-lock.mjs` for saved permission and
+model setting changes. Read the current file inside the lock. Keep the
+update synchronous and leave prompts and network requests outside it.
+
 ## Working on Pion
 
 - **Trying a change.** After `npm ci`, run `./bin/pion` from the checkout.
@@ -261,7 +265,10 @@ startup failure fails the check.
   It verifies the launcher's version, installed entry points and preservation
   of settings, credentials, instructions, sessions and grants. When preparing
   a release, pin the previous release commit and check its version.
-- **macOS** is run by hand.
+- **macOS** CI installs Pion in a temporary home on Node 24, checks the
+  installed runtime, runs the tools in the real sandbox and resumes a
+  saved session against a scripted server. Run the full macOS release
+  suite locally as well.
 - The tool acceptance suite (`test/sandbox-acceptance.mjs`) drives the
   registered tools and also covers project shell settings, inherited
   credentials, recursive searches and [Git review](../test/changes-acceptance.mjs)
