@@ -224,7 +224,7 @@ Good to know:
   `pion setup --help` and `pion doctor --help`. These work before setup,
   without changing settings, starting a server or contacting a model.
   The `--mode` option sets the output format. Use [`/mode`](#modes) in a
-  chat to change network access.
+  chat to change command networking or Git authentication.
 - `pion --version` shows the versions and the build
   (`~/.pion/dist/BUILD_INFO`).
 - `install.sh` checks the prerequisites again and says what to install.
@@ -390,9 +390,28 @@ mode, click the header or preview to toggle that result if your terminal
 supports mouse input. This changes only the display. The model still gets the result
 subject to the usual size and context limits.
 
+### Resuming long chats
+
+Use `pion -c` for the latest chat or `pion --resume` to choose one. Pion
+restores the conversation. Your model server holds the computation it
+can reuse. Keeping the same model, tools and network settings gives it
+the best chance of reusing the start of the request.
+
+Glimmer on oMLX normally puts today's date before the conversation.
+After midnight even a one-digit change can make the server read the whole
+chat again. Pion keeps that header date stable and gives Glimmer the new
+local date in a later message. For an older chat it uses the start time
+of the last successful reply. This applies when the server reports
+`owned_by: omlx` and the model ID contains `glimmer`. Pion leaves server
+settings alone. Compaction, a different tool list or evicted cache
+entries can still cause reprocessing.
+
 ## Session options
 
-These options can be combined. They last for this launch, including a
+The [launch presets](#modes) are `--daily` and `--sensitive`. Choose at
+most one. Pi's `--mode` still selects an output format.
+
+The options below can be combined. They last for this launch, including a
 `/mode` restart. The resume command Pion prints on exit keeps them. When
 you open a saved chat yourself, include the options you want again.
 
@@ -602,7 +621,7 @@ Running inside a dev container instead? See
 | Missing sandbox dependencies | Install the [prerequisites](#install-the-prerequisites) for your system. |
 | Linux or WSL reports `write /proc/self/uid_map` | Run as an ordinary user and check [user namespaces](#linux-and-wsl-user-namespaces). |
 | The agent cannot run `git init`, add a remote or change Git config | Pion protects Git hooks and config. Run those commands yourself. |
-| `git push` or `gh` fails | Pion blocks `~/.ssh`, `~/.config/gh` and common Git credential stores. Push from your own terminal. |
+| `git push` or `gh` fails | Commands cannot use your SSH keys or normal credential stores. Try [Git Ask](#authenticated-git) for the current branch or use your own terminal. |
 | A tool such as uv or pre-commit cannot write under `~/.cache` | Grant just its cache folder, for example `/allow ~/.cache/uv` and **Read and change**, then retry. |
 | A gated or private Hugging Face model fails to download | Download it in your own terminal. Pion blocks the usual Hugging Face token files. |
 | No models appear in `/model` | Use `/doctor` to check the endpoint. Start the server or fix the configuration, then restart Pion. |
@@ -891,8 +910,28 @@ the warning goes to standard error so it stays out of the reply. Use
 
 ## Modes
 
-A mode decides which hosts the agent can reach. Each project remembers its
-own mode; the default is `closed`.
+Open `/mode` to see the model destination, organization hosts and access
+choices. The footer shows command networking and Git authentication
+separately. A new project starts at **Network CLOSED · Git OFF**.
+
+| Preset | Switch and save for this project | Use at launch |
+|---|---|---|
+| Daily | `/mode daily` | `pion --daily` |
+| Sensitive | `/mode sensitive` | `pion --sensitive` |
+
+**Daily** selects Open and [Git Ask](#authenticated-git) where permitted.
+Use `/mode daily restricted` to choose Restricted for Daily in this
+project, or `/mode daily open` to change it back. The launch flag only
+applies in the launch folder. It leaves the project's saved mode alone.
+
+**Sensitive** selects Closed, suspends domain exceptions and revokes Git
+authentication. Use `/mode sensitive new` to start a separate chat.
+Sensitive chats stay closed on resume, even under `--daily`. Explicitly
+choose a wider setting in that chat to leave Sensitive. The launch flag
+covers every chat opened in that run until you switch. For stricter file
+rules, add `--strict-secrets`. Choose a trusted model in every mode.
+
+### Command networking
 
 |                | closed (default) | restricted | open |
 | -------------- | ---------------- | ---------- | ---- |
@@ -906,10 +945,9 @@ own mode; the default is `closed`.
 - **Sharing.** The `/share` command uploads a transcript to GitHub or Radius.
   Pion allows it only in the active project's open mode and logs the grant
   against that project. Use `/export` for a local copy.
-- **`/mode`** describes the current network access for commands and web tools.
-  **`/mode closed|restricted|open`** switches.
-  Widening asks for confirmation, with a stronger warning for `open`.
-- **Switching restarts pi** and resumes saved conversations. A session
+- **`/mode closed|restricted|open`** switches the network directly.
+  Widening asks for confirmation. Closed also turns off Git authentication.
+- **Changing the network restarts pi** and resumes saved conversations. A session
   without messages starts fresh. With `--no-session`, Pion asks before
   discarding a conversation, even when narrowing access. Cancelling keeps
   the chat and current mode unchanged. If you used `/resume` after launching
@@ -919,10 +957,8 @@ own mode; the default is `closed`.
 - **The curated set** is `openModeExtraDomains` in `org-config.json`: edit it
   to fit your organization.
 
-Modes change the network and nothing else. The sandbox around commands, the
-secret-file guard and folder permissions work the same in all three. The model
-endpoint is not part of this: pi talks to it from outside the sandbox, under
-its own rules.
+The secret-file guard and folder permissions work the same in all three.
+Pi talks to the model from outside the command sandbox.
 
 **What can leave your machine.** In every mode, Pion sends prompts and tool
 results to the configured model. Commands can also upload files to services
@@ -930,9 +966,47 @@ they can reach. For example, `restricted` allows GitHub, where anyone with
 an account can upload. For sensitive work, use `closed` and check the hosts
 in `restrictedDomains`.
 
+### Authenticated Git
+
+In an interactive terminal, use `/mode git ask` in Restricted or Open,
+then ask Pion to fetch or push the current branch. The main agent gets
+one tool, `git_remote`, with two actions. It works from the repository root.
+
+- **Fetch** asks every time. It downloads the current branch and updates
+  `origin/<branch>`. It leaves your working tree and local branch alone.
+- **Push** shows the SSH destination, branch, expected tip and proposed
+  commit. Inspect the commits or diff before choosing **Allow once**.
+  A new branch requires a one-time approval. If the remote has changed,
+  fetch and reconcile the branch first.
+- **Session approval** allows later fast-forwards to the same branch
+  without another prompt. The footer shows `Git PUSH · origin/<branch>`.
+  This includes future commits you haven't reviewed. Changing the
+  repository, remote, branch, tracking tip, model, session or effective rules
+  invalidates the approval. Restarting or resuming never restores it.
+- **Revoke** with `/mode git ask` to ask again or `/mode git off` to
+  disable the tool. Neither restarts the chat. Under `--daily` these
+  toggles apply to the current launch. An update already accepted by
+  the server cannot be recalled.
+
+Use one direct `origin` on GitHub.com or GitLab.com. Pion uses SSH even
+for an HTTPS origin. It requires system Git and OpenSSH, a known host key,
+and a default key or SSH agent that works without prompting. It ignores
+personal SSH configuration, Git credential helpers and project hooks,
+including pre-push checks. Run any required checks yourself. The helper
+uses an isolated repository outside the command sandbox. Only the
+approved operation can use SSH. It handles complete SHA-1 histories
+with a pack up to 64 MiB. For larger transfers or custom setups, use
+your own terminal.
+
+Git Ask excludes subagents, print and RPC runs, review mode, force
+updates, deletions, tags and releases. Use `--exclude-tools git_remote`
+or a [policy file](#policy-files) to disable it. **Git OFF** controls
+Pion-managed authentication. Public Git operations still follow the
+command network rules.
+
 **Tasks to run yourself**
 
-- **Push or log in.** Pion blocks `~/.ssh`, common Git credential stores
+- **Log in or change Git configuration.** Pion blocks `~/.ssh`, common Git credential stores
   and `~/.config/gh`. Commands inherit a limited set of environment variables.
   Tokens stored in readable files can still be used.
 - **Install system packages** (`apt`, `dnf`, `brew install`). This usually
@@ -1303,9 +1377,9 @@ per tool.
 ### Policy files
 
 A policy file tightens the rules. There are three, all optional, and all take
-the same three settings:
+the same settings.
 
-    { "allowOpenMode": false, "secretGuard": "block", "protectHome": true }
+    { "allowOpenMode": false, "allowGitRemote": false, "secretGuard": "block", "protectHome": true }
 
 | File | Whose | Applies to |
 |------|-------|------------|
@@ -1313,7 +1387,8 @@ the same three settings:
 | `~/.pion/agent/policy.json` | yours | all your projects |
 | `/etc/pion/policy.json` | the administrator's | every user and project on the machine |
 
-They can only tighten. Open mode is forbidden when one file forbids it, file
+Any file can disable authenticated Git with `"allowGitRemote": false`.
+Open mode is forbidden when one file forbids it, file
 tools refuse [ask-first files](#secret-files) when one sets `"secretGuard": "block"`, and home
 content is protected when one asks for it (see
 [What commands may read](#what-commands-may-read)); no file can undo another.
@@ -1556,7 +1631,8 @@ file names in the task. The parent receives the reports in task order.
 | `read` (default) | 1–8, three at a time | `read`, `grep`, `find`, `ls` |
 | `work` | 1–8, one after another | the read tools plus `edit`, `write`, `bash` |
 
-Workers use the active model, session permissions and sandbox. Tools you
+Workers share file rules and the command sandbox. Authenticated Git stays
+with the main agent. Tools you
 disabled stay disabled. Workers cannot delegate further. A worker must
 read a file itself for the [overwrite guard](#guardrails-against-agent-mistakes)
 to count the read. Edits take effect in the same working tree and remain
@@ -1682,7 +1758,7 @@ and skills written for other harnesses may name tools pi does not have
 
 ## What the sandbox does and does not protect against
 
-![Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.](how-pion-works.svg)
+![Pion and its subagents share the same model and command sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.](how-pion-works.svg)
 
 **Pion limits where commands can read, write and connect.** Its
 [secret-file rules](#secret-files) match paths and filenames. A command
@@ -1691,7 +1767,8 @@ can read a key stored as `client.pem` in the project without asking.
 **The operating system sandboxes agent commands and most file operations.**
 Pion checks file tool requests before running them. Pion and pi themselves
 run with your permissions, so the sandbox cannot contain a bug in either.
-Model requests and web tools run outside the sandbox, as do startup reads of
+Model requests, web tools and approved [Git transfers](#authenticated-git)
+run outside the command sandbox, as do startup reads of
 `AGENTS.md` and `CLAUDE.md` and writes to templates such as `.env.example`.
 Pion checks the targets of project instruction links before sending the
 contents to the model. Template writes refuse links. Before a `write`,

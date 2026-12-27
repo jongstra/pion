@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tempFolder } from "./home-fixture.mjs";
 import { join } from "node:path";
-import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
+import { applyMode, effectiveAccess, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
 import { effectivePolicy } from "../lib/policy.mjs";
 import { projectStatePath } from "../lib/paths.mjs";
 import { writeJson } from "../lib/settings.mjs";
@@ -23,6 +23,57 @@ test("the default mode is closed; open mode is allowed until a policy forbids it
   const cwd = repo();
   assert.equal(getMode(cwd), "closed");
   assert.equal(openModeAllowed(cwd), true);
+});
+
+test('Daily stays in the launch project and Sensitive narrows every project without erasing preferences', t => {
+  const cwd = repo(), other = repo();
+  t.after(() => {
+    delete process.env.PION_DAILY_PROJECT;
+    delete process.env.PION_SENSITIVE_SESSION;
+    delete process.env.PION_REVIEW;
+  });
+  writeJson(join(cwd, '.pi', 'pion.json'), { mode: 'open', gitAuth: 'ask' });
+  const access = (dir = cwd) => {
+    const { mode, gitAuth } = effectivePolicy(dir);
+    return [mode, gitAuth];
+  };
+  assert.deepEqual(access(), ['closed', 'off']);
+  process.env.PION_DAILY_PROJECT = cwd;
+  assert.deepEqual(access(), ['open', 'ask']);
+  assert.deepEqual(access(other), ['closed', 'off']);
+  assert.equal(getMode(cwd), 'closed');
+  applyMode(cwd, 'restricted', org, { dailyMode: 'restricted', gitAuth: 'ask' });
+  assert.deepEqual(access(), ['restricted', 'ask']);
+  process.env.PION_REVIEW = '1';
+  assert.deepEqual(access(), ['restricted', 'off']);
+  delete process.env.PION_REVIEW;
+  applyMode(other, 'open', org, { gitAuth: 'ask' });
+  process.env.PION_SENSITIVE_SESSION = '1';
+  assert.deepEqual(access(), ['closed', 'off']);
+  assert.deepEqual(access(other), ['closed', 'off']);
+  assert.equal(effectiveAccess(cwd).dailyMode, 'restricted');
+  delete process.env.PION_SENSITIVE_SESSION;
+  delete process.env.PION_DAILY_PROJECT;
+  assert.deepEqual(access(), ['restricted', 'ask']);
+  applyMode(cwd, 'closed', org);
+  applyMode(cwd, 'open', org);
+  assert.deepEqual(access(), ['open', 'off']);
+  assert.equal(effectiveAccess(cwd).dailyMode, 'restricted');
+});
+
+test('Git authentication requires explicit opt-in and policy can only narrow it', t => {
+  const cwd = repo(), user = join(process.env.PI_CODING_AGENT_DIR ?? '', 'policy.json');
+  const project = join(cwd, '.pi', 'policy.json');
+  t.after(() => writeJson(user, {}));
+  writeJson(project, { allowGitRemote: true });
+  applyMode(cwd, 'open');
+  assert.equal(effectivePolicy(cwd).gitAuth, 'off');
+  applyMode(cwd, 'open', org, { gitAuth: 'ask' });
+  assert.equal(effectivePolicy(cwd).gitAuth, 'ask');
+  writeJson(user, { allowGitRemote: false });
+  assert.equal(effectivePolicy(cwd).gitAuth, 'off');
+  writeJson(project, { allowGitRemote: 'yes' });
+  assert.throws(() => effectivePolicy(cwd), /invalid/);
 });
 
 test("getMode reads the three modes and falls back to closed on anything else", () => {

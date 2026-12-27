@@ -20,6 +20,21 @@ const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 /** @param {string} file */
 const mode = (file) => statSync(file).mode & 0o777;
 
+test('launch presets are explicit, scoped and never inherited from the shell', () => {
+  const f = fixture(), file = join(f.repo, 'child.json');
+  for (const preset of ['', '--sensitive', '--daily']) {
+    const { status, runs, stderr } = runLauncher(f, { PI_STUB_ENV: file, PION_SENSITIVE: '1', PION_SENSITIVE_SESSION: '1',
+      PION_DAILY_PROJECT: '/foreign', PION_DAILY_GIT_OFF: '1' }, preset ? [preset] : []);
+    assert.equal(status, 0, stderr);
+    assert.doesNotMatch(runs.at(-1) ?? '', /--daily|--sensitive/);
+    const env = json(file);
+    assert.equal(env.PION_DAILY_PROJECT, preset === '--daily' ? realpathSync(f.repo) : undefined);
+    assert.equal(env.PION_SENSITIVE, preset === '--sensitive' ? '1' : undefined);
+    assert.equal(env.PION_SENSITIVE_SESSION, undefined);
+    assert.equal(env.PION_DAILY_GIT_OFF, undefined);
+  }
+});
+
 test("Pion help works offline before setup, without sandbox binaries or a pi launch", () => {
   const f = fixture();
   const bin = tempFolder("pion-help-bin-");

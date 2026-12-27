@@ -9,6 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getAgentDir, parseArgs } from "@earendil-works/pi-coding-agent";
 import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
 import { configuredModel, discoverModels, modelEntry, modelName, selectedModel } from "../lib/provider-models.mjs";
+import { glimmerDate, withGlimmerDate } from "../lib/glimmer-date.mjs";
 import { storedApiKey } from "../lib/pi-credentials.mjs";
 
 // Local servers can spend minutes reading a long chat. Time the main turn
@@ -135,6 +136,27 @@ export default async function (pi: ExtensionAPI) {
       };
     }),
   );
+
+  // Only servers advertising oMLX Glimmer receive this template option.
+  // Read the active projection once per user turn, never for every tool call.
+  const dated = new Set(discovered.flatMap(({ endpoint, models }) =>
+    models.filter(m => m.glimmerDate).map(m => JSON.stringify([endpoint.id, m.id]))));
+  if (dated.size) {
+    let current: { provider: string, model: string, anchor: string } | undefined;
+    pi.on('before_agent_start', (_event, ctx) => {
+      current = undefined;
+      if (!ctx.model || !dated.has(JSON.stringify([ctx.model.provider, ctx.model.id]))) return;
+      const { anchor, message, record } = glimmerDate(ctx.sessionManager.buildContextEntries());
+      current = { provider: ctx.model.provider, model: ctx.model.id, anchor };
+      if (record) pi.appendEntry(record.tag, record.data);
+      if (message) return { message };
+    });
+    pi.on('before_provider_request', ({ payload }, ctx) => {
+      if (current && current.provider === ctx.model?.provider && current.model === ctx.model.id)
+        return withGlimmerDate(payload, current.model, current.anchor);
+    });
+    pi.on('session_start', () => { current = undefined; });
+  }
 
   // Pi can stop before session_start when an explicit --model is missing.
   // Explain the restriction before its generic login advice.

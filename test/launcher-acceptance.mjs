@@ -273,10 +273,79 @@ async function limits(settings) {
   console.log('PION RUN LIMITS: ALL PASS');
 }
 
+// A launch preset is scoped to one project. A Sensitive chat can tighten
+// another launch even when the project later changes. Exercise real request
+// bodies so a restored tool list cannot silently re-enable a disabled tool.
+async function presetChecks(settings) {
+  const { projectStatePath } = await import(join(root, 'lib/paths.mjs'));
+  const state = projectStatePath(repo, 'pion.json', agent);
+  const path = join(fixture, 'sensitive-session.jsonl');
+  const capture = async (args, dir = repo) => {
+    const result = await launch(settings, args, dir);
+    assert.equal(result.code, 0, result.output);
+    const body = JSON.parse(lastRequest);
+    assert.ok(!body.tools?.some(t => t.function.name === 'git_remote'), 'no interactive Git in print mode');
+    assert.ok(!('chat_template_kwargs' in body));
+    return (body.tools ?? []).map(t => t.function.name).filter(n => n.startsWith('web_')).sort();
+  };
+  assert.deepEqual(await capture(['--daily', '--no-session']), ['web_fetch', 'web_search']);
+  assert.equal(JSON.parse(readFileSync(state)).mode, 'closed');
+  assert.deepEqual(await capture(['--daily', '--no-session', '--tools', 'read,git_remote']), []);
+  assert.deepEqual(await capture(['--daily', '--no-session', '--no-tools']), []);
+  assert.deepEqual(await capture(['--daily', '--no-session', '--review']), []);
+  writeFileSync(state, JSON.stringify({ mode: 'open', gitAuth: 'ask', dailyMode: 'restricted' }));
+  assert.deepEqual(await capture(['--daily', '--no-session']), ['web_search']);
+  assert.deepEqual(await capture(['--sensitive', '--session', path]), []);
+  assert.equal(JSON.parse(readFileSync(state)).mode, 'open');
+  assert.deepEqual(await capture(['--session', path]), []);
+  assert.deepEqual(await capture(['--daily', '--session', path]), []);
+  assert.deepEqual(await capture(['--no-session']), ['web_fetch', 'web_search']);
+  writeFileSync(state, JSON.stringify({ mode: 'closed' }));
+  const other = join(fixture, 'other');
+  mkdirSync(other);
+  const file = join(fixture, 'normal.jsonl');
+  assert.deepEqual(await capture(['--session', file]), []);
+  assert.deepEqual(await capture(['--daily', '--session', file], other), []);
+}
+
+async function dateChecks(settings) {
+  const path = join(fixture, 'date-session.jsonl');
+  const previous = model;
+  model = { id: 'fixture-glimmer', owned_by: 'omlx', context_length: 262144 };
+  const capture = async () => {
+    const run = await launch({ ...settings, defaultModel: model.id }, ['--session', path]);
+    assert.equal(run.code, 0, run.output);
+    return JSON.parse(lastRequest);
+  };
+  const first = await capture();
+  // Simulate the last pre-upgrade request starting a day earlier.
+  const transcript = readFileSync(path, 'utf8').trimEnd().split('\n').map(l => JSON.parse(l));
+  const old = new Date();
+  old.setDate(old.getDate() - 1);
+  const header = new Date(old.getTime() - old.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  for (const entry of transcript) {
+    if (entry.message?.role === 'assistant') entry.message.timestamp = old.getTime();
+    if (entry.customType === 'pion-glimmer-date') entry.customType = 'unrelated-metadata';
+  }
+  writeFileSync(path, transcript.map(e => JSON.stringify(e) + '\n').join(''));
+  const next = await capture(), resumed = await capture();
+  for (const body of [next, resumed]) {
+    assert.equal(body.chat_template_kwargs.current_date, header);
+    assert.deepEqual(body.tools, first.tools);
+    assert.deepEqual(body.messages.slice(0, first.messages.length), first.messages);
+    assert.equal(JSON.stringify(body.messages).match(/current local date is/g)?.length, 1);
+  }
+  assert.deepEqual(resumed.messages.slice(0, next.messages.length), next.messages);
+  model = previous;
+}
+
 async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   if (process.argv.includes('--benchmark')) return benchmark(settings);
   if (process.argv.includes('--vision')) return visionChecks(settings);
+  await presetChecks(settings);
+  await dateChecks(settings);
+  if (process.argv.includes('--presets')) return;
   await limits(settings);
   if (process.argv.includes('--limits')) return;
   await visionChecks(settings);

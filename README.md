@@ -74,6 +74,20 @@ Use `/model` to switch models. **Enter** selects one for this chat and
 **Ctrl+S** saves a default. To [use just one server](docs/reference.md#session-options),
 start with `pion --only-provider NAME --model ID`.
 
+### Choose network and Git access
+
+Open `/mode` to choose a [preset](docs/reference.md#modes) for this project.
+New projects start closed with Git authentication off.
+
+| Preset | In a chat | At launch | Access |
+|---|---|---|---|
+| Daily | `/mode daily` | `pion --daily` | Open by default. Ask before authenticated Git. |
+| Sensitive | `/mode sensitive` | `pion --sensitive` | Organization hosts only. Git off. Stays closed on resume. |
+
+Prefer fewer hosts? Use `/mode daily restricted`. For [Git over SSH](docs/reference.md#authenticated-git),
+review the branch and commits before approving a push. `/mode git off`
+revokes access without restarting. The footer shows both settings.
+
 ### Run a one-off review
 
 `--review` gives the agent only `read`, `grep`, `find` and `ls`. Use `-p`
@@ -91,7 +105,7 @@ A stopped run can still leave completed edits and shell changes.
 
 ## How it works
 
-![Pion and its subagents use the same model and session permissions. Prompts and tool results go to the model outside the sandbox. The OS sandbox runs agent commands with internet access closed by default.](docs/overview.svg)
+![Pion and its subagents use the same model and command sandbox. Prompts and tool results go to the model outside the sandbox. Commands start with internet access closed.](docs/overview.svg)
 
 [View the detailed diagram (SVG)](docs/how-pion-works.svg)
 
@@ -125,8 +139,9 @@ For an interactive version of the diagram, open
 ## Delegate a task
 
 Try *“Use two read-only subagents to trace the login flow and check its
-tests.”* [Subagents](docs/reference.md#subagents) share your model, permissions
-and sandbox. Up to three read-only tasks run in parallel by default. Change
+tests.”* [Subagents](docs/reference.md#subagents) share your model and
+sandbox. Only the main chat can request authenticated Git.
+Up to three read-only tasks run in parallel by default. Change
 that with `/subagents`. Work subagents edit the same files, one task at a time.
 
 ## Work in several folders

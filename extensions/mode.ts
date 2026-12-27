@@ -1,132 +1,172 @@
+import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { audit } from '../lib/audit.mjs';
+import { visible } from '../lib/display.mjs';
+import { applyMode, effectiveAccess, getMode, openModeAllowed, repoStateNotice, type Access } from '../lib/mode.mjs';
+import { baseProfile } from '../lib/profiles.mjs';
 import { sessionRestrictions } from '../lib/session-options.mjs';
-import { parseArgs, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolve } from "node:path";
-import { existsSync } from "node:fs";
-import { audit } from "../lib/audit.mjs";
-import { applyMode, effectiveMode, getMode, openModeAllowed, repoStateNotice } from "../lib/mode.mjs";
+import { registerGitRemote } from './git-remote.ts';
 
 const network = {
   closed: "Only hosts on your organization's list. No web search.",
-  restricted: "Curated and approved hosts, plus web search.",
-  open: "Public internet, search and page fetching. Highest risk of data leaks.",
+  restricted: 'Curated and approved hosts, plus web search.',
+  open: 'Public internet, search and page fetching. Highest risk of data leaks.',
 };
-type Mode = keyof typeof network;
-const choices = Object.entries(network).map(([value, description]) => ({ value, label: value, description }));
-
-// applyMode, plus the one thing it can do that the user must hear about: a
-// saved project sandbox.json that did not parse is unrepairable, so it is rebuilt from
-// the base profile and anything hand-added to it is gone. Both call sites
-// report it — a mode switch can be the first thing to touch a file that was
-// hand-edited mid-session.
-function applyModeReporting(ctx: ExtensionContext, mode: Mode): void {
-  if (!applyMode(ctx.cwd, mode).corrupt) return;
-  ctx.ui.notify(
-    "This project's saved sandbox.json did not parse and was rebuilt from the Pion base profile: " +
-      "any domains or paths you had added to it by hand are gone. Re-add them and " +
-      "check the JSON is valid.",
-    "warning",
-  );
+const actions = {
+  daily: 'Daily · preferred network and Git Ask',
+  sensitive: 'Sensitive · Closed and Git Off',
+  'sensitive new': 'Sensitive · start a separate chat',
+  'git ask': 'Ask before authenticated fetch or push',
+  'git off': 'Turn off Git authentication and revoke push access',
+  ...network,
+  'daily restricted': 'Make Restricted your Daily default',
+  'daily open': 'Make Open your Daily default',
+};
+const choices = Object.entries(actions).map(([value, description]) => ({ value, label: value, description }));
+const marker = 'pion-sensitive';
+function marked(ctx: ExtensionContext) {
+  const entry = ctx.sessionManager?.getEntries().findLast(e => e.type === 'custom' && e.customType === marker);
+  return entry?.type === 'custom' && entry.data === true;
 }
 
-function setStatus(ctx: ExtensionContext, mode: Mode): void {
-  const icon = mode === "closed" ? "🔒" : "🌐";
-  const open = mode === "open";
-  ctx.ui.setStatus("pion-mode", ctx.ui.theme.fg(open ? "warning" : "accent",
-    `${icon} Pion${sessionRestrictions().review ? ' · review' : ''} · Network mode ${open ? "OPEN" : mode}`));
+function apply(ctx: ExtensionContext, mode: Access['mode'], options?: Partial<Access>) {
+  if (applyMode(ctx.cwd, mode, undefined, options).corrupt)
+    ctx.ui.notify('This project’s sandbox.json did not parse and was rebuilt. Re-add any domains or paths you added by hand.', 'warning');
+}
+
+function info(ctx: ExtensionContext, current: Access) {
+  const hosts = baseProfile('closed').network.allowedDomains.map(visible).join(', ') || 'none';
+  const model = ctx.model && URL.parse(ctx.model.baseUrl)?.origin;
+  return `Network ${current.mode} · Git ${current.gitAuth.toUpperCase()} · Daily ${current.dailyMode}\n${network[current.mode]}\n` +
+    `Closed still allows organization hosts (${hosts}).\n` +
+    `Pion sends prompts and tool results to your model in every mode.\n` +
+    `Model requests (${model || 'no endpoint selected'}) run outside the command sandbox. See /sandbox for the rules.`;
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.on("session_start", async (_event, ctx) => {
-    const mode = effectiveMode(ctx.cwd);
-    // Only a saved "open" that a policy file forbids differs: it is saved as restricted below.
-    if (mode !== getMode(ctx.cwd)) {
-      ctx.ui.notify(
-        "Open mode is forbidden by a policy file (/sandbox names it). Reverting this repo to restricted.",
-        "warning",
-      );
-    }
-    // No restart needed after (re)materializing the project sandbox.json: session_start
-    // handlers run sequentially in package.json extension order, and Pion
-    // is listed after mode.ts — its SandboxManager.initialize() reads the config
-    // fresh AFTER applyMode wrote it (and per-call guards re-read it anyway).
-    applyModeReporting(ctx, mode);
+  function status(ctx: ExtensionContext, branch?: string) {
+    const { mode, gitAuth } = effectiveAccess(ctx.cwd);
+    const auth = branch ? `PUSH · origin/${branch}` : gitAuth === 'ask' && git.available(ctx) ? 'ASK' : 'OFF';
+    const label = `Network ${mode.toUpperCase()} · Git ${auth}${sessionRestrictions().review ? ' · review' : ''}`;
+    ctx.ui.setStatus('pion-mode', ctx.ui.theme.fg(mode === 'open' || branch ? 'warning' : 'accent', label));
+  }
+  const git = registerGitRemote(pi, status);
+  pi.on('session_start', (_event, ctx) => {
+    // A transcript can only tighten access. The launcher clears this variable
+    // on every restart. Re-evaluate it on in-process session changes too.
+    const locked = marked(ctx);
+    if (locked) process.env.PION_SENSITIVE_SESSION = '1';
+    else delete process.env.PION_SENSITIVE_SESSION;
+    const current = effectiveAccess(ctx.cwd);
+    const saved = getMode(ctx.cwd);
+    const capped = saved === 'open' && !openModeAllowed(ctx.cwd);
+    if (capped || current.daily && current.dailyMode !== current.mode)
+      ctx.ui.notify('Open mode is forbidden by a policy file. Using Restricted for Open requests. See /sandbox.', 'warning');
+    // Keep launch-only presets out of the saved project profile.
+    apply(ctx, capped ? 'restricted' : saved);
     const notice = repoStateNotice(ctx.cwd);
-    if (notice) ctx.ui.notify(notice, "warning");
-    setStatus(ctx, mode);
+    if (notice) ctx.ui.notify(notice, 'warning');
+    if (current.sensitive) {
+      if (!locked) pi.appendEntry(marker, true);
+      ctx.ui.notify(`Sensitive chat · ${info(ctx, current)}`, 'info');
+    }
+    git.sync(ctx);
+    status(ctx);
   });
+  pi.on('session_tree', (_event, ctx) => { git.sync(ctx); status(ctx); });
 
-  pi.registerCommand("mode", {
-    description: "Show or change network access for commands and web tools",
-    getArgumentCompletions: (prefix: string) => choices.filter(m => m.value.startsWith(prefix)),
+  pi.registerCommand('mode', {
+    description: 'Choose Daily, Sensitive, command networking or Git authentication',
+    getArgumentCompletions: prefix => choices.filter(m => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
-      const target = args?.trim();
-      const current = effectiveMode(ctx.cwd);
-
+      let target = args.trim().toLowerCase();
+      const current = effectiveAccess(ctx.cwd);
+      const savedMode = getMode(ctx.cwd);
+      const unchanged = () => savedMode === getMode(ctx.cwd) && JSON.stringify(current) === JSON.stringify(effectiveAccess(ctx.cwd));
+      const stale = () => ctx.ui.notify('Permissions changed while you were choosing. Check /mode and try again.', 'warning');
+      const dailyMode = openModeAllowed(ctx.cwd) ? current.dailyMode : 'restricted';
       if (!target) {
-        ctx.ui.notify(
-          `Command network mode for this project · ${current}\n${network[current]}\n` +
-          "Pion sends prompts and tool results to your model in every mode.\n" +
-          "Model requests run outside the command sandbox. See /sandbox for the rules.",
-          "info",
-        );
-        return;
+        const summary = info(ctx, current) + (git.branch() ? `\nPush approved for origin/${git.branch()} this session.` : '');
+        if (!ctx.hasUI) return ctx.ui.notify(summary, 'info');
+        const choices = new Map([
+          [`Daily · Network ${dailyMode.toUpperCase()} · Git ${current.gitAllowed ? 'ASK' : 'OFF'}`, 'daily'],
+          ['Sensitive · Network CLOSED · Git OFF', 'sensitive'],
+          ['Sensitive · Start a fresh chat', 'sensitive new'],
+          ...(git.branch() ? [['Git · End session approval and ask again', 'git ask'] as const] : []),
+          [current.gitAuth === 'ask' ? 'Git · Turn off and revoke' : 'Git · Ask before fetch or push', current.gitAuth === 'ask' ? 'git off' : 'git ask'],
+          ...Object.keys(network).map(m => [`Network · ${m}`, m] as const),
+          [current.dailyMode === 'open' ? 'Daily · Prefer Restricted' : 'Daily · Prefer Open', current.dailyMode === 'open' ? 'daily restricted' : 'daily open'],
+        ]);
+        const choice = await ctx.ui.select(summary, [...choices.keys()]);
+        if (!choice) return;
+        if (!unchanged()) return stale();
+        target = choices.get(choice) ?? '';
       }
-      if (target !== "closed" && target !== "restricted" && target !== "open") {
-        ctx.ui.notify(`Unknown mode "${target}". Use /mode closed, restricted, or open.`, "error");
-        return;
+      if (!Object.hasOwn(actions, target)) return ctx.ui.notify('Unknown choice. Use /mode to see the options.', 'error');
+      const daily = target.startsWith('daily'), sensitive = target.startsWith('sensitive'), fresh = target === 'sensitive new';
+      const preference = target === 'daily restricted' ? 'restricted' : target === 'daily open' ? 'open' : undefined;
+      const mode = daily ? preference ?? dailyMode : sensitive ? 'closed'
+        : target.startsWith('git ') ? current.mode : target as Access['mode'];
+      if (mode === 'open' && !openModeAllowed(ctx.cwd)) return ctx.ui.notify('Open mode is forbidden here by policy. See /sandbox.', 'error');
+      if (target === 'git ask' && (mode === 'closed' || !current.gitAllowed))
+        return ctx.ui.notify('Git Ask requires Restricted or Open and permission from policy. It is off in review mode.', 'error');
+      if (target.startsWith('git ')) {
+        // Git never changes the command sandbox. Revoke in place, including
+        // in an unsaved conversation, without touching its network choice.
+        const ask = target === 'git ask';
+        if (ask && current.gitAuth !== 'ask') {
+          if (!git.available(ctx)) return ctx.ui.notify('Git authentication needs an interactive terminal with git_remote enabled.', 'warning');
+          if (!await ctx.ui.confirm('Enable Git Ask?', 'The agent can request SSH fetches and pushes. Each needs your approval. ' +
+              (current.daily ? 'This applies to this launch.' : 'This preference is saved for this project.'))) return;
+          if (!unchanged()) return stale();
+        }
+        git.reset();
+        if (current.daily) process.env.PION_DAILY_GIT_OFF = ask ? '0' : '1';
+        else if (!current.sensitive) apply(ctx, mode, { gitAuth: ask ? 'ask' : 'off' });
+        audit(ctx.cwd, 'mode', { from: current.mode, to: current.mode, gitAuth: ask ? 'ask' : 'off' });
+        git.sync(ctx);
+        status(ctx);
+        return ctx.ui.notify(ask ? 'Git ASK · fetches and pushes require approval.' : 'Git OFF · push approval revoked.', 'info');
       }
-      if (target === "open" && !openModeAllowed(ctx.cwd)) {
-        ctx.ui.notify("Open mode is forbidden here by a policy file (/sandbox names it).", "error");
-        return;
-      }
-      if (target === current && target === getMode(ctx.cwd)) {
-        ctx.ui.notify(`Already in ${current} mode`, "info");
-        return;
-      }
-      // A session id alone cannot restore an in-memory conversation.
+      const gitAuth = mode === 'closed' || !current.gitAllowed ? 'off' : daily ? 'ask' : current.gitAuth;
+      if (mode === current.mode && gitAuth === current.gitAuth && !fresh && !current.daily &&
+          (!preference || preference === current.dailyMode) && (!sensitive || marked(ctx)) && mode === savedMode && !git.branch())
+        return ctx.ui.notify(`Already in ${mode} mode · Git ${gitAuth.toUpperCase()}`, 'info');
+
       const file = ctx.sessionManager.getSessionFile();
       const saved = file && existsSync(file) ? resolve(file) : undefined;
-      // Include other branches, but ignore setup entries like the system prompt.
-      const dropsChat = !saved && ctx.sessionManager.getEntries().some(entry =>
-        entry.type === "message" && entry.message.role !== "system");
-      // /resume can open a saved file, but the launcher still keeps --no-session.
+      const dropsChat = !saved && ctx.sessionManager.getEntries().some(e => e.type === 'message' && e.message.role !== 'system');
       const noSession = parseArgs(process.argv.slice(2)).noSession;
-      const restart = saved && !noSession ? "Pion will try to resume your saved chat." : "A new chat starts.";
+      const restart = !fresh && saved && !noSession ? 'Pion will try to resume your saved chat.' : 'A new chat starts.';
       const warnings = [];
-      if (target === "restricted" && current === "closed") {
-        warnings.push(
-          "Loads DuckDuckGo search (web_search only) and allowlists a curated set of\n" +
-            "dev/data domains (GitHub, GitLab, PyPI, Hugging Face, Google Drive, …).\n" +
-            "Saved domain exceptions also apply. New domains require permission.",
-        );
-      } else if (target === "open") {
-        warnings.push(
-          "The agent can reach the public internet. An injected page could trick it\n" +
-            "into sending project data to another site. Private hosts still need\n" +
-            "explicit permission. Denials and secret guards stay active.\n" +
-            "Run /mode closed or /mode restricted to limit access again.",
-        );
-      }
-      if (dropsChat) warnings.push("Restarting will discard this unsaved conversation.");
+      const from = current.daily ? savedMode : current.mode;
+      if (mode === 'open' && (from !== 'open' || current.mode !== 'open'))
+        warnings.push('The agent can reach the public internet. An injected page could trick it into sending project data elsewhere. Private hosts still need permission. Denials and secret guards stay active.');
+      if (mode === 'restricted' && (from === 'closed' || current.mode === 'closed'))
+        warnings.push('Allow web search, curated hosts and saved domain exceptions. Other hosts need permission.');
+      if (gitAuth === 'ask' && (current.gitAuth !== 'ask' || current.daily))
+        warnings.push('Allow the agent to request authenticated fetches and pushes over SSH. Git needs a separate approval before connecting.');
+      if (dropsChat) warnings.push('Restarting will discard this unsaved conversation.');
       if (saved && noSession) warnings.push("With --no-session, this saved chat won't reopen automatically.");
       if (warnings.length) {
-        if (!ctx.hasUI) {
-          ctx.ui.notify("Mode unchanged. Switching requires confirmation.\n" + warnings.join("\n"), "warning");
-          return;
-        }
-        warnings.push(`This setting persists for this repo. Pion will restart. ${restart}`);
-        const label = target === "open" ? "OPEN" : target;
-        if (!await ctx.ui.confirm(`Switch this repo to ${label} mode?`, warnings.join("\n"))) return;
+        if (!ctx.hasUI) return ctx.ui.notify('Mode unchanged. Switching requires confirmation.\n' + warnings.join('\n'), 'warning');
+        warnings.push(`This setting persists for this project. Pion will restart. ${restart}`);
+        if (saved && !fresh) warnings.push('Changing tools may make the model reprocess a long chat.');
+        if (!await ctx.ui.confirm(`Network ${mode.toUpperCase()} · Git ${gitAuth.toUpperCase()}?`, warnings.join('\n\n'))) return;
+        if (!unchanged()) return stale();
       }
 
-      applyModeReporting(ctx, target);
-      audit(ctx.cwd, 'mode', { from: current, to: target });
-      if (target === 'closed') ctx.ui.notify('Domain exceptions are suspended in closed mode. Saved exceptions resume in restricted/open mode.', 'info');
-      setStatus(ctx, target);
-      ctx.ui.notify(`Pion mode → ${target}. Restarting Pion. ${restart}`, "info");
-      // Only the launcher that started this pi receives it, also after /resume switched projects.
-      process.send?.({ type: "pion:restart", cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
-        sessionFile: noSession ? undefined : saved });
+      git.reset();
+      apply(ctx, mode, { gitAuth, ...(preference && { dailyMode: preference }) });
+      if (!fresh && (sensitive || mode !== 'closed') && sensitive !== marked(ctx)) pi.appendEntry(marker, sensitive);
+      audit(ctx.cwd, 'mode', { from: current.mode, to: mode, gitAuth });
+      if (mode === 'closed') ctx.ui.notify('Domain exceptions are suspended. /new starts a separate chat.', 'info');
+      ctx.ui.notify(`Network ${mode.toUpperCase()} · Git ${gitAuth.toUpperCase()}. Restarting Pion. ${restart}`, 'info');
+      process.send?.({ type: 'pion:restart', cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
+        sessionFile: noSession || fresh ? undefined : saved, ...(fresh && { fresh: true }),
+        // An empty chat has no transcript yet to carry the restriction.
+        ...(sensitive && (fresh || !saved || noSession) && { sensitive: true }) });
       ctx.shutdown();
     },
   });

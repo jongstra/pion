@@ -1,5 +1,18 @@
 # What changed
 
+## 0.9.0 (December 2026)
+
+- [Daily and Sensitive](docs/reference.md#modes) are available from
+  `/mode` or at launch. New projects stay closed. Sensitive chats stay
+  closed on resume, even after the project switches back to Daily.
+- [Git Ask](docs/reference.md#authenticated-git) lets the main chat request
+  a fetch or push over SSH. Review the destination, commits and diff.
+  Approve once or allow further fast-forwards to the same branch this
+  session. The footer shows network and Git access separately.
+- [Long Glimmer chats on oMLX](docs/reference.md#resuming-long-chats)
+  keep a stable date in the model header across midnight. Pion supplies
+  the new day in a later message so cached history can be reused.
+
 ## 0.8.1 (December 2026)
 
 - Web searches and fetches show two short rows. Click a result to toggle

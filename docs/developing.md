@@ -10,9 +10,16 @@ the design decisions behind the code and the tests that protect them.
 
 ## Modes and project state
 
-`effectiveMode` in `lib/mode.mjs` applies policy to the saved [network mode](reference.md#modes).
+`effectiveAccess` in `lib/mode.mjs` combines saved preferences, launch
+presets, the Sensitive chat restriction and policy. `effectiveMode` returns
+just the [network mode](reference.md#modes).
 Unknown modes default to closed. The launcher reconciles the global sandbox
-profile as closed, then `applyMode` builds the active project's profile.
+profile as closed, then `applyMode` builds the saved project's profile.
+Keep launch overrides out of that profile. A new launcher clears inherited
+switches. `--daily` only widens the original folder. A `pion-sensitive`
+entry can close a chat on resume and must never carry an authorization.
+`/mode` rebuilds the command sandbox on a network switch. Git alone can
+change in place. Reset any branch approval on session and tree changes.
 `extensions/web.ts` registers its tools once and selects them for each
 session with `webToolsForMode`. Execution checks policy again.
 
@@ -611,6 +618,23 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Projects and repositories
 
+- **Authenticated Git** is available only through the main interactive
+  `git_remote` tool. Its entire input is `fetch` or `push`. Keep access
+  checks in the executor even if Pi restores a tool from history.
+  `lib/git-remote.mjs` inspects the checkout, packs committed objects
+  and updates one tracking ref through `runSandboxed`. It rechecks the
+  exact target, session, effective policy and grants after approval and DNS.
+  `lib/git-transport.mjs` is the trusted side. It runs system Git only in
+  a private, disposable bare repository under the protected agent folder.
+  It never runs project hooks or passes a checkout path to host Git.
+  The only credentialed subprocess uses a pinned public address, verified
+  SSH host key and fixed target. Keep the ancestry check in the clean
+  repository **and** the exact remote lease. The former prevents a
+  non-fast-forward and the latter rejects concurrent changes. A missing
+  tracking tip permits only explicit branch creation. The acceptance
+  test uses local Git servers in place of SSH and exercises the real
+  sandbox without access to any personal credentials.
+
 - **`/changes <path>`** checks read access before and after the scoped
   status query and again before displaying the diff. Read the worktree
   and the blob at the captured commit concurrently, each in its own
@@ -654,6 +678,15 @@ exercise the resulting behavior, including which refusals Pion remembers.
   cannot deny what is missing; there it counts from the next rules on.
 
 ### Session instructions
+
+- **Glimmer on oMLX** renders the date before the conversation. The
+  provider keeps the initial template date in session metadata. An old
+  chat uses the timestamp of its last successful request. A new local
+  day adds a hidden date message at the end. `before_provider_request`
+  only supplies the optional template date and leaves existing overrides
+  intact. Avoid changing messages, tools or other servers' request bodies.
+  `test/launcher-acceptance.mjs --presets` exercises the wire format and
+  resume path against a local fixture.
 
 - **Pi documentation.** For a new default prompt, `instructionsUpdate`
   replaces the long Pi documentation list with a pointer to the installed

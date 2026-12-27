@@ -54,7 +54,7 @@ test("completion-chain: Tab chains command → subcommand → argument", async (
   assert.equal(editor.getText(), "/choose color blue");
 });
 
-test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
+test("completion-chain: /mode Tab offers presets, Git and network modes", async () => {
   const editor = chainFactory(tui, themeStub, { matches: () => false });
   editor.setAutocompleteProvider(
     new CombinedAutocompleteProvider([{ name: "mode", ...ext("mode.ts").commands.get("mode") }], cwd),
@@ -68,7 +68,66 @@ test("completion-chain: /mode Tab shows closed/restricted/open", async () => {
   assert.equal(editor.getText(), "/mode ");
   assert.ok(editor.autocompleteState, "mode options popup opens after Tab");
   const labels = editor.autocompleteList.items.map((i) => i.label);
-  assert.deepEqual(labels, ["closed", "restricted", "open"]);
+  assert.deepEqual(labels, ["daily", "sensitive", "sensitive new", "git ask", "git off", "closed", "restricted", "open", "daily restricted", "daily open"]);
+});
+
+test('Daily needs approval, remembers Restricted, and Sensitive stays closed on resume', async t => {
+  const { applyMode, effectiveAccess } = await import('../lib/mode.mjs');
+  const folder = mkdtempSync(join(tmpdir(), 'pion-mode-'));
+  t.after(() => { delete process.env.PION_SENSITIVE_SESSION; rmSync(folder, { recursive: true, force: true }); });
+  const entries = [], confirms = [], restarts = [], notices = [];
+  const extension = ext('mode.ts'), change = extension.commands.get('mode').handler;
+  const send = process.send;
+  t.after(() => { process.send = send; });
+  process.send = message => restarts.push(message);
+  t.mock.method(result.runtime, 'appendEntry', (customType, data) => entries.push({ type: 'custom', customType, data }));
+  let accept = false;
+  const ctx = { cwd: folder, hasUI: true, shutdown() {}, sessionManager: {
+    getSessionFile: () => undefined, getSessionId: () => 'test', getEntries: () => entries,
+  }, ui: {
+    notify: text => notices.push(text), setStatus() {}, theme: { fg: (_, text) => text },
+    confirm: async (title, text) => { confirms.push([title, text]); return accept; },
+    select: async (title, options) => { assert.match(title, /organization hosts/); return options[0]; },
+  } };
+  await change('', ctx);
+  assert.match(confirms.at(-1)[0], /OPEN.*ASK/);
+  assert.match(confirms.at(-1)[1], /public internet.*SSH/s);
+  assert.equal(effectiveAccess(folder).mode, 'closed');
+  assert.equal(restarts.length, 0);
+  const racing = { ...ctx, ui: { ...ctx.ui, confirm: async () => { applyMode(folder, 'restricted'); return true; } } };
+  await change('daily', racing);
+  assert.match(notices.at(-1), /Permissions changed/);
+  assert.equal(effectiveAccess(folder).mode, 'restricted');
+  assert.equal(restarts.length, 0);
+  accept = true;
+  await change('daily restricted', ctx);
+  const check = (network, auth) => {
+    const { mode, gitAuth } = effectiveAccess(folder);
+    assert.deepEqual([mode, gitAuth], [network, auth]);
+  };
+  check('restricted', 'ask');
+  assert.equal(restarts.length, 1);
+  await change('git off', ctx);
+  check('restricted', 'off');
+  assert.equal(restarts.length, 1, 'Git alone does not restart or discard a conversation');
+  await change('daily', ctx);
+  check('restricted', 'ask');
+  await change('sensitive', ctx);
+  check('closed', 'off');
+  assert.equal(entries.at(-1).data, true);
+  applyMode(folder, 'open', undefined, { gitAuth: 'ask' }); // another terminal
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  check('closed', 'off');
+  await change('git ask', ctx);
+  assert.match(notices.at(-1), /requires Restricted/);
+  await change('daily', ctx);
+  assert.equal(entries.at(-1).data, false);
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  check('restricted', 'ask');
+  await change('sensitive new', ctx);
+  assert.equal(restarts.at(-1).fresh, true);
+  assert.equal(restarts.at(-1).sessionFile, undefined);
+  check('closed', 'off');
 });
 
 test('/mode distinguishes command networking from the model in every mode', async t => {
@@ -81,7 +140,7 @@ test('/mode distinguishes command networking from the model in every mode', asyn
     const ui = { notify: text => notices.push(text), setStatus: (...args) => statuses.push(args), theme: { fg: (_, text) => text } };
     await sessionStart(extension, ui);
     assert.equal(statuses[0][0], 'pion-mode');
-    assert.match(statuses[0][1], new RegExp(`Network mode ${mode === 'open' ? 'OPEN' : mode}$`));
+    assert.match(statuses[0][1], new RegExp(`Network ${mode.toUpperCase()} · Git OFF$`));
     await command.handler('', { cwd, ui });
     const [option] = command.getArgumentCompletions(mode);
     assert.match(option.description, scope);

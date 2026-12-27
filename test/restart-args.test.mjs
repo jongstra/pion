@@ -15,6 +15,19 @@ const { parseArgs } = await import(
 
 const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
 
+test('presets keep Pi output modes, option values and literal prompts distinct', () => {
+  for (const preset of ['daily', 'sensitive']) {
+    const option = '--' + preset;
+    const args = ['--name', option, '--mode', 'json', '--', option];
+    assert.equal(launchOptions(args).preset, undefined);
+    const result = launchOptions([option, ...args]);
+    assert.deepEqual(result.args, args);
+    assert.equal(result.preset, preset);
+    assert.throws(() => launchOptions([option, '--daily']), /single preset/);
+    assert.throws(() => launchOptions([option + '=true']), /equals/);
+  }
+});
+
 test('print limits respect Pi values and the prompt separator', () => {
   for (const [value, ms] of [['8', 8000], ['2s', 2000], ['15m', 900000], ['1h', 3600000]]) {
     const options = launchOptions(['--max-requests', '5', '--mode', 'json', '--max-duration', String(value), 'do it']);

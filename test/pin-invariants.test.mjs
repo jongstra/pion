@@ -161,11 +161,12 @@ test('the file tools get their operations from the sandbox, in one place', () =>
 // Every command the agent runs goes through lib/sandbox-exec.mjs. The others
 // start something the agent does not choose: pi itself (launcher), ripgrep
 // with fixed arguments (secret-files), and `ip route` when install.sh runs in a
-// container (prepare-config). A new name here needs that question answered:
+// container (prepare-config), and system Git in an isolated bare repository
+// with a checked destination and no user configuration (git-transport). A new name here needs that question answered:
 // can the agent decide what runs?
 test('only the known places start a process', () => {
   assert.deepEqual(using(/node:child_process/), ['bin/prepare-config.mjs',
-    'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
+    'lib/git-transport.mjs', 'lib/launcher.mjs', 'lib/sandbox-exec.mjs', 'lib/secret-files.mjs']);
 });
 
 // "Does this path lie in that folder" was written out in seventeen places,
@@ -274,7 +275,7 @@ test('a saved profile is rebuilt in one place, and never written without knowing
 // which puts back the instructions the conversation has. Not seen here: what
 // that function does with the options (test/project-instructions.test.mjs
 // runs it against pi's own prompt code), a handler that rewrites a request on
-// its way out (context, before_provider_request; Pion has neither), and the
+// its way out (provider.ts only sets Glimmer’s template date), and the
 // tools, which are part of the prompt and change with the mode (web.ts).
 test('only the instructions extension refers to the system prompt', () => {
   assert.deepEqual(using(/systemPrompt/i), ['extensions/instructions.ts']);

@@ -150,7 +150,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
   </div>
 
   <figure class="figure" id="figure">
-    <svg class="wide" viewBox="0 0 1120 640" role="img" aria-label="Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+    <svg class="wide" viewBox="0 0 1120 640" role="img" aria-label="Pion and its subagents share the same model and command sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
       <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
       <rect class="room" x="8" y="8" width="800" height="624" rx="34"/>
       <text class="where" x="44" y="50">Your computer</text>
@@ -188,7 +188,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
         <text class="chip" x="902" y="544">Open</text><text class="s" x="902" y="565">any public host</text></g>
     </svg>
 
-    <svg class="small" viewBox="0 0 380 1040" role="img" aria-label="Pion and its subagents share the same model, permissions and sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+    <svg class="small" viewBox="0 0 380 1040" role="img" aria-label="Pion and its subagents share the same model and command sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
       <rect class="room" x="2" y="4" width="376" height="850" rx="28"/>
       <text class="where" x="26" y="36">Your computer</text>
       <g data-s="run net key"><rect class="card" x="50" y="54" width="280" height="72" rx="18"/><text class="t" x="70" y="85">You</text><text class="s" x="70" y="108">give tasks, decide</text></g>
@@ -227,7 +227,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
       <li><span><b>Your model</b> receives prompts and tool results in every network mode.</span></li>
     </ol>
   </div>
-  <p class="note" style="margin-top:1.8rem">Pion and pi run with your permissions. Model requests, web tools, startup reads of <code>AGENTS.md</code> and <code>CLAUDE.md</code>, and writes to templates like <code>.env.example</code> happen outside the command sandbox.</p>
+  <p class="note" style="margin-top:1.8rem">Pion and pi run with your permissions. Model requests, web tools, approved Git transfers, startup reads of <code>AGENTS.md</code> and <code>CLAUDE.md</code>, and writes to templates like <code>.env.example</code> happen outside the command sandbox.</p>
 </div></section>
 
 <section class="band"><div class="wrap">
@@ -241,18 +241,20 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
 
 <section><div class="wrap">
   <div class="head"><h2>You choose how far it reaches.</h2>
-  <p class="lede">The default is closed. Pion remembers your choice by project path. Use <code>/mode restricted</code> to allow more hosts. The file rules stay the same.</p></div>
+  <p class="lede">New projects start closed. Open <code>/mode</code> to choose Daily for Open with Git Ask, or Sensitive for Closed with Git Off. Sensitive chats stay closed on resume.</p></div>
   <div class="scroll"><table>
-    <thead><tr><th></th><th>Closed<small>the default</small></th><th>Restricted<small>everyday development</small></th><th>Open<small>research on the web</small></th></tr></thead>
+    <thead><tr><th></th><th>Closed<small>the default</small></th><th>Restricted<small>curated hosts</small></th><th>Open<small>public internet</small></th></tr></thead>
     <tbody>
       <tr><th>Your approved model</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
       <tr><th>Your organization’s own hosts</th><td class="y">Yes, if configured</td><td class="y">Yes, if configured</td><td class="y">Yes, if configured</td></tr>
       <tr><th>GitHub, GitLab, PyPI, Hugging Face, Google Drive</th><td class="n">Only if configured</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+      <tr><th>Authenticated Git in the main chat</th><td class="n">Off</td><td class="a">With approval</td><td class="a">With approval</td></tr>
       <tr><th>Web search</th><td class="n">No</td><td class="y">Yes</td><td class="y">Yes</td></tr>
       <tr><th>Any other public host</th><td class="n">No</td><td class="a">With permission</td><td class="y">Yes</td></tr>
       <tr><th>Hosts on your private network</th><td class="n">Only if configured</td><td class="a">Only by name</td><td class="a">Only by name</td></tr>
       <tr><th>Web page fetching with <code>web_fetch</code></th><td class="n">No</td><td class="n">No</td><td class="y">Yes</td></tr>
     </tbody></table></div>
+  <p class="note">With Git Ask, review the destination and commits before approving a push. A branch approval covers later fast-forwards until the session ends. Use <code>/mode git off</code> to revoke it. Agent commands still have no access to your SSH credentials.</p>
   <p class="callout"><b>Choose a model you trust with your files.</b> Even in closed mode, the model can see file contents in tool results. Vision models can also receive images you attach or Pion reads. Check image input with <code>/doctor</code>. A misled agent could upload files to any service its commands can reach, including GitHub in restricted mode.</p>
 </div></section>
 
@@ -299,6 +301,7 @@ pion doctor
 pion --review
 
 <span># In a chat, check access and review changes</span>
+/mode
 /permissions src/main.ts
 /changes
 /changes --all
@@ -312,7 +315,7 @@ npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.8.1, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
+<footer><div class="wrap">Describes Pion 0.9.0, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
 
 <script>
 (function () {
