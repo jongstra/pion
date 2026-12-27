@@ -123,6 +123,7 @@ export default async function (pi: ExtensionAPI) {
 
   // Discover all endpoints in parallel: one unreachable endpoint costs the
   // whole startup at most one timeout, not one per endpoint.
+  const started = performance.now();
   const discovered = await Promise.all(
     endpoints.map(async (endpoint) => {
       const key = storedApiKey(getAgentDir(), endpoint.id) ?? process.env[providerKeyEnv(endpoint.id)];
@@ -136,6 +137,8 @@ export default async function (pi: ExtensionAPI) {
       };
     }),
   );
+
+  providerState.discoveryMs ??= Math.round(performance.now() - started);
 
   // Only servers advertising oMLX Glimmer receive this template option.
   // Read the active projection once per user turn, never for every tool call.

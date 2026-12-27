@@ -68,6 +68,7 @@ jobs:
           node "$PION_TEST_ROOT/bin/check-runtime.mjs"
           node --import ./test/isolate-home.mjs test/installed-runtime.mjs "$PION_TEST_ROOT"
           node test/sandbox-acceptance.mjs
+          node test/launcher-acceptance.mjs --startup
           node test/launcher-acceptance.mjs --vision
 
   release:

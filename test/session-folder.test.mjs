@@ -3,7 +3,7 @@
 // or any folder the user can write. The launcher overrules it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SESSION_DIR_ENV, defaultSessionFolder, pinnedSessionFolder } from '../lib/session-folder.mjs';
@@ -29,6 +29,48 @@ test('the names match the pinned pi: its environment variable and its default fo
       assert.equal(defaultSessionFolder(cwd, agent), getDefaultSessionDir(cwd, agent), cwd);
     }
   } finally { rmSync(agent, { recursive: true, force: true }); }
+});
+
+test('local discovery uses the saved project even when two default session folders collide', async t => {
+  const { root, agent, cwd } = setup();
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agent;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const nested = join(cwd, 'app'), sibling = cwd + '-app';
+  mkdirSync(nested);
+  mkdirSync(sibling);
+  const dir = defaultSessionFolder(sibling, agent);
+  assert.equal(defaultSessionFolder(nested, agent), dir);
+
+  const other = SessionManager.create(nested);
+  other.appendMessage({ role: 'user', content: 'nested', timestamp: Date.now() });
+  const foreign = other.getSessionFile();
+  assert.ok(foreign);
+  assert.deepEqual(SessionManager.continueRecent(sibling).getEntries(), []);
+  const mine = SessionManager.create(sibling);
+  mine.appendMessage({ role: 'user', content: 'sibling', timestamp: Date.now() });
+  const older = mine.getSessionFile();
+  assert.ok(older);
+  utimesSync(older, 1, 1);
+  for (const storage of [undefined, dir]) {
+    assert.equal(SessionManager.continueRecent(sibling, storage).getSessionFile(), older);
+    assert.equal(SessionManager.findById(sibling, other.getSessionId(), storage), undefined);
+    assert.equal(SessionManager.findById(sibling, mine.getSessionId(), storage), older);
+    /** @type {string[]} */
+    const partial = [];
+    const local = await SessionManager.list(sibling, storage, (_done, _total, rows) => {
+      if (rows) partial.push(...rows.map(row => row.cwd));
+    });
+    assert.deepEqual(local.map(s => s.path), [older]);
+    assert.ok(partial.length && partial.every(path => path === sibling));
+  }
+  assert.equal(SessionManager.open(foreign).getCwd(), nested);
+  assert.deepEqual((await SessionManager.listAll()).map(s => s.cwd).sort(), [nested, sibling].sort());
 });
 
 test('a repository that sets sessionDir is overruled by pi\'s default folder for the project', () => {

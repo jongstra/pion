@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.1` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.2` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -252,6 +252,10 @@ Set `PION_AUTOSTART_LMS=0` to disable this. Run `pion setup` to connect.
 
 ## Steering a running task
 
+You can type as soon as the editor appears. During startup, **Enter** queues
+one message. Pion keeps slash commands, `!` commands and a second message
+in the editor. Press **Enter** again once the sandbox is ready.
+
 | Shortcut | Action |
 |---|---|
 | **Enter** | Send a correction for the next turn. The current tool batch can finish. |
@@ -276,8 +280,11 @@ to 50,000 UTF-16 code units and reports truncation to the model.
 
 ### Resuming long chats
 
-`pion -c` continues the latest chat. `pion --resume` opens a picker.
-Inside Pion use `/new`, `/resume` or `/fork`. These clear temporary grants.
+`pion -c` continues the latest chat recorded for the current project.
+`pion --resume` opens a picker. You can still select another project’s
+chat explicitly. Inside Pion, `/new`, `/resume`, `/fork` and `/clone`
+clear temporary grants.
+
 The exit hint uses `--session` with the saved file. For cache reuse, keep the same
 model, tools and network settings. Server eviction, a tool change or
 compaction can require fresh preprocessing.
@@ -366,6 +373,8 @@ compare a named file. Diffs allow 128 KiB and 2,000 lines per side.
   and permissions. It contacts no model.
 - Use `/doctor` for the active model, fallback reason, vision, loaded tools,
   worker limits, sandbox status, grants, **Sensitive** and **Strict secrets**.
+  Startup time runs from the Pi process starting until the sandbox is ready.
+  The breakdown highlights model discovery, rule building and sandbox setup.
   Restart after fixing model discovery or credentials.
 - Append `--json` to either for full rules, model issues, unavailable paths
   and sandbox warnings. Review paths and hostnames before sharing.
@@ -506,8 +515,9 @@ and report replacements. Later edits persist. Check `pion doctor`.
 
 ## Modes
 
-Run `/mode` for live access, the saved project settings, model destination
-and organization hosts. The footer shows active networking and Git.
+Run `/mode` to choose a preset and see how live access differs from saved
+settings. **More…** (`/mode more`) has network and Git controls, Daily defaults
+and a fresh Sensitive chat. The footer shows active networking and Git.
 New projects start **Network CLOSED · Git OFF**. Use `/doctor` to check
 **Strict secrets** separately.
 
@@ -524,6 +534,8 @@ widens the original folder and leaves saved project settings alone.
 **Sensitive** closes command networking to organization hosts, suspends
 domain exceptions and turns off Git authentication. Use `/mode sensitive new`
 for a fresh chat. A saved Sensitive chat stays closed even under `--daily`.
+`/fork` and `/clone` keep Sensitive and strict protections even when you
+branch from a message written before you enabled them.
 Explicitly choose a wider mode in that chat to leave Sensitive.
 `--sensitive` covers chats opened in that run until you switch modes.
 

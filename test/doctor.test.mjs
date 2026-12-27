@@ -33,6 +33,9 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.match(report.endpoints[0].discovery.status, /not checked in this process/);
     assert.deepEqual(report.sessionGrants, { domains: [], readPaths: [], writePaths: [], secretPaths: [] });
     const text = formatDiagnostics(report);
+    assert.doesNotMatch(text, /Startup to sandbox ready/);
+    const startup = { readyMs: 825, discoveryMs: 0, rulesMs: 57, sandboxMs: 90 };
+    assert.match(formatDiagnostics({ ...report, startup }), /Startup to sandbox ready · 825 ms · models 0 ms · rules 57 ms · sandbox 90 ms/);
     assert.equal(report.defaultModel, 'local/org/model:oq6');
     assert.match(text, /^Default model: local\/org\/model:oq6$/m);
     assert.deepEqual(report.endpoints.map(e => e.vision), ['auto', ['vlm']]);

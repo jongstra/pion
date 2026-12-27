@@ -27,8 +27,8 @@ sh install.sh --stable
 ```
 
 This installs the [latest stable release](https://github.com/jongstra/pion/releases/latest).
-To try **[1.0.0-rc.1](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.1)**,
-use `sh install.sh --tag v1.0.0-rc.1` instead. This guide describes the candidate.
+To try **[1.0.0-rc.2](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.2)**,
+use `sh install.sh --tag v1.0.0-rc.2` instead. This guide describes the candidate.
 [Updates, rollback and 1.x compatibility](docs/reference.md#updating)
 
 ### Set up a model
@@ -45,21 +45,23 @@ cd ~/code/my-project
 pion
 ```
 
-Try *“Fix the failing checkout test and run it again.”* Press **Enter** to
+You can type while Pion checks the sandbox. Try *“Fix the failing checkout
+test and run it again.”* Press **Enter** to
 steer a running task or **Esc** to interrupt. Click a result header in
 fullscreen mode to expand it, or press **Ctrl+O** to toggle all results.
 Use `/changes` to review the working tree, including earlier edits.
 
 ## Choose network and Git access
 
-Open `/mode` to see effective and saved settings. The footer shows active
-access. Switching the network restarts Pion.
+Use `/mode` to choose a preset. **More…** has individual network and Git
+settings, Daily defaults and a fresh Sensitive chat. The footer shows
+active access. Switching the network restarts Pion.
 
 | In a chat | At launch | Effect |
 |---|---|---|
 | `/mode daily` | `pion --daily` | Open by default. Ask before authenticated Git. |
 | `/mode sensitive` | `pion --sensitive` | Organization hosts only, Git off. Stays closed on resume. |
-| `/mode sensitive strict` (new in RC1) | `pion --sensitive --strict-secrets` | Also block protected build settings and matching project keys. |
+| `/mode sensitive strict` | `pion --sensitive --strict-secrets` | Also block protected build settings and matching project keys. |
 
 **Sensitive controls network and Git.** Without strict secrets, commands can
 still read files like `client.pem` in your project. Strict mode can break
@@ -74,9 +76,9 @@ before approving it. [How presets and grants persist](docs/reference.md#modes)
 | Task | Command |
 |---|---|
 | Check settings without contacting a model | `pion doctor` |
-| Inspect the running sandbox and model | `/doctor` |
+| Inspect the running sandbox, startup time and model | `/doctor` |
 | Switch models or save a default | `/model`, then **Enter** or **Ctrl+S** |
-| Continue the latest chat or choose one | `pion -c` or `pion --resume` |
+| Continue this project’s latest chat or choose one | `pion -c` or `pion --resume` |
 | Check a file’s permissions | `/permissions src/main.ts` |
 | Review changes or compare one file with Git HEAD | `/changes --all` or `/changes src/main.ts` |
 | Review a screenshot on a [vision model](docs/reference.md#image-input) | `pion @screen.png "Review this layout"` |

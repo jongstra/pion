@@ -131,7 +131,9 @@ For failures, [adversarial](../test/adversarial.mjs) also runs tests inside
 Pion. [Tool acceptance](../test/sandbox-acceptance.mjs) covers shell settings,
 credential isolation, search and [Git review](../test/changes-acceptance.mjs).
 [Launcher acceptance](../test/launcher-acceptance.mjs) uses loopback.
-Pass `--limits` for budgets and cancellation or `--presets` for mode resume.
+Pass `--startup` for early input, `--limits` for budgets and cancellation
+or `--presets` for mode resume. The upgrade test starts with the previous
+candidate. Run it again with `--stable` to cover the last stable release.
 
 ## Architecture invariants (do not break)
 
@@ -400,6 +402,11 @@ commands settle. Run Linux checks as an ordinary user. See
   `sessionDir` because Pi reads it before checking trust. Linux omits
   placeholders for absent `.pi`, `.agents` and `.env`. Revisit this if
   repository resources ever become trusted.
+- Check the recorded working directory on local chat lookup. Pi can map
+  different projects to one folder. On a Pi upgrade, verify the [runtime
+  patches](../lib/runtime-patches.mjs) against both local and global pickers.
+  A fork or clone must retain the stronger Sensitive setting even when
+  its copied history stops before that setting was recorded.
 - [Changes](../lib/changes.mjs) uses a shared snapshot before the first
   mutating tool. Record successful edits including workers. Treat session
   entries as metadata only. Use sandboxed Git, a temporary Git directory,
@@ -425,6 +432,10 @@ commands settle. Run Linux checks as an ordinary user. See
   shell, filter the environment and bound execution. Release each
   successful wrap exactly once, including launch failures. Failed wraps
   clean themselves up.
+- The interactive [startup scan](../lib/sandbox-scan.mjs) builds rules in a
+  worker. Keep the editor responsive and hold commands until binding finishes.
+  Only the main thread applies the rules. Check early Enter, Tab completion
+  and normal submission together when changing Pi.
 - Require a fixed `true` probe through that runner within ten seconds of
   initialization. Block tools and requests until success. Refresh can reuse
   readiness. Reinitialization must probe again. `/doctor` reports the

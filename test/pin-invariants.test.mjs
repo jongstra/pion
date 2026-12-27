@@ -227,9 +227,10 @@ test('only permissions.mjs decides what a host named in a command needs', () => 
 // held them to it: a search ran twice per refresh, and one list counted
 // folders the rules left out. Whether sameLook compares enough is not seen here.
 test('what is compared between tool calls comes from the look the rules were made from', () => {
-  assert.deepEqual(using(/\bbuildRuntimeConfig\(/), ['extensions/sandbox.ts', 'lib/sandbox-policy.mjs']);
+  assert.deepEqual(using(/\bbuildRuntimeConfig\(/), ['lib/sandbox-policy.mjs', 'lib/sandbox-scan.mjs']);
   const extension = source['extensions/sandbox.ts'];
-  assert.match(extension, /buildRuntimeConfig\([^;]*\bobserved\b/);
+  assert.match(source['lib/sandbox-scan.mjs'], /buildRuntimeConfig\([^;]*\bobserved\b/);
+  assert.match(extension, /observed = scan\.observed/);
   assert.match(extension, /\bsameLook\([^)]*\bobserved\)/);
   // What a look finds is passed along, never kept in the module between two calls.
   for (const part of RULES) assert.doesNotMatch(source[part], /^(?:export )?(?:const \w+ = (?:\/\*\*[^\n]*?\*\/ )?new (?:Map|Set|WeakMap)\(|let )/m, part);

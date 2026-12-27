@@ -15,10 +15,14 @@ const network = {
   restricted: 'Curated and approved hosts, plus web search.',
   open: 'Public internet, search and page fetching. Highest risk of data leaks.',
 };
+const quick = {
+  daily: 'Daily network and Git with approval',
+  sensitive: 'Keep this chat Closed with Git off',
+  'sensitive strict': 'Also block keys and protected settings',
+  more: 'Network, Git, Daily defaults or new chat',
+};
 const actions = {
-  daily: 'Daily · preferred network and Git Ask',
-  sensitive: 'Sensitive · Closed and Git Off',
-  'sensitive strict': 'Sensitive + block protected build settings and project keys',
+  ...quick,
   'sensitive new': 'Sensitive · start a separate chat',
   'git ask': 'Ask before authenticated fetch or push',
   'git off': 'Turn off Git authentication and revoke push access',
@@ -27,6 +31,7 @@ const actions = {
   'daily open': 'Make Open your Daily default',
 };
 const choices = Object.entries(actions).map(([value, description]) => ({ value, label: value, description }));
+const presets = choices.filter(item => Object.hasOwn(quick, item.value));
 const marker = 'pion-sensitive';
 const strictMarker = 'pion-sensitive-strict';
 function marked(ctx: ExtensionContext) {
@@ -41,13 +46,19 @@ function apply(ctx: ExtensionContext, mode?: Access['mode'], options?: Parameter
     ctx.ui.notify('This project’s sandbox.json did not parse and was rebuilt. Re-add any domains or paths you added by hand.', 'warning');
 }
 
-function info(ctx: ExtensionContext, current: Access, git: string) {
+function info(ctx: ExtensionContext, current: ReturnType<typeof effectiveAccess>, git: string) {
   const hosts = baseProfile('closed').network.allowedDomains.map(visible).join(', ') || 'none';
   const model = ctx.model && URL.parse(ctx.model.baseUrl)?.origin;
   const saved = preferences(ctx.cwd);
-  return `Network ${current.mode} · Git ${git}\n` +
-    `Saved project · Network ${saved.mode} · Git ${saved.gitAuth.toUpperCase()} · Daily ${saved.dailyMode}\n` +
-    `${secretStatus(sessionRestrictions().strictSecrets)}\n${network[current.mode]}\n` +
+  const different = saved.mode !== current.mode || saved.gitAuth.toUpperCase() !== git;
+  const heading = `${current.sensitive ? 'Sensitive chat · ' : ''}Network ${current.mode.toUpperCase()} · Git ${git}\n` +
+    (different ? `Saved project · Network ${saved.mode} · Git ${saved.gitAuth.toUpperCase()}\n` : '') +
+    `${secretStatus(sessionRestrictions().strictSecrets)}\n`;
+  if (ctx.hasUI) return heading +
+    `Closed allows only organization hosts (${hosts}).\n` +
+    `Model outside the sandbox · ${model || 'no endpoint selected'}\n` +
+    'Your model receives prompts and tool results in every mode.';
+  return heading + `${network[current.mode]}\n` +
     `Closed still allows organization hosts (${hosts}).\n` +
     `Pion sends prompts and tool results to your model in every mode.\n` +
     `Model requests (${model || 'no endpoint selected'}) run outside the command sandbox. See /sandbox for the rules.`;
@@ -85,11 +96,14 @@ export default function (pi: ExtensionAPI) {
     if (ctx.mode) sandboxState.syncWeb?.(ctx);
     status(ctx);
   };
-  pi.on('session_start', (_event, ctx) => {
-    // A transcript can only tighten access. The launcher clears this variable
-    // on every restart. Re-evaluate it on in-process session changes too.
+  pi.on('session_start', ({ reason }, ctx) => {
+    // /fork and /clone copy only the selected ancestry. Keep the stronger
+    // restriction even when the branch predates its marker. Other chats
+    // start from their own history. The launcher clears this on restart.
     const locked = marked(ctx);
-    if (locked) process.env.PION_SENSITIVE_SESSION = locked;
+    const parent = reason === 'fork' ? process.env.PION_SENSITIVE_SESSION : undefined;
+    const restriction = parent === 'strict' ? parent : locked || (parent === '1' ? parent : undefined);
+    if (restriction) process.env.PION_SENSITIVE_SESSION = restriction;
     else delete process.env.PION_SENSITIVE_SESSION;
     const current = effectiveAccess(ctx.cwd);
     const saved = preferences(ctx.cwd).mode;
@@ -102,7 +116,7 @@ export default function (pi: ExtensionAPI) {
     if (notice) ctx.ui.notify(notice, 'warning');
     if (current.sensitive) {
       rememberSensitive(locked, sessionRestrictions().strictSecrets);
-      ctx.ui.notify(`Sensitive chat · ${info(ctx, current, gitLabel(ctx, current))}`, 'info');
+      ctx.ui.notify(info(ctx, current, gitLabel(ctx, current)), 'info');
     }
     git.sync(ctx);
     status(ctx);
@@ -110,8 +124,8 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_tree', (_event, ctx) => { git.sync(ctx); status(ctx); });
 
   pi.registerCommand('mode', {
-    description: 'Choose Daily, Sensitive, strict secrets, command networking or Git authentication',
-    getArgumentCompletions: prefix => choices.filter(m => m.value.startsWith(prefix)),
+    description: 'Choose Daily, Sensitive or advanced access settings',
+    getArgumentCompletions: prefix => prefix ? choices.filter(m => m.value.startsWith(prefix.toLowerCase())) : presets,
     handler: async (args, ctx) => {
       let target = args.trim().toLowerCase();
       await sandboxState.checkNetwork?.();
@@ -125,25 +139,36 @@ export default function (pi: ExtensionAPI) {
           && JSON.stringify(current) === JSON.stringify(effectiveAccess(ctx.cwd));
       };
       const stale = () => ctx.ui.notify('Permissions changed while you were choosing. Check /mode and try again.', 'warning');
-      const dailyMode = openModeAllowed(ctx.cwd) ? current.dailyMode : 'restricted';
-      if (!target) {
+      const openAllowed = openModeAllowed(ctx.cwd);
+      const dailyMode = openAllowed ? current.dailyMode : 'restricted';
+      if (!target || target === 'more') {
         const summary = info(ctx, current, gitLabel(ctx, current));
         if (!ctx.hasUI) return ctx.ui.notify(summary, 'info');
-        const choices = new Map([
+        const main = new Map([
           [`Daily · Network ${dailyMode.toUpperCase()} · Git ${gitLabel(ctx, current, true)}`, 'daily'],
-          ['Sensitive · Network CLOSED · Git OFF', 'sensitive'],
-          ...(!sessionRestrictions().strictSecrets ? [['Sensitive + strict secrets · Block project keys and build settings', 'sensitive strict'] as const] : []),
-          ['Sensitive · Start a fresh chat', 'sensitive new'],
-          ...(git.branch() ? [['Git · End session approval and ask again', 'git ask'] as const] : []),
-          ...(current.gitAuth === 'ask' ? [['Git · Turn off and revoke', 'git off'] as const]
-            : !git.unavailable(ctx) && current.gitAllowed && current.mode !== 'closed' ? [['Git · Ask before fetch or push', 'git ask'] as const] : []),
-          ...Object.keys(network).map(m => [`Network · ${m}`, m] as const),
-          [current.dailyMode === 'open' ? 'Daily · Prefer Restricted' : 'Daily · Prefer Open', current.dailyMode === 'open' ? 'daily restricted' : 'daily open'],
+          ['Sensitive · Network CLOSED · Git OFF, even on resume', 'sensitive'],
         ]);
-        const choice = await ctx.ui.select(summary, [...choices.keys()]);
-        if (!choice) return;
-        if (!await unchanged()) return stale();
-        target = choices.get(choice) ?? '';
+        if (!sessionRestrictions().strictSecrets)
+          main.set('Sensitive + strict · Also block keys and protected build settings', 'sensitive strict');
+        main.set('More… · Network, Git, Daily preference or a new chat', 'more');
+        const more = new Map([['‹ Back to presets', ''], ['New Sensitive chat · Start with an empty history', 'sensitive new']]);
+        if (git.branch()) more.set('Git · End push approval and ask again', 'git ask');
+        if (current.gitAuth === 'ask') more.set('Git · Turn off and revoke approval', 'git off');
+        else if (!git.unavailable(ctx) && current.gitAllowed && current.mode !== 'closed')
+          more.set('Git · Ask before fetch or push', 'git ask');
+        more.set('Network · Closed · Organization hosts only', 'closed');
+        more.set('Network · Restricted · Approved hosts and web search', 'restricted');
+        if (openAllowed) more.set('Network · Open · Public internet', 'open');
+        if (current.dailyMode === 'open') more.set('Daily · Switch to Restricted and remember it', 'daily restricted');
+        else if (openAllowed) more.set('Daily · Switch to Open and remember it', 'daily open');
+        while (!target || target === 'more') {
+          const menu = target ? more : main;
+          const choice = await ctx.ui.select(summary, [...menu.keys()]);
+          const selected = choice ? menu.get(choice) : undefined;
+          if (selected === undefined) return;
+          if (!await unchanged()) return stale();
+          target = selected;
+        }
       }
       if (!Object.hasOwn(actions, target)) return ctx.ui.notify('Unknown choice. Use /mode to see the options.', 'error');
       const daily = target.startsWith('daily'), sensitive = target.startsWith('sensitive'), fresh = target === 'sensitive new';

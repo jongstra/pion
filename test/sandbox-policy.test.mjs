@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, type } from 'node:os';
 import { dirname, join } from 'node:path';
 import { allowedDomains, matchesPattern, buildRuntimeConfig, observe, sameLook, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
 import { gitProtections, gitSafeDirectories } from '../lib/git-protections.mjs';
+import { scanSandbox, scanWhileTyping } from '../lib/sandbox-scan.mjs';
 import { expandWriteDenies, foldersWithSecrets } from '../lib/secret-files.mjs';
 import { effectivePolicy, protectsHome } from '../lib/policy.mjs';
 import { authorizeFile } from '../lib/authorize.mjs';
@@ -510,16 +511,44 @@ test('a folder that cannot be searched for closed files is closed whole; a searc
 
 // A rule for `.env` at any depth closes the file where it lies. On macOS a
 // command could move the folder to /tmp and read it there.
+test('interactive startup yields to the editor and installs a complete, fresh scan', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-scan-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'app/.git'), { recursive: true });
+  writeFileSync(join(root, 'app/.env'), 'fixture');
+  const config = effectivePolicy(root);
+  const grants = { domains: [], readPaths: [], writePaths: [] };
+  // The worker does not inherit preloads such as test/as-linux.mjs.
+  const platform = type() === 'Darwin' ? 'darwin' : 'linux';
+  const pending = scanWhileTyping(config, grants, root);
+  const turn = new Promise(resolve => setImmediate(() => resolve('editor')));
+  assert.equal(await Promise.race([pending, turn]), 'editor');
+  const initial = await pending;
+  assert.deepEqual(initial.runtime, buildRuntimeConfig(config, grants, root, { platform }));
+  assert.deepEqual(initial.repositories.found, [join(root, 'app')]);
+  assert.ok(sameLook(observe(config, grants, root, platform), initial.observed));
+  assert.deepEqual(initial.notices, new Set());
+  mkdirSync(join(root, 'next/.git'), { recursive: true });
+  const refresh = scanSandbox(config, grants, root, initial.repositories);
+  assert.deepEqual(refresh.repositories.found, [join(root, 'app')]);
+  const next = await scanWhileTyping(config, grants, root);
+  assert.deepEqual(next.repositories.found, [join(root, 'app'), join(root, 'next')]);
+  await assert.rejects(scanWhileTyping(config, grants, /** @type {any} */ (null)), { name: 'TypeError' });
+});
+
 test('macOS holds folders with closed files in place, and closes more when it cannot list them all', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-held-')));
   try {
-    for (const file of ['apps/web/.env', 'apps/web/deep/.env.local', 'certs/server.key', 'only/.env.example', 'plain/a.txt', 'node_modules/x/.env']) {
+    writeFileSync(join(root, '.gitignore'), 'ignored/\n');
+    const pinned = ['apps/web', 'apps/web/deep', 'certs', 'node_modules/x', '.git/configs', 'ignored/deep', '.hidden'];
+    for (const file of ['apps/web/.env', 'apps/web/deep/.env.local', 'certs/server.key', 'only/.env.example', 'plain/a.txt',
+      'node_modules/x/.env', '.git/configs/.env', 'ignored/deep/.env', '.hidden/private.key']) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), 'x');
     }
     const none = { domains: [], readPaths: [], writePaths: [] };
     const mac = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin' }).filesystem;
-    for (const folder of ['apps/web', 'apps/web/deep', 'certs', 'node_modules/x']) assert.ok(mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
+    for (const folder of pinned) assert.ok(mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
     for (const folder of ['only', 'plain']) assert.ok(!mac.denyWrite.includes(join(root, folder, '.pion-pin')), folder);
     assert.ok(!mac.denyRead.some(path => /^\/(?:private\/)?tmp\/\*\*/.test(path)), 'temp folders stay usable');
     for (const terminal of ['/dev/tty*', '/dev/pty*', '/dev/cu.*', '/dev/console']) assert.ok(mac.denyRead.includes(terminal), terminal);

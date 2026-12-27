@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.2 (December 2026)
+
+- `pion -c` and local session lookup check the recorded project, even
+  when two projects share a session folder. Existing chats are unchanged.
+- `/fork` and `/clone` keep Sensitive and strict protections when branching
+  from earlier messages. Check older branches with `/mode` before reuse.
+- `/mode` puts the presets first. Choose **More…** for individual settings
+  or use your existing shortcuts.
+- Type while Pion checks the sandbox. **Enter** queues one message.
+  Commands stay in the editor until you submit them after startup.
+  Large macOS projects scan faster. `/doctor` shows startup timings.
+
 ## 1.0.0-rc.1 (December 2026)
 
 - Use `sh install.sh --stable` for the latest stable release or

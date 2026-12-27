@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
 
 const root = dirname(import.meta.dirname);
-const previous = 'b203a9f144e4a6ac14b4f9c5063e8049228a2611'; // 0.9.4 on main
+const [previous, from] = process.argv.includes('--stable')
+  ? ['b203a9f144e4a6ac14b4f9c5063e8049228a2611', '0.9.4']
+  : ['bf062b8621747d7c0226f0de5a03cb477a79fafd', '1.0.0-rc.1'];
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-upgrade-')));
 const home = join(temp, 'home'), old = join(temp, 'previous'), project = join(home, 'work');
 const agent = join(home, '.pion/agent'), dist = join(home, '.pion/dist');
@@ -30,7 +32,7 @@ try {
   execFileSync('git', ['archive', '--output', archive, previous], { cwd: root, env });
   execFileSync('tar', ['-xf', archive], { cwd: old, env });
   install(old);
-  assert.match(version(), /^Pion 0\.9\.4 /);
+  assert.ok(version().startsWith(`Pion ${from} (`));
 
   // Seed the old layout, independently of where the new version looks.
   const { projectStatePath } = await import(join(old, 'lib/paths.mjs'));
@@ -71,7 +73,7 @@ try {
   assert.equal((await SessionManager.list(project))[0]?.firstMessage, 'Upgrade fixture');
   execFileSync(process.execPath, ['--import', './test/isolate-home.mjs', 'test/installed-runtime.mjs', dist],
     { cwd: root, env, stdio: 'inherit' });
-  console.log(`Upgrade from Pion 0.9.4 to ${pkg.version} verified.`);
+  console.log(`Upgrade from Pion ${from} to ${pkg.version} verified.`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

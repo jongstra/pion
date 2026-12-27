@@ -177,6 +177,36 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
   assert.match(files.stdout, /<log x\x1b\]52;/); assert.match(files.stderr, /<error x\x1b\]52;/);
 });
 
+test('early Enter queues one message for Pi after init and leaves commands as drafts', async () => {
+  const { InteractiveMode } = await import('@earendil-works/pi-coding-agent');
+  const interactive = /** @type {any} */ (InteractiveMode);
+  const { handleStartupSubmit, getUserInput } = interactive.prototype;
+  let draft = '', status = '';
+  const ui = {
+    pendingUserInputs: [], editor: { setText(/** @type {string} */ text) { draft = text; } },
+    showStatus(/** @type {string} */ message) { status = message; },
+  };
+  handleStartupSubmit.call(ui, 'plain pi');
+  assert.equal(draft, 'plain pi');
+  assert.deepEqual(ui.pendingUserInputs, []);
+  interactive.pionLauncher = ['pion'];
+  try {
+    for (const command of [' /mode', '!pwd', '!!pwd']) {
+      handleStartupSubmit.call(ui, command);
+      assert.equal(draft, command);
+      assert.match(status, /Draft kept/);
+      assert.deepEqual(ui.pendingUserInputs, []);
+    }
+    handleStartupSubmit.call(ui, ' hello ');
+    assert.match(status, /queued/);
+    handleStartupSubmit.call(ui, 'second');
+    assert.equal(draft, 'second');
+    assert.deepEqual(ui.pendingUserInputs, ['hello']);
+    assert.equal(await getUserInput.call(ui), 'hello');
+    assert.deepEqual(ui.pendingUserInputs, []);
+  } finally { delete interactive.pionLauncher; }
+});
+
 test('interactive quit resumes the exact saved chat through Pion only', () => {
   // Run the pinned shutdown path in a child because it calls process.exit().
   const file = join(dir, "user's saved chat.jsonl");

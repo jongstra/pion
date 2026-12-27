@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { call, sendReply } from './model-fixture.mjs';
@@ -321,6 +325,18 @@ async function presetChecks(settings) {
   const file = join(fixture, 'normal.jsonl');
   assert.deepEqual(await capture(['--session', file]), []);
   assert.deepEqual(await capture(['--daily', '--session', file], other), []);
+
+  // Pi stores these two projects in the same default session directory.
+  const sibling = join(fixture, 'one-two'), nested = join(fixture, 'one/two');
+  mkdirSync(sibling); mkdirSync(nested, { recursive: true });
+  respond = () => 'SIBLING_REPLY';
+  await capture([], sibling);
+  respond = () => 'NESTED_REPLY';
+  await capture([], nested);
+  respond = () => 'PION_SMOKE_OK';
+  await capture(['-c'], sibling);
+  assert.match(lastRequest, /SIBLING_REPLY/);
+  assert.doesNotMatch(lastRequest, /NESTED_REPLY/);
 }
 
 async function dateChecks(settings) {
@@ -354,10 +370,67 @@ async function dateChecks(settings) {
   model = previous;
 }
 
+// Real Pi screen over pipes. Pause the host's file listing until the editor
+// has acknowledged Enter. No timing threshold and no extra TTY dependency.
+async function startupChecks(settings) {
+  json('settings.json', settings);
+  const terminal = join(fixture, 'terminal.mjs');
+  writeFileSync(terminal, 'process.stdin.isTTY = process.stdout.isTTY = true; process.stdout.columns = 96; process.stdout.rows = 30;');
+  const bin = join(fixture, 'scan-bin'), scanning = join(fixture, 'scanning'), proceed = join(fixture, 'proceed');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'rg'), `#!/bin/sh
+if [ "$2" = --files ] && [ ! -f "$HOME/proceed" ]; then
+  touch "$HOME/scanning"
+  while [ ! -f "$HOME/proceed" ]; do sleep 0.02; done
+fi
+PATH="$ORIGINAL_PATH" exec rg "$@"
+`, { mode: 0o755 });
+  const before = requests;
+  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '--no-session'], {
+    cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
+      NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color',
+      PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
+  });
+  let screen = '';
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => screen += chunk);
+  const finished = once(child, 'close');
+  async function waitFor(test) {
+    const end = Date.now() + 20000;
+    while (child.exitCode === null && Date.now() < end) {
+      if (test()) return;
+      await delay(15);
+    }
+    assert.fail(`Missing ${test}: ${stripVTControlCharacters(screen).slice(-1200)}`);
+  }
+  try {
+    await waitFor(() => existsSync(scanning) && screen.includes('sandbox checking'));
+    child.stdin.write('EARLY_MESSAGE\r');
+    await waitFor(() => screen.includes('Message queued'));
+    assert.doesNotMatch(screen, /sandbox on|sandbox limited/);
+    assert.equal(requests, before);
+    writeFileSync(proceed, '');
+    await waitFor(() => screen.includes('PION_SMOKE_OK'));
+    assert.match(lastRequest, /EARLY_MESSAGE/);
+    // The Tab completion editor must have the normal handlers after init.
+    child.stdin.write('/mode\r');
+    await waitFor(() => screen.includes('Sensitive + strict') && screen.includes('More…'));
+    assert.equal(requests, before + 1);
+  } finally {
+    writeFileSync(proceed, '');
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill(), 3000);
+    const [code] = await finished;
+    clearTimeout(timer);
+    assert.equal(code, 0, 'interactive launcher exits cleanly');
+  }
+}
+
 async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   if (process.argv.includes('--benchmark')) return benchmark(settings);
   if (process.argv.includes('--vision')) return visionChecks(settings);
+  await startupChecks(settings);
+  if (process.argv.includes('--startup')) return;
   await presetChecks(settings);
   await dateChecks(settings);
   if (process.argv.includes('--presets')) return;
@@ -541,8 +614,9 @@ async function checks() {
   assert.match(saved.stdout, /PION_SMOKE_OK/);
   // The repository's settings file must not decide where the session goes.
   assert.ok(!existsSync(movedSessions), 'the repository moved the session transcript');
-  const sessions = join(agent, 'sessions');
-  const transcript = readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl'));
+  const { defaultSessionFolder } = await import(join(root, 'lib/session-folder.mjs'));
+  const sessions = defaultSessionFolder(realpathSync(repo), agent);
+  const transcript = readdirSync(sessions).find(name => name.endsWith('.jsonl'));
   assert.ok(transcript, `the transcript is not in Pion's config home:\n${saved.output}`);
   const history = readFileSync(join(sessions, transcript), 'utf8');
   assert.equal(history.match(/"customType":"pion-changes"/g)?.length, 1, 'one starting snapshot for all commands');

@@ -9,8 +9,8 @@ import { insideRoots, isWithin, onDisk, resolveToolPath } from '../lib/paths.mjs
 import { matchesDeniedPath, EXCLUDED_TOOLS, WRITE_TOOLS } from '../lib/guard.mjs';
 import { registerChanges } from './changes.ts';
 import { domainMatches } from '../lib/web.mjs';
-import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, observe, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
-import { projectRepositories } from '../lib/git-protections.mjs';
+import { allowedDomains, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
+import { scanSandbox, scanWhileTyping } from '../lib/sandbox-scan.mjs';
 import { blockedHomeReads, mayHaveBlockedRead, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { commandHostNeeds, promptPermission, promptLocalPorts, policyDenial, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, ipLiteral } from '../lib/address.mjs';
@@ -39,7 +39,7 @@ export default function (pi: ExtensionAPI) {
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
   // What the running rules were made from: a later look is compared with it.
-  let observed: ReturnType<typeof observe> | undefined;
+  let observed: ReturnType<typeof scanSandbox>['observed'] | undefined;
   const noticed = new Set<string>();
   let nested = nestedRepositoryWatch(process.platform);
   let watched: string[] = [], named = new Set<string>();
@@ -71,17 +71,20 @@ export default function (pi: ExtensionAPI) {
     sandboxState.syncAccess?.(ctx);
     ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
   };
-  const refresh = async (ctx: ExtensionContext) => {
+  const refresh = async (ctx: ExtensionContext, startup = false) => {
     const recovering = !sandboxState.ready && !!applied;
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
+      const started = performance.now();
       const config = effectivePolicy(ctx.cwd);
       const next = networkKey(config);
       rememberNetwork(ctx.cwd, config);
-      // One look, and the rules from it: what appears after it is seen at the next tool call.
-      observed = observe(config, allowances, ctx.cwd);
-      const notices = new Set<string>(), staysOpen = new Set<string>();
-      const runtime = buildRuntimeConfig(config, allowances, ctx.cwd, { observed, repositories: sandboxState.repositories ??= projectRepositories(ctx.cwd), onNotice: (message: string, open?: boolean) => { notices.add(message); if (open) staysOpen.add(message); } });
+      const scan = startup && ctx.hasUI
+        ? await scanWhileTyping(config, allowances, ctx.cwd)
+        : scanSandbox(config, allowances, ctx.cwd, sandboxState.repositories);
+      observed = scan.observed;
+      sandboxState.repositories = scan.repositories;
+      const { runtime, notices, staysOpen } = scan;
       // Once each, and a few at a time, with what stays open first (fewNotices).
       const fresh = [...notices].filter(message => !noticed.has(message));
       for (const message of fresh) noticed.add(message);
@@ -89,7 +92,12 @@ export default function (pi: ExtensionAPI) {
       // The toast is shown once. The status and /doctor reflect every refresh,
       // even when a warning was already shown in this session.
       const limitations = fewNotices([...staysOpen], staysOpen, MAX_NOTICES).map(noticeLine);
+      const prepared = performance.now();
       await startSandbox(runtime, ctx.cwd, limitations);
+      if (startup) {
+        const ready = performance.now();
+        sandboxState.startup = { readyMs: Math.round(ready), rulesMs: Math.round(prepared - started), sandboxMs: Math.round(ready - prepared) };
+      }
       const changed = applied && (next !== applied.network || config.gitAuth !== applied.gitAuth);
       applied = { network: next, gitAuth: config.gitAuth };
       if (changed || recovering) sandboxState.syncAccess?.(ctx);
@@ -177,7 +185,7 @@ export default function (pi: ExtensionAPI) {
     sandboxState.repositories = undefined;
     nested = nestedRepositoryWatch(process.platform);
     named = new Set();
-    await refresh(ctx);
+    await refresh(ctx, event.reason === 'startup');
   });
   pi.on('session_shutdown', async event => {
     if (event.reason === 'quit') endLaunch();

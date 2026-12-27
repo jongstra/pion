@@ -54,7 +54,7 @@ test("completion-chain: Tab chains command → subcommand → argument", async (
   assert.equal(editor.getText(), "/choose color blue");
 });
 
-test("completion-chain: /mode Tab offers presets, Git and network modes", async () => {
+test("completion-chain: /mode Tab shows four choices and typing still finds every shortcut", async () => {
   const editor = chainFactory(tui, themeStub, { matches: () => false });
   editor.setAutocompleteProvider(
     new CombinedAutocompleteProvider([{ name: "mode", ...ext("mode.ts").commands.get("mode") }], cwd),
@@ -68,7 +68,55 @@ test("completion-chain: /mode Tab offers presets, Git and network modes", async 
   assert.equal(editor.getText(), "/mode ");
   assert.ok(editor.autocompleteState, "mode options popup opens after Tab");
   const labels = editor.autocompleteList.items.map((i) => i.label);
-  assert.deepEqual(labels, ["daily", "sensitive", "sensitive strict", "sensitive new", "git ask", "git off", "closed", "restricted", "open", "daily restricted", "daily open"]);
+  assert.deepEqual(labels, ["daily", "sensitive", "sensitive strict", "more"]);
+  const command = ext('mode.ts').commands.get('mode');
+  for (const value of ['sensitive new', 'git ask', 'git off', 'closed', 'restricted', 'open', 'daily restricted', 'daily open'])
+    assert.ok(command.getArgumentCompletions(value[0]).some(item => item.value === value));
+});
+
+test('/mode keeps advanced choices reachable, respects policy and rechecks after every selection', async t => {
+  const { applyMode, preferences } = await import('../lib/mode.mjs');
+  const folder = mkdtempSync(join(tmpdir(), 'pion-menu-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const change = ext('mode.ts').commands.get('mode').handler;
+  const pages = [], notices = [], prompts = [];
+  const picks = ['More', '‹ Back', 'More', undefined];
+  const ctx = { cwd: folder, hasUI: true, sessionManager: {
+    getSessionFile: () => undefined, getSessionId: () => 'current', getEntries: () => [],
+  }, ui: {
+    notify: text => notices.push(text),
+    select: async (title, items) => {
+      pages.push(items);
+      assert.match(title, /outside the sandbox/);
+      const pick = picks.shift();
+      if (pick) return items.find(name => name.startsWith(pick)) ?? assert.fail(pick);
+    },
+    confirm: async (title, text) => { prompts.push(text); return false; },
+  } };
+  await change('', ctx);
+  assert.equal(pages[0].length, 4);
+  assert.deepEqual(pages[0], pages[2]);
+  assert.deepEqual(pages[1], pages[3]);
+  assert.equal(preferences(folder).mode, 'closed');
+  assert.equal(prompts.length, 0);
+  picks.push('Network · Open');
+  await change('more', ctx);
+  assert.match(prompts.at(-1), /public internet/);
+  assert.equal(preferences(folder).mode, 'closed');
+  mkdirSync(join(folder, '.pi'));
+  writeFileSync(join(folder, '.pi/policy.json'), '{"allowOpenMode":false}');
+  picks.push('More');
+  await change('', ctx);
+  assert.match(pages.at(-2)[0], /RESTRICTED/);
+  assert.doesNotMatch(pages.at(-1).join(' '), /\bopen\b/i);
+  ctx.ui.select = async (_title, items) => {
+    if (items[0].startsWith('Daily')) return items.at(-1);
+    applyMode(folder, 'restricted');
+    return items.find(item => item.startsWith('Network · Closed'));
+  };
+  await change('', ctx);
+  assert.match(notices.at(-1), /Permissions changed/);
+  assert.equal(preferences(folder).mode, 'restricted');
 });
 
 test('Sensitive can add strict secrets to a closed chat, with consent and a backward compatible resume', async t => {
@@ -130,6 +178,56 @@ test('Sensitive can add strict secrets to a closed chat, with consent and a back
   await change('sensitive', ctx);
   await sessionStart(extension, ctx.ui, ctx, 'resume');
   assert.equal(effectivePolicy(folder).strictSecrets, false, 'ordinary Sensitive remains separate');
+});
+
+test('fork and clone keep the stronger Sensitive protection across earlier branches and later restarts', async t => {
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const { effectivePolicy } = await import('../lib/policy.mjs');
+  const folder = mkdtempSync(join(tmpdir(), 'pion-branch-'));
+  process.env.PION_DAILY_PROJECT = folder;
+  t.after(() => {
+    delete process.env.PION_SENSITIVE_SESSION;
+    delete process.env.PION_DAILY_PROJECT;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const extension = ext('mode.ts');
+  const ui = { notify() {}, setStatus() {}, theme: { fg: (_, text) => text } };
+  let manager;
+  const start = reason => sessionStart(extension, ui, { cwd: folder, sessionManager: manager }, reason);
+  t.mock.method(result.runtime, 'appendEntry', (type, data) => manager.appendCustomEntry(type, data));
+  const message = content => manager.appendMessage({ role: 'user', content, timestamp: Date.now() });
+  const check = strict => {
+    const { mode, gitAuth, strictSecrets } = effectivePolicy(folder);
+    assert.deepEqual([mode, gitAuth, strictSecrets], ['closed', 'off', strict]);
+  };
+  for (const strict of [false, true]) {
+    manager = SessionManager.create(folder);
+    const earlier = message('before Sensitive');
+    manager.appendCustomEntry('pion-sensitive', true);
+    if (strict) manager.appendCustomEntry('pion-sensitive-strict', true);
+    await start('resume');
+    check(strict);
+    const parent = manager.getSessionFile();
+    for (const clone of [false, true]) {
+      manager = SessionManager.open(parent);
+      manager.branch(earlier);
+      const leaf = clone ? message('work on earlier branch') : earlier;
+      const child = manager.createBranchedSession(leaf);
+      const markers = () => manager.getEntries().filter(e => e.type === 'custom').map(e => e.customType);
+      assert.deepEqual(markers(), [], 'Pi copied the selected ancestry only');
+      await start('fork'); // Pi uses this reason for /fork and /clone.
+      check(strict);
+      delete process.env.PION_SENSITIVE_SESSION; // a fresh launcher
+      manager = SessionManager.open(child);
+      await start('startup');
+      check(strict);
+      assert.deepEqual(markers(), strict ? ['pion-sensitive', 'pion-sensitive-strict'] : ['pion-sensitive']);
+    }
+    manager = SessionManager.create(folder);
+    await start('new');
+    assert.equal(effectivePolicy(folder).mode, 'open');
+    assert.equal(effectivePolicy(folder).strictSecrets, false);
+  }
 });
 
 test('Daily needs approval, remembers Restricted, and Sensitive stays closed on resume', async t => {
@@ -309,7 +407,7 @@ test('/mode reports the policy in force when a policy file changes mid-session',
     writeFileSync(policy, '{"allowOpenMode":false}');
     await mode.handler('', ctx);
     await mode.handler('open', ctx);
-    assert.match(notices[0], /restricted/);
+    assert.match(notices[0], /^Network RESTRICTED · Git OFF/);
     assert.match(notices[1], /forbidden/);
   } finally { rmSync(policy, { force: true }); applyMode(cwd, 'closed'); }
 });

@@ -329,7 +329,7 @@ test('release installs use a published stable or exact tag, never a branch or fa
     { cwd: remote, env: { ...process.env, HOME: f.home, ...env } });
   git('init', '-q', '--template=');
   writeFileSync(join(remote, 'install.sh'), 'cat package.json > "$HOME/installed"\n');
-  for (const version of ['0.9.4', '1.0.0-rc.1']) {
+  for (const version of ['0.9.4', '1.0.0-rc.2']) {
     writeFileSync(join(remote, 'package.json'), JSON.stringify({ name: 'pion', version }));
     git('add', '.');
     git('commit', '-qm', version);
@@ -338,12 +338,12 @@ test('release installs use a published stable or exact tag, never a branch or fa
   git('branch', 'v0.9.4'); // deliberately points to the candidate
   git('tag', 'v9.9.9'); // wrong package version
   const version = () => JSON.parse(readFileSync(join(f.home, 'installed'), 'utf8')).version;
-  run(f, 'install.sh', ['--tag', 'v1.0.0-rc.1'], { ...env, FAKE_RELEASE: 'offline' });
-  assert.equal(version(), '1.0.0-rc.1');
+  run(f, 'install.sh', ['--tag', 'v1.0.0-rc.2'], { ...env, FAKE_RELEASE: 'offline' });
+  assert.equal(version(), '1.0.0-rc.2');
   run(f, 'install.sh', ['--stable'], { ...env, GIT_DIR: join(remote, '.git'), GIT_WORK_TREE: remote });
   assert.equal(version(), '0.9.4');
-  assert.match(git('log', '-1', '--pretty=%s').toString(), /1.0.0-rc.1/);
-  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.0.0-rc.1' }, { tag_name: 'main' }]) {
+  assert.match(git('log', '-1', '--pretty=%s').toString(), /1.0.0-rc.2/);
+  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.0.0-rc.2' }, { tag_name: 'main' }]) {
     run(f, 'install.sh', ['--stable'], { ...env, FAKE_RELEASE: JSON.stringify({ ...release, ...bad }) }, 1);
   }
   run(f, 'install.sh', ['--stable'], { ...env, FAKE_HTTP: '403' }, 1);
