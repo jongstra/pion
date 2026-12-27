@@ -1,4 +1,5 @@
 import { toolRows } from './tool-output.ts';
+import { taskState, toolDetails } from './tool-status.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isContextOverflow, isRetryableAssistantError, retryDelayMs, type Message, type ToolCall } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI, type ExtensionToolContext } from '@earendil-works/pi-coding-agent';
@@ -94,10 +95,11 @@ function formatReports(reports: Report[], editing: boolean) {
     return text(`Task ${index + 1}: ${early}${report.answer ?? (report.skipped ? '' : 'Failed. ') + report.error + caution}`);
   });
   // The read guard preserves this first block even when no details fit.
+  const tasks = reports.map(taskState);
   if (reports.length > 1) {
-    content.unshift(text(reports.map((r, i) => `Task ${i + 1} ${r.skipped ? 'skipped' : r.error ? 'failed' : r.stopped ? 'stopped early' : 'OK'}`).join(', ') + '\n'));
+    content.unshift(text(tasks.map((state, i) => `Task ${i + 1} ${state}`).join(', ') + '\n'));
   }
-  return { content, details: {}, isError: reports.some(r => r.error) };
+  return { content, details: toolDetails({ tasks }), isError: reports.some(r => r.error) };
 }
 
 export default function (pi: ExtensionAPI) {

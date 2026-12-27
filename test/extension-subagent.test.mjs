@@ -300,6 +300,7 @@ test("subagent: reads overlap, work runs in order and stops at an unfinished tas
   assert.deepEqual(started(), ["Task 0", "Task 1", "Task 2"]);
   assert.equal(edits.isError, true);
   assert.equal(edits.content[0].text, "Task 1 OK, Task 2 OK, Task 3 failed, Task 4 skipped, Task 5 skipped\n");
+  assert.deepEqual(edits.details.pion.tasks, ["OK", "OK", "failed", "skipped", "skipped"]);
   assert.match(edits.content[3].text, /Failed.*partial changes/);
   assert.equal(edits.content[4].text, "Task 4: Not started, since an earlier task did not finish.");
 
@@ -358,6 +359,7 @@ test("subagent: an edit that stopped early keeps the next edit from starting, bu
   replies.push(full, says("Half done"));
   const edits = await run(undefined, ["First", "Second"], "work");
   assert.equal(edits.content[0].text, "Task 1 stopped early, Task 2 skipped\n");
+  assert.deepEqual(edits.details.pion.tasks, ["stopped early", "skipped"]);
   assert.match(edits.content[1].text, /may be unfinished\.\]\nHalf done/);
   assert.equal(edits.isError, true);
   assert.equal(requests.length, 2);
@@ -365,6 +367,7 @@ test("subagent: an edit that stopped early keeps the next edit from starting, bu
   replies.push(full, full, says("All"), says("Some"), says("Some"));
   const reads = await run(undefined, ["First", "Second", "Third"]);
   assert.equal(reads.content[0].text, "Task 1 stopped early, Task 2 stopped early, Task 3 OK\n");
+  assert.deepEqual(reads.details.pion.tasks, ["stopped early", "stopped early", "OK"]);
   assert.equal(reads.isError, false);
 });
 

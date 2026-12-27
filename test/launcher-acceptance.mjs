@@ -506,7 +506,11 @@ async function checks() {
   // must not duplicate even the first character of the retained tail.
   writeFileSync(join(repo, 'build.log'), 'START_MARKER\n' + 'OK\n'.repeat(2000));
   const smoke = respond;
-  const logs = [[call('bash', { command: 'cat build.log' })], [call('bash', { command: 'cat build.log; exit 1' })]];
+  const logs = [
+    [call('bash', { command: 'cat build.log' })],
+    [call('bash', { command: 'cat build.log; exit 1' })],
+    [call('bash', { command: 'cat build.log; echo PROGRESS >&2; sleep 5', timeout: 1 })],
+  ];
   respond = request => logs.shift() ?? smoke(request);
   const saved = await launch(stale, []);
   respond = smoke;
@@ -514,6 +518,8 @@ async function checks() {
   assert.doesNotMatch(logResults[0].content, /START_MARKER/, 'successful commands retain pi’s tail alone');
   assert.match(logResults[0].content, /^OK\n\[Pion: 2000 identical lines total, including the one above\].*Full output:/s);
   assert.match(logResults[1].content, /^START_MARKER\n+\[End of command prefix\./);
+  assert.doesNotMatch(logResults[2].content, /START_MARKER/, 'timeouts keep only the bounded tail');
+  assert.match(logResults[2].content, /PROGRESS.*Full output:.*Command timed out after 1 second/s);
   assert.equal(saved.code, 0, saved.output);
   assert.match(saved.stderr, /Default model audit\/retired is unavailable\. Using audit\/fixture/);
   assert.doesNotMatch(saved.stdout, /Default model/);
@@ -524,7 +530,7 @@ async function checks() {
   const transcript = readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl'));
   assert.ok(transcript, `the transcript is not in Pion's config home:\n${saved.output}`);
   const history = readFileSync(join(sessions, transcript), 'utf8');
-  assert.equal(history.match(/"customType":"pion-changes"/g)?.length, 1, 'one starting snapshot for both commands');
+  assert.equal(history.match(/"customType":"pion-changes"/g)?.length, 1, 'one starting snapshot for all commands');
   assert.equal(history.match(/START_MARKER/g)?.length, 1);
   assert.doesNotMatch(history, /commandStart/);
   // Reopen the same real transcript from a different (closed) project. pi

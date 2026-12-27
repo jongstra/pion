@@ -855,7 +855,7 @@ test('open-mode web_fetch asks before reaching a local address; the shell is not
   const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let requests = 0, prompts = 0, choice = 'Abort', shown = '';
-  const server = createServer((_req, res) => { requests++; res.end('local page'); });
+  const server = createServer((_req, res) => { requests++; res.end(requests === 1 ? 'local page' : 'x'.repeat(50001)); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const input = { url: `http://localhost:${server.address().port}/local-test` };
   ctx.hasUI = true;
@@ -882,11 +882,16 @@ test('open-mode web_fetch asks before reaching a local address; the shell is not
     choice = 'Allow for this session';
     const output = await fetchTool.execute('test', input, undefined, undefined, ctx);
     assert.equal(output.content[0].text, 'local page');
+    assert.deepEqual(output.details, {});
     assert.equal(prompts, 2);
     assert.equal(requests, 1);
     assert.ok(runtimeConfig.network.allowedDomains.includes('localhost'));
     assert.ok(!runtimeConfig.network.allowedDomains.includes('*'), "the proxy is never handed open mode's wildcard");
-    await fetchTool.execute('test', input, undefined, undefined, ctx);
+    const clipped = await fetchTool.execute('test', input, undefined, undefined, ctx);
+    assert.equal(clipped.content[0].text.length, 50000);
+    assert.match(clipped.content[0].text, /\n\[Pion: page truncated\.\]$/);
+    assert.deepEqual(clipped.details, { pion: { pageTruncated: true } });
+    assert.equal(requests, 2);
     assert.equal(prompts, 2, 'a session grant is not asked for twice');
   } finally {
     server.close(); ctx.hasUI = hadUI; ctx.ui.select = hadSelect;

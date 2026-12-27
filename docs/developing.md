@@ -288,6 +288,10 @@ exercise the resulting behavior, including which refusals Pion remembers.
   edits from the result's recorded diff only. Pi's original edit header can
   reopen a file on the host before authorization. Keep notices visible and
   leave the model's content, tool schemas and saved history alone.
+  [Result summaries](../extensions/tool-status.ts) use `details.pion` for
+  worker outcomes, partial pages and omitted images. Older chats may have
+  only text. Pi draws live images before `message_end` applies the budget,
+  so refresh the affected row when an image is omitted.
 - **Required extensions.** The installer and preload both call
   `checkExtensionManifest` in `lib/extension-check.mjs`. Keep `files.ts`
   mandatory so pi cannot fall back to opening files on the host. The
@@ -351,6 +355,9 @@ exercise the resulting behavior, including which refusals Pion remembers.
   Capture the beginning of a failed command from the sandboxed stream.
   Never reopen its log on the host. Pass the prefix through non-enumerable
   tool details so the budget can omit it without storing a second copy.
+  Translate `SandboxTimeoutError` to Pi's `timeout:N` only at the Bash
+  adapter. Check that the bounded tail still reaches the model when
+  updating Pi. The sandbox owns cancellation and process cleanup.
   Let permission handlers see the original diagnostics. Group identical
   shell lines before collapsing progress bars, since different bars can
   end on the same frame. Keep file reads and Pion’s permission notes intact.

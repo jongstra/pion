@@ -8,6 +8,14 @@ import { budgetedExcerpt, outputBudget, readBudget } from '../lib/read-guard.mjs
 const ui = { notify() {} };
 const text = (/** @type {string} */ text) => [{ type: /** @type {const} */ ('text'), text }];
 
+test('a second cut for the context budget keeps whole characters and a complete notice', () => {
+  const excerpt = budgetedExcerpt('x'.repeat(500), 100);
+  const length = excerpt.indexOf('\n') - 1;
+  const text = budgetedExcerpt('x'.repeat(length) + '😺' + 'y'.repeat(500), 100);
+  assert.equal(text, excerpt.slice(1));
+  assert.match(text, /\[Pion: output trimmed.*\]$/);
+});
+
 test('the largest untrimmed result leaves pi room for the reply', () => {
   const contextWindow = 32768, tokens = 20000;
   const budget = readBudget(tokens, contextWindow);

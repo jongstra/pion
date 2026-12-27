@@ -2,6 +2,7 @@
 // Charge results at message_end in call order, sharing a budget per turn.
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { outputBudget } from '../lib/read-guard.mjs';
+import { imageOmitted, toolDetails } from './tool-status.ts';
 
 export default function (pi: ExtensionAPI) {
   let budget: ReturnType<typeof outputBudget> | undefined;
@@ -15,6 +16,12 @@ export default function (pi: ExtensionAPI) {
     if (message.role !== 'toolResult') return;
     budget ??= outputBudget(ctx.getContextUsage(), ctx.ui, calls);
     const content = budget(message.content, message.isError, message.toolName, message.details);
+    if (content && message.toolName === 'read' && message.content.some(c => c.type === 'image')) {
+      imageOmitted(message.content);
+      const original = typeof message.details === 'object' ? message.details : undefined;
+      const details = { ...original, ...toolDetails({ imageOmitted: true }) };
+      return { message: { ...message, content, details } };
+    }
     if (content) return { message: { ...message, content } };
   });
 }

@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { commandTempFolder, sandboxState, sandboxManager, requireSandbox, startSandbox, stopSandbox } from '../lib/sandbox-state.mjs';
-import { runSandboxed } from '../lib/sandbox-exec.mjs';
+import { runSandboxed, SandboxTimeoutError } from '../lib/sandbox-exec.mjs';
 
 const original = { wrapWithSandboxArgv: sandboxManager.wrapWithSandboxArgv, cleanupAfterCommand: sandboxManager.cleanupAfterCommand,
   initialize: sandboxManager.initialize, reset: sandboxManager.reset, updateConfig: sandboxManager.updateConfig };
@@ -20,6 +20,15 @@ test('each successful wrap is cleaned, including synchronous and asynchronous sp
     else await assert.rejects(() => runSandboxed('ignored', process.cwd(), options));
     assert.equal(cleaned, before + 1);
   }
+});
+
+test('a command timeout has a distinct error and cleans up exactly once', async () => {
+  sandboxState.ready = true;
+  sandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'sleep 5'], env: {} });
+  const before = cleaned;
+  await assert.rejects(runSandboxed('ignored', process.cwd(), { ...options, timeout: 0.05 }),
+    error => error instanceof SandboxTimeoutError && error.seconds === 0.05 && error.message === 'Command timed out after 0.05s');
+  assert.equal(cleaned, before + 1);
 });
 
 test('abort during wrapping releases the count; a rejected wrap is not cleaned twice', async () => {

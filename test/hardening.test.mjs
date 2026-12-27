@@ -55,9 +55,9 @@ test('web and permission domain rules agree with the pinned sandbox proxy', asyn
 });
 
 test('web transport bounds response bytes and search retains usable result links', async () => {
-  const text = await fetchText('https://allowed.invalid/', { allowed: ['*'], denied: [] }, undefined, async () => new Response('x'.repeat(600000)), async () => ['93.184.216.34']);
-  assert.ok(text.length < 513000);
-  assert.match(text, /truncated/);
+  const { text, truncated } = await fetchText('https://allowed.invalid/', { allowed: ['*'], denied: [] }, undefined, async () => new Response('x'.repeat(600000)), async () => ['93.184.216.34']);
+  assert.equal(text.length, 512000);
+  assert.equal(truncated, true);
   assert.match(searchResults('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com">Example</a>'), /https:\/\/example.com/);
 });
 

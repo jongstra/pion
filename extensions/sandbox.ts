@@ -1,10 +1,10 @@
 import { compactTool } from './tool-output.ts';
 import { createBashToolDefinition, type BashOperations, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
-import { runSandboxed } from '../lib/sandbox-exec.mjs';
+import { runSandboxed, SandboxTimeoutError } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
 import { admitRule, endLaunch, rememberNetwork } from '../lib/live-network.mjs';
-import { addException, clearTemporaryGrants, grantRule, type UserException } from '../lib/exceptions.mjs';
+import { addException, clearTemporaryGrants, grantRule, permissionScopes, type UserException } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, EXCLUDED_TOOLS, WRITE_TOOLS } from '../lib/guard.mjs';
 import { registerChanges } from './changes.ts';
@@ -12,7 +12,7 @@ import { domainMatches } from '../lib/web.mjs';
 import { allowedDomains, buildRuntimeConfig, extractDomainsFromCommand, homeContentRules, localPortsAllowed, lookBefore, observe, sameLook, writeRoots } from '../lib/sandbox-policy.mjs';
 import { projectRepositories } from '../lib/git-protections.mjs';
 import { blockedHomeReads, mayHaveBlockedRead, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
-import { commandHostNeeds, promptPermission, promptLocalPorts, policyDenial, permissionScopes, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
+import { commandHostNeeds, promptPermission, promptLocalPorts, policyDenial, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, ipLiteral } from '../lib/address.mjs';
 import { cannotBeShown, fewNotices, isHostSyntax, shown, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
@@ -140,6 +140,10 @@ export default function (pi: ExtensionAPI) {
           if (used < start.length) used += chunk.copy(start, used);
           options.onData(chunk);
         },
+      }).catch(error => {
+        // Pi attaches its bounded output to this specific BashOperations error.
+        if (error instanceof SandboxTimeoutError) throw new Error(`timeout:${error.seconds}`, { cause: error });
+        throw error;
       }));
       return tool.execute(...args).then(result => {
         const info = result.details?.truncation;

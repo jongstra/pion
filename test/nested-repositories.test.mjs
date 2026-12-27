@@ -45,6 +45,19 @@ test('submodule entries are read from every ordinary form of the index', () => {
   assert.deepEqual(names(api).sort(), expected);
 });
 
+test('v4 keeps earlier submodule names intact across growth, long strips and prefix reuse', () => {
+  const api = repository(join(ws, 'api'));
+  const id = git(api, 'rev-parse', 'HEAD').trim();
+  const paths = ['libs/a', 'libs/b' + 'x'.repeat(160), 'libs/c', 'libs/d', 'tools'];
+  git(api, 'update-index', '--add', ...paths.flatMap(path => ['--cacheinfo', `160000,${id},${path}`]));
+  git(api, 'update-index', '--index-version', '4');
+  assert.equal(index(api).readUInt32BE(4), 4);
+  assert.deepEqual(names(api), paths);
+  const broken = index(api);
+  broken[12 + 62] = 1; // The first entry has no previous name to strip.
+  assert.throws(() => gitlinks(broken), /not an index Pion can read/);
+});
+
 test('an index of a SHA-256 repository is read too', () => {
   const api = repository(join(ws, 'api'), '--object-format=sha256');
   repository(join(api, 'sub'), '--object-format=sha256'); git(api, 'add', '.');

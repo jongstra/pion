@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchText, LocalDestinationError } from "../lib/web.mjs";
+import { fetchText, LocalDestinationError, webExcerpt, WEB_TRUNCATED } from "../lib/web.mjs";
 
 const open = { allowed: ["*"], denied: [] };
 /** @param {Record<string, string[]>} table */
@@ -18,6 +18,50 @@ function recorder(respond = () => new Response("ok")) {
   const request = /** @type {typeof fetch} */ (async (url) => { urls.push(String(url)); return respond(); });
   return { request, urls };
 }
+
+test("byte limits distinguish EOF from a partial response and preserve whole UTF-8 characters", async () => {
+  const read = (/** @type {Uint8Array[]} */ chunks) => {
+    const { request } = recorder(() => new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    })));
+    return fetchText('https://public.example/', open, undefined, request, async () => ['93.184.216.34']);
+  };
+  for (const size of [511999, 512000, 512001]) {
+    const bytes = Buffer.alloc(size, 'a');
+    const page = await read([bytes.subarray(0, 512000), bytes.subarray(512000)]);
+    assert.equal(page.truncated, size > 512000);
+    assert.equal(page.text.length, Math.min(size, 512000));
+  }
+  const emoji = Buffer.from('😺');
+  for (const n of [511996, 511997]) {
+    const page = await read([Buffer.alloc(n, 'a'), emoji.subarray(0, 2), emoji.subarray(2)]);
+    assert.equal(page.text.slice(n), n === 511996 ? '😺' : '');
+    assert.equal(page.truncated, n > 511996);
+  }
+  const page = await read([Buffer.from('<p>Title</p><script>'), Buffer.alloc(512000, 'x')]);
+  assert.deepEqual(webExcerpt(page), { text: 'Title\n' + WEB_TRUNCATED, truncated: true });
+  const link = '<a class="result__a" href="https://example.com/">Title</a>';
+  assert.deepEqual(webExcerpt(await read([Buffer.from(link), Buffer.alloc(512000, ' ')]), true),
+    { text: 'Title\nhttps://example.com/\n' + WEB_TRUNCATED, truncated: true });
+});
+
+test("a web excerpt reserves room for exactly one notice and never splits a surrogate pair", () => {
+  for (const size of [49999, 50000, 50001, 512000]) {
+    const page = { text: 'a'.repeat(size), truncated: size === 512000 };
+    const excerpt = webExcerpt(page);
+    assert.equal(excerpt.text.length, Math.min(size, 50000));
+    assert.equal(excerpt.truncated, size > 50000);
+    assert.equal(excerpt.text.split(WEB_TRUNCATED).length, size > 50000 ? 2 : 1);
+    if (!excerpt.truncated) assert.deepEqual(excerpt, page);
+  }
+  const prefix = 'x'.repeat(50000 - WEB_TRUNCATED.length - 2);
+  const page = webExcerpt({ text: prefix + '😺' + 'y'.repeat(50), truncated: false });
+  assert.deepEqual(page, { text: prefix + '\n' + WEB_TRUNCATED, truncated: true });
+  assert.deepEqual(webExcerpt({ text: '<style>css</style>', truncated: true }), { text: WEB_TRUNCATED, truncated: true });
+});
 
 test("a wildcard allowance does not reach literal local or private addresses", async () => {
   for (const url of [
@@ -51,7 +95,7 @@ test("a host allowed by name may live on a private address", async () => {
   const policy = { allowed: ["docs.corp.example", "*.corp.example", "localhost", "*"], denied: [] };
   for (const url of ["https://docs.corp.example/", "https://wiki.corp.example/", "http://localhost:1234/"]) {
     const { request, urls } = recorder();
-    assert.equal(await fetchText(url, policy, undefined, request, lookup), "ok");
+    assert.deepEqual(await fetchText(url, policy, undefined, request, lookup), { text: "ok", truncated: false });
     assert.deepEqual(urls, [url]);
   }
 });
@@ -59,7 +103,7 @@ test("a host allowed by name may live on a private address", async () => {
 test("public hosts still work, and a name that does not resolve fails clearly", async () => {
   const { request, urls } = recorder();
   const lookup = resolver({ "public.example": ["93.184.216.34"] });
-  assert.equal(await fetchText("https://public.example/", open, undefined, request, lookup), "ok");
+  assert.deepEqual(await fetchText("https://public.example/", open, undefined, request, lookup), { text: "ok", truncated: false });
   await assert.rejects(() => fetchText("https://nowhere.example/", open, undefined, request, lookup), /could not be resolved/);
   assert.equal(urls.length, 1);
 });
@@ -105,11 +149,11 @@ test('socket lookup is pinned per hop, with the original Host and fresh checks o
   const policy = { allowed: [host], denied: [] };
   let lookups = 0;
   // This name cannot work through system DNS. Both sockets must use our answers.
-  assert.equal(await fetchText(url, policy, undefined, undefined, async name => {
+  assert.deepEqual(await fetchText(url, policy, undefined, undefined, async name => {
     assert.equal(name, host);
     lookups++;
     return ['127.0.0.1'];
-  }), 'local test');
+  }), { text: 'local test', truncated: false });
   assert.equal(lookups, 2);
   assert.deepEqual(requests, [authority + '/', authority + '/next']);
   lookups = 0;

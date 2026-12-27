@@ -1,5 +1,14 @@
 # What changed
 
+## 0.9.3 (December 2026)
+
+- Timed-out shell commands keep the last output and the timeout message.
+- [Tool results](docs/reference.md#tool-output) flag partial web pages,
+  omitted images and unfinished tasks. Paged reads show how many lines remain.
+- `/doctor` explains when temporary permissions expire.
+- Sandbox checks do less repeated work in large home folders and on Linux.
+  Checking Git indexes for nested repositories uses fewer allocations.
+
 ## 0.9.2 (December 2026)
 
 - [Tool results](docs/reference.md#tool-output) start compact, with themed

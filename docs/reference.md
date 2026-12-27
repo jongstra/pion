@@ -393,11 +393,19 @@ all. Drag to select text. File links still open the file.
 
 - **✓** marks success and **×** marks a failure. The built-in dark and
   light themes use green and red backgrounds, including for web results.
+- **⚠** flags incomplete results. Look for an unfinished task number,
+  an omitted image or a partial web page. Paged reads show how many
+  lines you received and how many remain.
 - Long commands, file searches and subagent reports show a short preview.
   Small edits show the changed lines. Larger edits show the path, counts
   and a sample. Expand to review the recorded diff.
 - Failed commands keep a diagnostic and the exit code when available.
+  If a command times out, expand it to see its last output.
   Permission prompts and Pion warnings stay visible.
+
+Web tools read up to 512,000 bytes per response. `web_fetch` also limits
+extracted text to 50,000 UTF-16 code units. When either limit cuts a page
+short, Pion includes a notice in the text sent to the model.
 
 Folding only changes the display. The model and saved chat keep the result
 subject to the usual size and context limits.

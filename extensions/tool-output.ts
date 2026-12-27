@@ -5,6 +5,9 @@ import { Box, Text, getCapabilities, hyperlink, stripTerminalSequences, truncate
 import { pathToFileURL } from 'node:url';
 import { visible } from '../lib/display.mjs';
 import { normalizeToolPath, toolPath } from '../lib/paths.mjs';
+import { savedImageOmission } from '../lib/read-guard.mjs';
+import { WEB_TRUNCATED } from '../lib/web.mjs';
+import { incompleteTask, readPage, watchImage, type ToolStatus } from './tool-status.ts';
 
 type Context = Parameters<NonNullable<ToolRenderers['renderCall']>>[2];
 const string = (value: unknown) => typeof value === 'string' ? value : '';
@@ -14,8 +17,9 @@ const diffText = (text: string) => visible(text.replace(/\t/g, '   '));
 const lineCount = (text: string) => text ? 1 + (text.match(/\n/g)?.length ?? 0) - Number(text.endsWith('\n')) : 0;
 
 function box(theme: Theme, ctx: Context) {
-  const bg = ctx.isPartial ? 'toolPendingBg' : ctx.isError ? 'toolErrorBg' : 'toolSuccessBg';
-  return new Box(ctx.outputPad, 0, text => theme.bg(bg, text));
+  // The result supplies the final status after Pi has built the title.
+  return new Box(ctx.outputPad, 0, text => theme.bg(ctx.isError ? 'toolErrorBg' :
+    ctx.isPartial || ctx.state.warning ? 'toolPendingBg' : 'toolSuccessBg', text));
 }
 
 function header(name: string, args: Record<string, unknown>, theme: Theme, ctx: Context) {
@@ -83,12 +87,13 @@ function brief(text: string) {
   return cached(width => [truncateToWidth(text, width, '…')]);
 }
 
-// Pi builds the call and result before drawing either. Only the title's right
-// column is shared through renderer state. Never change the stored message.
+// Pi builds the call and result before drawing either. Share only presentation
+// state between them. Never change the stored message.
 function compactHeader(label: string, theme: Theme, ctx: Context) {
   const info = ctx.state.info = { text: '' };
-  const status = ctx.isPartial ? theme.fg('muted', '…') : ctx.isError ? theme.fg('error', '×') : theme.fg('success', '✓');
   return cached(width => {
+    const status = ctx.isPartial ? theme.fg('muted', '…') : ctx.isError ? theme.fg('error', '×') :
+      ctx.state.warning ? theme.fg('warning', '⚠') : theme.fg('success', '✓');
     const right = info.text ? info.text + ' ' + status : status;
     const suffix = visibleWidth(right) + 15 < width ? ' ' + right : width > 6 ? ' ' + status : '';
     return [truncateToWidth(label, width - visibleWidth(suffix), '…', true) + suffix];
@@ -123,7 +128,7 @@ function editPreview(diff: string, theme: Theme, ctx: Context) {
   });
 }
 
-function webPreview(name: string, text: string, theme: Theme, ctx: Context) {
+function webPreview(name: string, text: string, theme: Theme, ctx: Context, partial: boolean) {
   const search = name === 'web_search';
   const start = text.slice(0, 256);
   const preview = short(search && !ctx.isError ? start.split('\n', 1)[0] : start) ||
@@ -131,7 +136,8 @@ function webPreview(name: string, text: string, theme: Theme, ctx: Context) {
   if (ctx.isError) return theme.fg('error', 'Error · ' + preview);
   const size = search ? count(text.match(/\nhttps?:\/\//gi)?.length ?? 0, 'result') : count(text.length, 'char');
   const key = ctx.keyText('app.tools.expand');
-  return theme.fg('success', size) + theme.fg('dim', key ? ' · ' + key + ' toggle all' : '') + theme.fg('toolOutput', ' · ' + preview);
+  const label = partial ? theme.fg('warning', 'Partial · ' + size) : theme.fg('success', size);
+  return label + theme.fg('dim', key ? ' · ' + key + ' toggle all' : '') + theme.fg('toolOutput', ' · ' + preview);
 }
 
 // Keep diagnostics above the boilerplate exit status, even after long test logs.
@@ -160,7 +166,7 @@ function summary(name: string, text: string, theme: Theme, ctx: Context) {
     return last === '(no output)' ? '' : short(last);
   }
   if (name === 'subagent' || name === 'write') return short(text.split('\n', 1)[0]);
-  if (text === '[text omitted]' || text.startsWith('Image omitted')) return short(text);
+  if (text === '[text omitted]') return short(text);
   if (!text || text === 'No matches found' || text === '(empty)') return short(text);
   const n = lineCount(text);
   annotate(ctx, theme.fg('muted', name === 'ls' ? n === 1 ? '1 entry' : n + ' entries' : count(n, 'line')));
@@ -188,6 +194,7 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
   return {
     renderShell: 'self',
     renderCall(args, theme, ctx) {
+      ctx.state.warning = false;
       const row = box(theme, ctx);
       // Keep Pi's syntax highlighting on expanded writes. The edit renderer
       // must never run its own preflight file read, even during expansion.
@@ -209,8 +216,16 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
       const { isError } = ctx;
       const details = result.details;
       const blocks = result.content.flatMap(c => c.type === 'text' ? [string(c.text)] : []);
+      const status: ToolStatus | undefined = details?.pion;
+      const images = result.content.filter(c => c.type === 'image').length;
+      const omitted = name === 'read' && (status?.imageOmitted ||
+        (images ? watchImage(result.content, ctx) : savedImageOmission(blocks[0] ?? '')));
+      const task = name === 'subagent' && incompleteTask(status, blocks);
+      const partial = web && (status?.pageTruncated === true || (blocks[0] ?? '').endsWith('[Response truncated]'));
+      ctx.state.warning = !!(omitted || task || partial || details?.imageUnsupportedByModel || blocks[0] === '[text omitted]');
       const diff = name === 'edit' && !isError && string(details?.diff);
       if (expanded && !diff) {
+        if (omitted && images) full(theme.fg('warning', 'Image omitted · context limit'));
         if (native?.renderResult && ['read', 'bash', 'grep', 'find', 'ls'].includes(name)) {
           row.addChild(native.renderResult(result, options, theme, { ...ctx, lastComponent: undefined }));
         } else full(theme.fg(isError ? 'error' : 'toolOutput', visible(blocks.join('\n') || (isError ? 'Request failed' : 'Empty response'))));
@@ -218,15 +233,19 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
       }
 
       const { notices, log } = separateNotices(blocks, name, isError);
+      if (partial) notices.delete(WEB_TRUNCATED); // Included in the preview.
+      const page = name === 'read' && !isError && readPage(log, (ctx.args ?? {}) as Record<string, unknown>, details?.truncation?.outputLines);
       if (diff) {
         if (expanded) full(renderDiff(diffText(diff)));
         else row.addChild(editPreview(diff, theme, ctx));
-      } else if (web && (log || !notices.size)) preview(webPreview(name, log, theme, ctx));
+      } else if (web && (partial || log || !notices.size)) preview(webPreview(name, log, theme, ctx, partial));
+      else if (omitted && !isError) preview(theme.fg('warning', 'Image omitted · context limit'));
+      else if (page) annotate(ctx, theme.fg('muted', count(page.lines, 'line') + ' · ' + page.more.toLocaleString() + ' more'));
+      else if (task) preview(theme.fg(isError ? 'error' : 'warning', short(task)));
       else if (name === 'git_remote') {
         if (isError) full(theme.fg('error', visible(log)));
         else preview(theme.fg('toolOutput', short(log)));
       } else if (log || !notices.size) {
-        const images = result.content.filter(c => c.type === 'image').length;
         if (images && !isError) annotate(ctx, theme.fg('muted', count(images, 'image')));
         else {
           const line = summary(name, log, theme, ctx);

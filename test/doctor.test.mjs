@@ -55,9 +55,9 @@ test('doctor is read-only, redacts endpoint credentials, and distinguishes confi
     assert.equal(report.localPorts, false);
     assert.equal(report.protectHome, true);
     assert.equal(report.guardMode, 'prompt');
-    assert.doesNotMatch(text, /Additional .* grants:|Until restart:/);
+    assert.doesNotMatch(text, /Additional .* grants:|For this chat|Until restart:/);
     assert.match(formatDiagnostics({ ...report, extraReadGrants: ['/docs'],
-      sessionGrants: { ...report.sessionGrants, readPaths: ['/docs'] } }), /Additional read grants: \/docs\nUntil restart: 1 read/);
+      sessionGrants: { ...report.sessionGrants, readPaths: ['/docs'] } }), /Additional read grants: \/docs\nFor this chat, until you switch chats or restart Pion: 1 read/);
     // This settings file has neither setting: pi's own limits, and what to do.
     assert.match(text, /Idle timeout: pi's own limit \(5 min\) · Retries: 3 \(pi default\)\n  A long chat.*\n.*httpIdleTimeoutMs.*10800000.*restart Pion/);
     const withPions = formatDiagnostics({ ...report, requests: { silence: 10800000, retry: { enabled: true, maxRetries: 2 } } });

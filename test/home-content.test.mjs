@@ -211,6 +211,9 @@ test('closed entries that share a beginning become one rule, which never covers 
   assert.deepEqual(group(['.a1', '.a2', '(1', '(2', '\u00fcb1', '\u00fcb2'], ['app']), ['(*', '.*', '\u00fc*'], 'any character, or every command is slow');
   assert.deepEqual(group(['u\u0308b1', 'u\u0308b2'], ['app']), ['u\u0308*'], 'a letter with its accent');
   assert.deepEqual(group(['\u00e9a', '\u00e9b'], ['e\u0301cole']), ['\u00e9a', '\u00e9b'], 'one letter, two spellings');
+  for (const others of [['.dot', 'E\u0301cole', 'beta'], ['beta', '.dot', 'E\u0301cole']]) {
+    assert.deepEqual(group(['écran1', 'écran2', 'book', 'boot'], ['APP/sub'], others), ['bo*', 'écr*']);
+  }
   assert.deepEqual(group(['\ud83d\ude00a', '\ud83d\ude00b'], ['\ud83d\ude01']), ['\ud83d\ude00*'], 'no half character');
   assert.deepEqual(group(['a\t1', 'a\t2'], ['app']), ['a\t1', 'a\t2'], 'no control character');
   const many = Array.from({ length: 1900 }, (_, i) => `neighbour-${i}`);

@@ -157,6 +157,29 @@ test("resolveProfileSymlinks rewrites symlinked entries to realpath (WSL2 bwrap 
   assert.deepEqual(resolveProfileSymlinks(p, { realpath, home, platform: "linux" }), p);
 });
 
+test("resolveProfileSymlinks shares lookups only within one Linux profile", () => {
+  const config = baseProfile("closed", org);
+  const paths = ["~/link", "/home/u/missing", "~/missing", "~/plain", "/home/u/plain"];
+  config.filesystem.denyRead = config.filesystem.denyWrite = paths;
+  config.filesystem.allowRead = ["~/granted"];
+  let target = "/first";
+  const calls = new Set();
+  const realpath = (/** @type {string} */ path) => {
+    assert.ok(!calls.has(path), path);
+    calls.add(path);
+    if (path.endsWith("/missing") && target === "/first") throw new Error("ENOENT");
+    return path.endsWith("/plain") ? path : target;
+  };
+  for (target of ["/first", "/second"]) {
+    calls.clear();
+    const { filesystem } = resolveProfileSymlinks(config, { realpath, home: "/home/u", platform: "linux" });
+    assert.deepEqual([...calls], ["/home/u/link", "/home/u/missing", "/home/u/plain"]);
+    assert.deepEqual(filesystem.denyRead, [target, ...paths.slice(target === "/first" ? 1 : 3)]);
+    assert.deepEqual(filesystem.denyWrite, filesystem.denyRead);
+    assert.deepEqual(filesystem.allowRead, ["~/granted"]);
+  }
+});
+
 test("resolveProfileSymlinks dedupes when a user grant already holds the realpath", () => {
   const home = "/home/u";
   const realpath = (/** @type {string} */ p) =>

@@ -168,6 +168,114 @@ test('a later worker failure and early stop stay visible in a long batch', () =>
   assert.match(batch.render().join(' '), /Task 2 stopped early/);
 });
 
+test('partial web responses have a two-line warning and one notice on expansion', () => {
+  for (const name of ['web_fetch', 'web_search']) {
+    const web = row(name, { url: 'https://docs.example/page', query: 'docs' });
+    web.result('Title\nhttps://docs.example/page\n[Pion: page truncated.]', { pion: { pageTruncated: true } });
+    for (const width of [40, 80, 120]) {
+      const compact = web.render(width);
+      assert.equal(compact.length, 2);
+      assert.match(compact[0], /⚠/);
+      assert.match(compact[1], name === 'web_fetch' ? /^Partial · \d+ chars/ : /^Partial · 1 result/);
+      assert.equal(web.click(1, width).join(' ').split('page truncated').length, 2);
+      assert.deepEqual(web.click(1, width), compact);
+    }
+    web.result('[Pion: page truncated.]', { pion: { pageTruncated: true } });
+    assert.match(web.render(40)[1], /^Partial/);
+    web.result('Title');
+    assert.match(web.render()[0], /✓/);
+    assert.doesNotMatch(web.render().join(' '), /Partial|⚠/);
+  }
+});
+
+test('stopped, skipped and failed workers are visible ahead of completed ones on replay', () => {
+  const view = row('subagent', { tasks: Array(8).fill('Inspect the files') });
+  const tasks = [...Array(7).fill('OK'), 'stopped early'];
+  const header = tasks.map((state, index) => `Task ${index + 1} ${state}`).join(', ') + '\n';
+  const stopped = 'Task 8: [Stopped early. The task may be unfinished.]\nLast worker report';
+  for (const details of [{ pion: { tasks } }, {}]) {
+    view.result([header, 'Task 1: Fine', stopped], details);
+    for (const width of [40, 80, 120]) {
+      const compact = view.render(width);
+      assert.equal(compact.length, 2);
+      assert.match(compact[0], /⚠/);
+      assert.match(compact[1], /^Task 8 stopped early · 7 completed/);
+      assert.match(view.click(1, width).join(' '), /Last worker report/);
+      assert.deepEqual(view.click(1, width), compact);
+    }
+  }
+  view.result('[text omitted]', { pion: { tasks } });
+  assert.match(view.render(40)[1], /Task 8 stopped early/);
+  view.result('Task 1: [Stopped early. The task may be unfinished.]\nSome work');
+  assert.match(view.render(40)[1], /^Task 1 stopped early/);
+  view.result('Task 1 stopped early, Task 2 skipped\n', {}, true);
+  assert.match(view.render(40).join(' '), /×.*Task 1 stopped early.*1 skipped/);
+  view.result(header.replace('stopped early', 'failed'), {}, true);
+  assert.match(view.render(40).join(' '), /×.*Task 8 failed/);
+  view.result('Task 1: Everything OK\nTask 8 stopped early');
+  assert.match(view.render(40)[0], /✓/);
+  assert.doesNotMatch(view.render(40)[1], /stopped/);
+});
+
+test('a budgeted image changes the live row and stays omitted on both new and old transcripts', async () => {
+  const handlers = ext('read-guard.ts').handlers;
+  const [start] = handlers.get('turn_start'), [guard] = handlers.get('message_end');
+  const ctx = { getContextUsage: () => ({ tokens: 26524, contextWindow: 32768 }), ui: { notify() {} } };
+  const args = { path: 'example.png' };
+  const view = row('read', args);
+  const original = Object.freeze({ role: 'toolResult', toolName: 'read', isError: false, details: Object.freeze({ keep: true }),
+    content: Object.freeze([{ type: 'text', text: 'Read image file [image/png]' }, { type: 'image', data: 'pixels', mimeType: 'image/png' }]) });
+  view.tool.setShowImages(false);
+  view.tool.updateResult(original);
+  assert.match(view.render()[0], /1 image.*✓/);
+  await start({}, ctx);
+  const { message } = await guard({ message: original }, ctx);
+  assert.deepEqual(message.details, { keep: true, pion: { imageOmitted: true } });
+  assert.equal(original.content.length, 2);
+  assert.equal(message.content.length, 1);
+  const replay = row('read', args), older = row('read', args);
+  replay.tool.updateResult(JSON.parse(JSON.stringify(message)));
+  older.result(message.content[0].text);
+  for (const item of [view, replay, older]) {
+    for (const width of [40, 80, 120]) {
+      const compact = item.render(width);
+      assert.match(compact[0], /⚠/);
+      assert.doesNotMatch(compact[0], /✓|lines/);
+      assert.match(compact[1], /Image omitted · context limit/);
+      assert.match(item.click(1, width).join(' '), /Image omitted/);
+      assert.deepEqual(item.click(1, width), compact);
+    }
+  }
+  older.result('Image omitted by the author.\nAnother line');
+  assert.match(older.render()[0], /2 lines.*✓/);
+});
+
+test('paged reads count file lines without the native continuation footer', async () => {
+  const { createReadToolDefinition } = await piImport('dist/core/tools/read.js');
+  const file = (/** @type {string} */ text) => createReadToolDefinition(cwd, { operations: {
+    access: async () => {}, readFile: async () => Buffer.from(text), detectImageMimeType: async () => undefined,
+  } });
+  const input = file('one\ntwo\nthree\nfour\nfive');
+  for (const offset of [1, 2, 3]) {
+    const args = { path: 'doc.txt', offset, limit: 2 };
+    const view = row('read', args);
+    view.tool.updateResult(await input.execute('test', args, undefined, undefined, { cwd }));
+    for (const width of [40, 80, 120]) {
+      const compact = view.render(width);
+      assert.equal(compact.length, 1);
+      assert.ok(compact[0].includes(`2 lines · ${4 - offset} more`), compact[0]);
+      assert.ok(view.click(1, width).join(' ').includes('offset=' + (2 + offset)));
+      assert.deepEqual(view.click(1, width), compact);
+    }
+  }
+  const args = { path: 'large.txt' };
+  const cap = row('read', args);
+  cap.tool.updateResult(await file('line\n'.repeat(2001) + 'last').execute('test', args, undefined, undefined, { cwd }));
+  assert.match(cap.render()[0], /2.?000 lines · 2 more/);
+  cap.result('one\ntwo\n\n[3 more lines in file. Use offset=3 to continue.]');
+  assert.match(cap.render()[0], /4 lines/, 'a file that quotes a footer is still ordinary content');
+});
+
 test('malformed or partial arguments and control characters stay inside the row', () => {
   for (const name of extensions.keys()) {
     const view = row(name, {});

@@ -1,8 +1,9 @@
 import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { toolRows } from './tool-output.ts';
+import { toolDetails } from './tool-status.ts';
 import { applyToolModifiers } from '../lib/pi-session.mjs';
 import { Type } from 'typebox';
-import { fetchText, plainText, searchResults, webPolicy, refusedWebHost, LocalDestinationError, WebRefusal } from '../lib/web.mjs';
+import { fetchText, webExcerpt, webPolicy, refusedWebHost, LocalDestinationError, WebRefusal } from '../lib/web.mjs';
 import { audit } from '../lib/audit.mjs';
 import { requireSandbox, sandboxState } from '../lib/sandbox-state.mjs';
 import { LOCAL_ADDRESS_REASON } from '../lib/permissions.mjs';
@@ -24,13 +25,15 @@ function offInThisMode(message: string, tool: string, ctx: ExtensionContext) {
 async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: ExtensionContext, tool: string) {
   for (let asked = 0; ; asked++) {
     try {
-      return await fetchText(url, () => {
+      const page = await fetchText(url, () => {
         requireSandbox();
         const rules = webPolicy(ctx.cwd, sandboxState.allowances.domains);
         if (rules.mode === 'closed' || tool === 'web_fetch' && rules.mode !== 'open')
           throw new WebRefusal('Pion: web access changed during the request.', '');
         return rules;
       }, signal);
+      const { text, truncated } = webExcerpt(page, tool === 'web_search');
+      return { content: [{ type: 'text' as const, text }], details: truncated ? toolDetails({ pageTruncated: true }) : {} };
     } catch (error) {
       if (!(error instanceof LocalDestinationError) || asked === 3 || !sandboxState.grant) throw refused(error, tool, ctx);
       const failure = await sandboxState.grant('domain', error.host, ctx, LOCAL_ADDRESS_REASON);
@@ -47,8 +50,7 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       const policy = webPolicy(ctx.cwd, sandboxState.allowances.domains);
       if (policy.mode === 'closed') throw offInThisMode('Pion: web search is disabled in closed mode.', 'web_search', ctx);
-      const html = await fetchAllowed(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(params.query)}`, signal, ctx, 'web_search');
-      return { content: [{ type: 'text', text: searchResults(html) }], details: {} };
+      return fetchAllowed(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(params.query)}`, signal, ctx, 'web_search');
     },
   });
   pi.registerTool({
@@ -59,8 +61,7 @@ export default function (pi: ExtensionAPI) {
       requireSandbox();
       const policy = webPolicy(ctx.cwd, sandboxState.allowances.domains);
       if (policy.mode !== 'open') throw offInThisMode('Pion: web_fetch is available only in open mode.', 'web_fetch', ctx);
-      const text = await fetchAllowed(params.url, signal, ctx, 'web_fetch');
-      return { content: [{ type: 'text', text: plainText(text).slice(0, 50000) }], details: {} };
+      return fetchAllowed(params.url, signal, ctx, 'web_fetch');
     },
   });
   // Both /resume and /tree restore a tool list from the transcript. Only
