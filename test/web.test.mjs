@@ -1,6 +1,7 @@
 // web_fetch and web_search run in the host process, outside the OS sandbox.
 // A wildcard allowance must therefore never reach the user's own machine,
 // the local network or a cloud metadata service.
+import { noLocalServer } from './home-fixture.mjs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from "node:test";
@@ -86,7 +87,7 @@ test("link-local and metadata addresses are refused even when allowed by name", 
   }
 });
 
-test('socket lookup is pinned per hop, with the original Host and fresh checks on redirects', async t => {
+test('socket lookup is pinned per hop, with the original Host and fresh checks on redirects', { skip: await noLocalServer() }, async t => {
   /** @type {string[]} */
   const requests = [];
   const server = createServer((req, res) => {

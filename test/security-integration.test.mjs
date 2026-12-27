@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { noClosedHome, tempOutsideWriteFolders } from './home-fixture.mjs';
+import { noClosedHome, noLocalServer, tempOutsideWriteFolders } from './home-fixture.mjs';
 const root = join(import.meta.dirname, '..');
 const temp = mkdtempSync(join(tmpdir(), 'pion-security-'));
 const cwd = join(temp, 'repo'), agent = join(temp, 'custom-config');
@@ -851,7 +851,7 @@ test('a cache folder is a write grant, offered when a command could not write to
 
 // Open mode's wildcard stops at this machine and private networks. The user
 // decides: web_fetch asks through the same dialog as any other domain.
-test('open-mode web_fetch asks before reaching a local address; the shell is not asked about private addresses', async () => {
+test('open-mode web_fetch asks before reaching a local address; the shell is not asked about private addresses', { skip: await noLocalServer() }, async () => {
   const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
   const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let requests = 0, prompts = 0, choice = 'Abort', shown = '';
