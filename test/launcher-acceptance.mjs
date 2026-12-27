@@ -386,8 +386,10 @@ fi
 PATH="$ORIGINAL_PATH" exec rg "$@"
 `, { mode: 0o755 });
   const before = requests;
-  const child = spawn('/bin/sh', [join(root, 'bin/pion'), '--no-session'], {
-    cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
+  const linked = join(fixture, 'linked install');
+  symlinkSync(root, linked);
+  const child = spawn('/bin/sh', [join(linked, 'bin/pion'), '--no-session'], {
+    detached: true, cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: linked, PION_AGENT_DIR: agent,
       NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color',
       PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
   });
@@ -415,14 +417,23 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     child.stdin.write('/mode\r');
     await waitFor(() => screen.includes('Sensitive + strict') && screen.includes('More…'));
     assert.equal(requests, before + 1);
+    // EOF on a pipe doesn't quit Pi while Linux's sandbox proxy is running.
+    // Dismiss the menu and quit from the empty editor, just as a user would.
+    const menu = screen.length;
+    child.stdin.write('\x1b');
+    await waitFor(() => screen.length > menu);
+    child.stdin.write('\x04');
   } finally {
     writeFileSync(proceed, '');
-    child.stdin.end();
-    const timer = setTimeout(() => child.kill(), 3000);
-    const [code] = await finished;
+    // The launcher shares these pipes with Pi. Bound cleanup of the whole
+    // fixture process group so a failed assertion can't strand the test.
+    const timer = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
+    }, 5000);
+    await finished;
     clearTimeout(timer);
-    assert.equal(code, 0, 'interactive launcher exits cleanly');
   }
+  assert.equal(child.exitCode, 0, 'interactive launcher exits cleanly');
 }
 
 async function checks() {

@@ -302,11 +302,14 @@ test("the launcher loads the same guarded extensions before pi selects the sessi
 test("pi starts with Pion's config, vendored tools and mandatory preload", () => {
   const f = fixture();
   const envFile = join(f.repo, "stub-env.json");
-  assert.equal(runLauncher(f, { PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }).status, 0);
+  const alias = join(f.repo, "linked install");
+  symlinkSync(f.pkg, alias);
+  assert.equal(runLauncher(f, { PION_DIR: alias, PI_STUB_ENV: envFile, NODE_OPTIONS: "--max-old-space-size=512" }).status, 0);
   const env = json(envFile);
   assert.equal(env.PI_CODING_AGENT_DIR, f.agentHome, "pi uses Pion's config home, not ~/.pi");
-  assert.ok(env.PATH.startsWith(join(f.pkg, "node_modules", ".bin") + ":"), "vendored tools win over PATH");
-  assert.ok(env.NODE_OPTIONS.includes(`--import=${pathToFileURL(join(f.pkg, "lib", "runtime.mjs")).href}`));
+  assert.ok(env.PATH.startsWith(join(alias, "node_modules", ".bin") + ":"), "vendored tools win over PATH");
+  const runtime = realpathSync(join(f.pkg, "lib", "runtime.mjs"));
+  assert.ok(env.NODE_OPTIONS.includes(`--import=${pathToFileURL(runtime).href}`), "the preload can remove its own URL before spawning workers");
   assert.ok(env.NODE_OPTIONS.includes("--max-old-space-size=512"), "the user's own Node options are kept");
   assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
 });
