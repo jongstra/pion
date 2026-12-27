@@ -2,13 +2,15 @@
 # Pion bootstrap — builds the Pion runtime from this checkout and installs it.
 # Linux / macOS / WSL2. POSIX sh. Run from the repo root: sh install.sh
 #
-# Install a self-contained copy with pinned pi. Re-run after git pull.
+# --stable or --tag stages a separate release. No options installs this checkout.
 # PION_DIR=<checkout> pion runs a development checkout after npm ci.
 # PION_REGISTRY can point to an internal npm mirror.
 set -eu
+RELEASE=
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --stable|--tag) RELEASE=1; break ;;
     --docs)
       # Older unattended installers explicitly skipped documentation.
       if [ "${2:-}" != none ]; then
@@ -17,7 +19,10 @@ while [ "$#" -gt 0 ]; do
       fi
       shift 2 ;;
     --help|-h)
-      echo 'Usage: sh install.sh'
+      echo 'Usage: sh install.sh [--stable | --tag vX.Y.Z]'
+      echo '  --stable       Latest stable GitHub release'
+      echo '  --tag TAG      Exact release or candidate, e.g. v1.0.0-rc.1'
+      echo '  No options     This checkout, including local changes'
       exit 0 ;;
     *) echo "ERROR: unknown option '$1'. Use sh install.sh --help." >&2; exit 1 ;;
   esac
@@ -37,6 +42,9 @@ if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.e
 fi
 
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
+if [ -n "$RELEASE" ]; then
+  exec node "$PION_DIR/scripts/install-release.mjs" "$@"
+fi
 echo "==> Pion bootstrap from $PION_DIR"
 PION_SOURCE=$PION_DIR
 . "$PION_DIR/lib/install-paths.sh"
@@ -207,7 +215,7 @@ echo "==> Ready. Run pion in your project folder."
 echo "    pion setup         Choose a model server and model"
 echo "    pion doctor        Check your configuration"
 echo "    pion --help        See commands and examples"
-echo "    To update, run git pull and sh install.sh in this checkout."
+echo "    For the latest stable release, run sh install.sh --stable in your Pion checkout."
 
 # After everything else, because it may wait for a model server to be installed.
 # Only for settings this run created, and not where the address of the server

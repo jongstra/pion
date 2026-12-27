@@ -7,7 +7,7 @@ import { ceiling } from '../lib/live-network.mjs';
 import { sandboxState } from '../lib/sandbox-state.mjs';
 import { applyMode, effectiveAccess, preferences, openModeAllowed, repoStateNotice, type Access } from '../lib/mode.mjs';
 import { baseProfile } from '../lib/profiles.mjs';
-import { sessionRestrictions } from '../lib/session-options.mjs';
+import { secretStatus, sessionRestrictions } from '../lib/session-options.mjs';
 import { registerGitRemote } from './git-remote.ts';
 
 const network = {
@@ -18,6 +18,7 @@ const network = {
 const actions = {
   daily: 'Daily · preferred network and Git Ask',
   sensitive: 'Sensitive · Closed and Git Off',
+  'sensitive strict': 'Sensitive + block protected build settings and project keys',
   'sensitive new': 'Sensitive · start a separate chat',
   'git ask': 'Ask before authenticated fetch or push',
   'git off': 'Turn off Git authentication and revoke push access',
@@ -27,9 +28,12 @@ const actions = {
 };
 const choices = Object.entries(actions).map(([value, description]) => ({ value, label: value, description }));
 const marker = 'pion-sensitive';
+const strictMarker = 'pion-sensitive-strict';
 function marked(ctx: ExtensionContext) {
-  const entry = ctx.sessionManager?.getEntries().findLast(e => e.type === 'custom' && e.customType === marker);
-  return entry?.type === 'custom' && entry.data === true;
+  const entry = ctx.sessionManager?.getEntries().findLast(e =>
+    e.type === 'custom' && (e.customType === marker || e.customType === strictMarker && e.data === true));
+  if (entry?.type !== 'custom' || entry.data !== true) return false;
+  return entry.customType === strictMarker ? 'strict' : '1';
 }
 
 function apply(ctx: ExtensionContext, mode?: Access['mode'], options?: Parameters<typeof applyMode>[3]) {
@@ -42,7 +46,8 @@ function info(ctx: ExtensionContext, current: Access, git: string) {
   const model = ctx.model && URL.parse(ctx.model.baseUrl)?.origin;
   const saved = preferences(ctx.cwd);
   return `Network ${current.mode} · Git ${git}\n` +
-    `Saved project · Network ${saved.mode} · Git ${saved.gitAuth.toUpperCase()} · Daily ${saved.dailyMode}\n${network[current.mode]}\n` +
+    `Saved project · Network ${saved.mode} · Git ${saved.gitAuth.toUpperCase()} · Daily ${saved.dailyMode}\n` +
+    `${secretStatus(sessionRestrictions().strictSecrets)}\n${network[current.mode]}\n` +
     `Closed still allows organization hosts (${hosts}).\n` +
     `Pion sends prompts and tool results to your model in every mode.\n` +
     `Model requests (${model || 'no endpoint selected'}) run outside the command sandbox. See /sandbox for the rules.`;
@@ -50,6 +55,11 @@ function info(ctx: ExtensionContext, current: Access, git: string) {
 
 export default function (pi: ExtensionAPI) {
   const git = registerGitRemote(pi, status);
+  // Keep the original boolean entry so older releases also resume Closed.
+  function rememberSensitive(locked: ReturnType<typeof marked>, strict: boolean) {
+    if (!locked) pi.appendEntry(marker, true);
+    if (strict && locked !== 'strict') pi.appendEntry(strictMarker, true);
+  }
   function gitLabel(ctx: ExtensionContext, access = effectiveAccess(ctx.cwd), daily = false): string {
     if (sessionRestrictions().review) return 'OFF · review';
     if (!access.gitAllowed) return 'OFF · policy';
@@ -79,7 +89,7 @@ export default function (pi: ExtensionAPI) {
     // A transcript can only tighten access. The launcher clears this variable
     // on every restart. Re-evaluate it on in-process session changes too.
     const locked = marked(ctx);
-    if (locked) process.env.PION_SENSITIVE_SESSION = '1';
+    if (locked) process.env.PION_SENSITIVE_SESSION = locked;
     else delete process.env.PION_SENSITIVE_SESSION;
     const current = effectiveAccess(ctx.cwd);
     const saved = preferences(ctx.cwd).mode;
@@ -91,7 +101,7 @@ export default function (pi: ExtensionAPI) {
     const notice = repoStateNotice(ctx.cwd);
     if (notice) ctx.ui.notify(notice, 'warning');
     if (current.sensitive) {
-      if (!locked) pi.appendEntry(marker, true);
+      rememberSensitive(locked, sessionRestrictions().strictSecrets);
       ctx.ui.notify(`Sensitive chat · ${info(ctx, current, gitLabel(ctx, current))}`, 'info');
     }
     git.sync(ctx);
@@ -100,7 +110,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_tree', (_event, ctx) => { git.sync(ctx); status(ctx); });
 
   pi.registerCommand('mode', {
-    description: 'Choose Daily, Sensitive, command networking or Git authentication',
+    description: 'Choose Daily, Sensitive, strict secrets, command networking or Git authentication',
     getArgumentCompletions: prefix => choices.filter(m => m.value.startsWith(prefix)),
     handler: async (args, ctx) => {
       let target = args.trim().toLowerCase();
@@ -122,6 +132,7 @@ export default function (pi: ExtensionAPI) {
         const choices = new Map([
           [`Daily · Network ${dailyMode.toUpperCase()} · Git ${gitLabel(ctx, current, true)}`, 'daily'],
           ['Sensitive · Network CLOSED · Git OFF', 'sensitive'],
+          ...(!sessionRestrictions().strictSecrets ? [['Sensitive + strict secrets · Block project keys and build settings', 'sensitive strict'] as const] : []),
           ['Sensitive · Start a fresh chat', 'sensitive new'],
           ...(git.branch() ? [['Git · End session approval and ask again', 'git ask'] as const] : []),
           ...(current.gitAuth === 'ask' ? [['Git · Turn off and revoke', 'git off'] as const]
@@ -136,6 +147,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (!Object.hasOwn(actions, target)) return ctx.ui.notify('Unknown choice. Use /mode to see the options.', 'error');
       const daily = target.startsWith('daily'), sensitive = target.startsWith('sensitive'), fresh = target === 'sensitive new';
+      const strict = target === 'sensitive strict';
       const preference = target === 'daily restricted' ? 'restricted' : target === 'daily open' ? 'open' : undefined;
       const mode = daily ? preference ?? dailyMode : sensitive ? 'closed'
         : target.startsWith('git ') ? current.mode : target as Access['mode'];
@@ -165,8 +177,10 @@ export default function (pi: ExtensionAPI) {
         return ctx.ui.notify(`Git ${gitLabel(ctx)} · ${ask ? 'fetches and pushes require approval.' : 'push approval revoked.'}`, 'info');
       }
       const gitAuth = mode === 'closed' || !current.gitAllowed || ctx.mode && git.unavailable(ctx) ? 'off' : daily ? 'ask' : current.gitAuth;
+      const locked = marked(ctx);
       if (mode === current.mode && gitAuth === current.gitAuth && !fresh && !current.daily &&
-          (!preference || preference === current.dailyMode) && (!sensitive || marked(ctx)) && mode === savedMode && !git.branch())
+          (!preference || preference === current.dailyMode) && (!sensitive || locked) && (!strict || locked === 'strict') &&
+          mode === savedMode && !git.branch())
         return ctx.ui.notify(`Already in ${mode} mode · Git ${gitLabel(ctx, current)}`, 'info');
 
       const file = ctx.sessionManager.getSessionFile();
@@ -175,6 +189,10 @@ export default function (pi: ExtensionAPI) {
       const noSession = parseArgs(process.argv.slice(2)).noSession;
       const restart = !fresh && saved && !noSession ? 'Pion will try to resume your saved chat.' : 'A new chat starts.';
       const warnings = [];
+      if (strict && !sessionRestrictions().strictSecrets)
+        warnings.push('Block protected build settings and project keys for this launch and when this Sensitive chat resumes. Private installs and certificate tests may fail.');
+      if (locked === 'strict' && process.env.PION_STRICT_SECRETS !== '1' && (mode !== 'closed' || fresh))
+        warnings.push('Leaving this Sensitive chat turns off strict secrets. Commands may read project keys.');
       const from = current.daily ? savedMode : current.mode;
       if (mode === 'open' && (from !== 'open' || current.mode !== 'open'))
         warnings.push('The agent can reach the public internet. An injected page could trick it into sending project data elsewhere. Private hosts still need permission. Denials and secret guards stay active.');
@@ -186,7 +204,7 @@ export default function (pi: ExtensionAPI) {
       if (saved && noSession) warnings.push("With --no-session, this saved chat won't reopen automatically.");
       if (warnings.length) {
         if (!ctx.hasUI) return ctx.ui.notify('Mode unchanged. Switching requires confirmation.\n' + warnings.join('\n'), 'warning');
-        warnings.push(`This setting persists for this project. Pion will restart. ${restart}`);
+        warnings.push(`Pion saves network and Git for this project and restarts. ${restart}`);
         if (saved && !fresh) warnings.push('Changing tools may make the model reprocess a long chat.');
         if (!await ctx.ui.confirm(`Network ${mode.toUpperCase()} · Git ${gitAuth.toUpperCase()}?`, warnings.join('\n\n'))) return;
         if (!await unchanged()) return stale();
@@ -194,12 +212,14 @@ export default function (pi: ExtensionAPI) {
 
       git.reset();
       apply(ctx, mode, { gitAuth, expected: savedProject, ...(preference && { dailyMode: preference }) });
-      if (!fresh && (sensitive || mode !== 'closed') && sensitive !== marked(ctx)) pi.appendEntry(marker, sensitive);
+      if (!fresh && sensitive) rememberSensitive(locked, strict || sessionRestrictions().strictSecrets);
+      if (mode !== 'closed' && locked) pi.appendEntry(marker, false);
       audit(ctx.cwd, 'mode', { from: current.mode, to: mode, gitAuth });
       if (mode === 'closed') ctx.ui.notify('Domain exceptions are suspended. /new starts a separate chat.', 'info');
       ctx.ui.notify(`Network ${mode.toUpperCase()} · Git ${gitAuth.toUpperCase()}. Restarting Pion. ${restart}`, 'info');
       process.send?.({ type: 'pion:restart', cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
         sessionFile: noSession || fresh ? undefined : saved, ...(fresh && { fresh: true }),
+        ...(strict && { strictSecrets: true }),
         // An empty chat has no transcript yet to carry the restriction.
         ...(sensitive && (fresh || !saved || noSession) && { sensitive: true }) });
       ctx.shutdown();

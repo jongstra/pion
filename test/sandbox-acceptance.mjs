@@ -65,7 +65,10 @@ writeJson(projectStatePath(cwd, 'sandbox.json'), config);
 const loaded = await discoverAndLoadExtensions([root], cwd, agent);
 assert.deepEqual(loaded.errors, []);
 const ext = name => loaded.extensions.find(e => e.path.endsWith(`/${name}.ts`));
-const ctx = { cwd, sessionManager: { getSessionId: () => 'acceptance', getSessionFile: () => undefined }, hasUI: false, model: { input: ['text'] }, ui: { notify() {}, setStatus() {}, theme: { fg: (_, s) => s } } };
+const ctx = {
+  cwd, sessionManager: { getSessionId: () => 'acceptance', getSessionFile: () => undefined, getEntries: () => [] },
+  hasUI: false, model: { input: ['text'] }, ui: { notify() {}, setStatus() {}, theme: { fg: (_, s) => s } },
+};
 const tool = name => loaded.extensions.find(e => e.tools.has(name)).tools.get(name).definition;
 const text = result => result.content.filter(c => c.type === 'text').map(c => c.text).join('');
 async function blocked(name, input) {

@@ -68,7 +68,68 @@ test("completion-chain: /mode Tab offers presets, Git and network modes", async 
   assert.equal(editor.getText(), "/mode ");
   assert.ok(editor.autocompleteState, "mode options popup opens after Tab");
   const labels = editor.autocompleteList.items.map((i) => i.label);
-  assert.deepEqual(labels, ["daily", "sensitive", "sensitive new", "git ask", "git off", "closed", "restricted", "open", "daily restricted", "daily open"]);
+  assert.deepEqual(labels, ["daily", "sensitive", "sensitive strict", "sensitive new", "git ask", "git off", "closed", "restricted", "open", "daily restricted", "daily open"]);
+});
+
+test('Sensitive can add strict secrets to a closed chat, with consent and a backward compatible resume', async t => {
+  const { effectivePolicy } = await import('../lib/policy.mjs');
+  const { applyMode } = await import('../lib/mode.mjs');
+  const { diagnostics, formatDiagnostics } = await import('../lib/doctor.mjs');
+  const { ASK_FIRST_PATTERNS } = await import('../lib/guard.mjs');
+  const folder = mkdtempSync(join(tmpdir(), 'pion-strict-'));
+  const extension = ext('mode.ts'), change = extension.commands.get('mode').handler;
+  const entries = [{ type: 'custom', customType: 'pion-sensitive', data: true }], prompts = [], restarts = [];
+  const send = process.send;
+  t.after(() => {
+    process.send = send;
+    delete process.env.PION_SENSITIVE_SESSION;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  process.send = message => restarts.push(message);
+  t.mock.method(result.runtime, 'appendEntry', (customType, data) => entries.push({ type: 'custom', customType, data }));
+  let accept = false;
+  const ctx = { cwd: folder, hasUI: true, shutdown() {}, sessionManager: {
+    getSessionFile: () => undefined, getSessionId: () => 'test', getEntries: () => entries,
+  }, ui: {
+    notify() {}, setStatus() {}, theme: { fg: (_, text) => text },
+    select: async (title, items) => {
+      assert.match(title, /Strict secrets OFF.*commands may read project keys/i);
+      return items.find(s => s.startsWith('Sensitive + strict'));
+    },
+    confirm: async (title, text) => { prompts.push(text); return accept; },
+  } };
+  await sessionStart(extension, ctx.ui, ctx);
+  assert.equal(effectivePolicy(folder).strictSecrets, false);
+  assert.match(formatDiagnostics(await diagnostics(folder)), /Sensitive chat.*Strict secrets OFF/s);
+  await change('', ctx);
+  assert.match(prompts.at(-1), /project keys.*certificate tests/);
+  assert.equal(restarts.length, 0);
+  assert.equal(entries.length, 1);
+  accept = true;
+  await change('sensitive strict', ctx);
+  assert.equal(restarts[0].sensitive, true);
+  assert.equal(restarts[0].strictSecrets, true);
+  assert.deepEqual(entries.map(e => e.customType), ['pion-sensitive', 'pion-sensitive-strict']);
+  applyMode(folder, 'open', undefined, { gitAuth: 'ask' });
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  const config = effectivePolicy(folder);
+  assert.deepEqual([config.mode, config.gitAuth, config.guardMode, config.strictSecrets], ['closed', 'off', 'block', true]);
+  for (const rule of ASK_FIRST_PATTERNS) assert.ok(config.filesystem.denyRead.includes(rule));
+  assert.match(formatDiagnostics(await diagnostics(folder)), /Sensitive chat.*Strict secrets ON/s);
+  assert.equal(entries.length, 2, 'resume should not duplicate the markers');
+  accept = false;
+  await change('daily', ctx);
+  assert.match(prompts.at(-1), /turns off strict secrets/);
+  assert.equal(entries.length, 2);
+  accept = true;
+  await change('daily', ctx);
+  assert.deepEqual(entries.at(-1), { type: 'custom', customType: 'pion-sensitive', data: false });
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  assert.equal(effectivePolicy(folder).strictSecrets, false);
+  assert.equal(effectivePolicy(folder).mode, 'open');
+  await change('sensitive', ctx);
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  assert.equal(effectivePolicy(folder).strictSecrets, false, 'ordinary Sensitive remains separate');
 });
 
 test('Daily needs approval, remembers Restricted, and Sensitive stays closed on resume', async t => {

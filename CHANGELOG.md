@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.1 (December 2026)
+
+- Use `sh install.sh --stable` for the latest stable release or
+  `sh install.sh --tag v1.0.0-rc.1` to try the candidate. Plain
+  `sh install.sh` still installs the checkout. See [updates and rollback](docs/reference.md#updating).
+- `/mode` and `/doctor` show whether commands can read project keys.
+  `/mode sensitive strict` combines Closed and Git Off with stricter file
+  rules. Pion remembers that choice when reopening the chat. Ordinary
+  Sensitive keeps its existing behavior.
+- The [guides](docs/) cover the [1.x compatibility commitment](docs/reference.md#version-compatibility),
+  [security support](SECURITY.md#supported-versions), setup and sandbox limits.
+
 ## 0.9.4 (December 2026)
 
 - Pion coordinates saved permissions and model settings across local

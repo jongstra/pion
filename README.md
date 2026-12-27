@@ -1,183 +1,130 @@
-<h1><img src="docs/brand/banner.png" alt="Pion. The coding agent for sensitive work. Contained. Controlled. Pragmatic." width="100%"></h1>
+<h1><img src="docs/brand/banner.png" alt="Pion. The coding agent for sensitive work." width="100%"></h1>
 
-**Pion is a terminal coding agent for local and self-hosted models.** Ask it
-to review a change, edit files, run tests or delegate work to subagents.
-Agent commands run in an **OS sandbox** on macOS, Linux and WSL, with
-**network access closed by default**.
+**Pion is a terminal coding agent for local and self-hosted models.**
+Ask it to review code, edit files, run tests or delegate work. Commands run
+in an **OS sandbox** on macOS, Linux and WSL2. New projects start with
+**Network CLOSED · Git OFF**.
+
+Your model receives prompts and tool results outside that sandbox, including
+images when enabled. Choose a server you trust with your files.
+
+[Install](#quick-start) · [Access](#choose-network-and-git-access) ·
+[Commands](#everyday-commands) · [Guides](docs/) · [Changelog](CHANGELOG.md)
 
 <video src="https://github.com/user-attachments/assets/8847ea22-1ee2-4f99-85a1-c80098263e4f" controls>
   <a href="https://mindmatter.nl/assets/video/pion-demo.mp4">Watch the Pion demo</a>
 </video>
 
-Pion sends prompts and tool results to your configured model outside the
-command sandbox, even in closed mode. This can include images you attach
-or Pion reads. Choose a model you trust with your files.
-
-[Quick start](#quick-start) · [Workflows](#example-workflows) · [How it works](#how-it-works) ·
-[Subagents](#delegate-a-task) · [Troubleshooting](docs/reference.md#troubleshooting) ·
-[Reference](docs/reference.md) · [Changelog](CHANGELOG.md)
-
-## Example workflows
-
-![Pion asks before reading another project, tests a CSV export in the sandbox and uses read-only subagents to trace duplicate orders. Review the fix with /changes.](docs/workflows.svg)
-
 ## Quick start
 
-Install Git, Node.js 22.19 or newer with npm, and ripgrep. Linux and WSL
-also need Bubblewrap, socat and [user namespaces](docs/reference.md#linux-and-wsl-user-namespaces).
-See [setup commands for your platform](docs/reference.md#install-the-prerequisites).
+Install Git, Node.js 22.19+ with npm and ripgrep. Linux and WSL2 also need
+Bubblewrap, socat and user namespaces. [Platform instructions](docs/reference.md#install-the-prerequisites)
 
-```bash
-git clone https://github.com/jongstra/pion.git
+```sh
+git clone --depth 1 https://github.com/jongstra/pion.git
 cd pion
-sh install.sh
+sh install.sh --stable
 ```
 
-**Use `pion` to start the sandboxed agent.** Plain `pi` runs without
-Pion's sandbox. If your shell can't find `pion`, add `~/.local/bin` to
-your `PATH`. The pinned [pi](https://pi.dev) runtime lives in `~/.pion/dist`
-and settings in `~/.pion/agent`.
+This installs the [latest stable release](https://github.com/jongstra/pion/releases/latest).
+To try **[1.0.0-rc.1](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.1)**,
+use `sh install.sh --tag v1.0.0-rc.1` instead. This guide describes the candidate.
+[Updates, rollback and 1.x compatibility](docs/reference.md#updating)
 
 ### Set up a model
 
-Follow the installer or run `pion setup` later. For local models, setup
-suggests [oMLX](https://github.com/jundot/omlx) on Apple silicon and
-[Unsloth Studio](https://unsloth.ai/docs/new/studio) elsewhere. It helps
-you connect and [test a tool call](docs/reference.md#set-up-a-local-model).
-For a self-hosted server, choose *Another address*.
+Follow the installer or run `pion setup`. Connect to
+[oMLX, Unsloth Studio, LM Studio or another server](docs/reference.md#set-up-a-local-model)
+and test a tool call. If your shell can't find `pion`, add `~/.local/bin` to
+your `PATH`. Always launch **`pion`**. Plain `pi` runs without Pion’s sandbox.
 
 ### Try a task
 
-Start in the project you want to work on.
-
-```bash
+```sh
 cd ~/code/my-project
 pion
 ```
 
-Try *“Fix the failing checkout test, then run it again.”* Use
-[`/changes`](docs/reference.md#review-changes) to see which files Pion
-edited and what else changed. In a Git project, `/changes src/checkout.ts`
-compares that file with `HEAD`, including any earlier edits.
+Try *“Fix the failing checkout test and run it again.”* Press **Enter** to
+steer a running task or **Esc** to interrupt. Click a result header in
+fullscreen mode to expand it, or press **Ctrl+O** to toggle all results.
+Use `/changes` to review the working tree, including earlier edits.
 
-**While Pion works**, type a correction and press **Enter** to
-[steer the next turn](docs/reference.md#steering-a-running-task).
-**Esc** interrupts the task. [Tool results](docs/reference.md#tool-output)
-start compact. Click a header in fullscreen mode to expand one result,
-or press **Ctrl+O** to toggle them all.
+## Choose network and Git access
 
-For screenshots, try `pion @screen.png "Review this layout"`.
-[Vision](docs/reference.md#image-input) defaults to `auto`, including on
-upgrade. Pion enables image input when the server reports support. Check
-`/doctor` or set `"vision": "off"` for the provider in `models.json`.
+Open `/mode` to see effective and saved settings. The footer shows active
+access. Switching the network restarts Pion.
 
-Use `/model` to switch models. **Enter** selects one for this chat and
-**Ctrl+S** saves a default. To [use just one server](docs/reference.md#session-options),
-start with `pion --only-provider NAME --model ID`.
+| In a chat | At launch | Effect |
+|---|---|---|
+| `/mode daily` | `pion --daily` | Open by default. Ask before authenticated Git. |
+| `/mode sensitive` | `pion --sensitive` | Organization hosts only, Git off. Stays closed on resume. |
+| `/mode sensitive strict` (new in RC1) | `pion --sensitive --strict-secrets` | Also block protected build settings and matching project keys. |
 
-### Choose network and Git access
+**Sensitive controls network and Git.** Without strict secrets, commands can
+still read files like `client.pem` in your project. Strict mode can break
+private installs and certificate tests. Keep live secrets out of the tree.
 
-Open `/mode` to choose a [preset](docs/reference.md#modes) for this project.
-New projects start closed with Git authentication off.
-
-| Preset | In a chat | At launch | Access |
-|---|---|---|---|
-| Daily | `/mode daily` | `pion --daily` | Open by default. Ask before authenticated Git. |
-| Sensitive | `/mode sensitive` | `pion --sensitive` | Organization hosts only. Git off. Stays closed on resume. |
-
-Prefer fewer hosts? Use `/mode daily restricted`. For [Git over SSH](docs/reference.md#authenticated-git),
-use **Review commits** to see what each commit sends, including files
-later deleted. `/mode git off` revokes access without restarting.
-
-The footer shows active access. `/mode` also shows your saved settings.
-Temporary permissions end when you switch chats or restart Pion.
-
-### Run a one-off review
-
-`--review` gives the agent only `read`, `grep`, `find` and `ls`. Use `-p`
-to print the answer and exit. Both [limits](docs/reference.md#run-limits)
-are optional.
-
-```bash
-pion --review --max-requests 12 --max-duration 5m -p "Trace the checkout flow"
-```
-
-If a limit stops the run, Pion explains why on stderr and exits with
-**124**. Pion [saves ordinary files atomically](docs/reference.md#saving-files).
-If `edit` detects a competing change, it stops and asks for a fresh read.
-A stopped run can still leave completed edits and shell changes.
-
-## How it works
-
-![Pion and its subagents use the same model and command sandbox. Prompts and tool results go to the model outside the sandbox. Commands start with internet access closed.](docs/overview.svg)
-
-[View the detailed diagram (SVG)](docs/how-pion-works.svg)
-
-- **Files.** By default, Pion can read and edit ordinary files in the folder
-  where you start it.
-  Outside the project, file tools ask before reading a file unless a rule
-  already allows it. Commands can also write to temporary folders and
-  [read tools, settings and files outside your home folder](docs/reference.md#what-commands-may-read).
-  Pion blocks known credential paths such as `~/.ssh`, `~/.aws` and the
-  project's `.env`.
-- **Network.** In `closed` mode commands can reach only hosts on your
-  organization's list, which starts empty.
-  `restricted` adds web search and services such as GitHub and PyPI.
-  `open` allows public hosts and page fetching. Allowed hosts can receive uploads.
-- **Permissions.** Check `/permissions` before reusing a project path.
-  Try `/permissions src/main.ts` to preview file access without a grant.
-  Pion remembers saved grants and the mode by path. Use
-  `/revoke` to remove a grant. A project's [policy](docs/reference.md#policy-files)
-  can only tighten the rules.
-
-**Keep live secrets out of your working tree.** Pion checks paths and filenames.
-By default the `read` tool asks before opening a file like `client.pem` or
-`server.key`. A shell command can normally read them without asking.
-[`pion --strict-secrets`](docs/reference.md#secret-files) also blocks
-project keys and sensitive build settings for commands. This can break
-private installs and tests that need certificates.
-
-For an interactive version of the diagram, open
-[`docs/how-pion-works.html`](docs/how-pion-works.html) locally in your browser.
-
-## Delegate a task
-
-Try *“Use two read-only subagents to trace the login flow and check its
-tests.”* [Subagents](docs/reference.md#subagents) share your model and
-sandbox. Only the main chat can request authenticated Git.
-Up to three read-only tasks run in parallel by default. Change
-that with `/subagents`. Work subagents edit the same files, one task at a time.
-
-## Work in several folders
-
-Use `/project-add --read ../docs` for reference material or
-`/project-add ../client` to allow edits too. These
-[permissions](docs/reference.md#where-commands-may-write) persist.
-List folders with `/project-add` and remove one with `/project-remove ../client`.
-
-Watch for [nested Git repositories](docs/reference.md#a-repository-inside-your-repository).
-Even `git status` in your own terminal can run code from one outside the sandbox.
-Linux has [additional limits](docs/reference.md#known-gaps-and-limitations) on
-protecting newly created files.
+Use `/mode daily restricted` for fewer hosts and `/mode git off` to revoke
+Git authentication. [Check what a push sends](docs/reference.md#authenticated-git)
+before approving it. [How presets and grants persist](docs/reference.md#modes)
 
 ## Everyday commands
 
 | Task | Command |
 |---|---|
-| See common options, even before setup | `pion --help` |
-| Check the [sandbox and model](docs/reference.md#diagnostics) | `pion doctor` offline or `/doctor` in a chat |
-| Review [project access and recent refusals](docs/reference.md#permissions) | `/permissions` in a chat |
-| Continue the last chat or choose one | `pion -c` or `pion -r` |
-| Review [session edits](docs/reference.md#review-changes) | `/changes` for a summary or `/changes --all` to browse |
-| [Update](docs/reference.md#updating) from the Pion checkout | `git pull --ff-only && sh install.sh` |
-| [Uninstall](docs/reference.md#uninstall) and keep settings and sessions | `sh ~/.pion/dist/uninstall.sh` |
+| Check settings without contacting a model | `pion doctor` |
+| Inspect the running sandbox and model | `/doctor` |
+| Switch models or save a default | `/model`, then **Enter** or **Ctrl+S** |
+| Continue the latest chat or choose one | `pion -c` or `pion --resume` |
+| Check a file’s permissions | `/permissions src/main.ts` |
+| Review changes or compare one file with Git HEAD | `/changes --all` or `/changes src/main.ts` |
+| Review a screenshot on a [vision model](docs/reference.md#image-input) | `pion @screen.png "Review this layout"` |
+| Update from this checkout | `sh install.sh --stable` |
+
+### Run a one-off review
+
+```sh
+pion --review --max-requests 12 --max-duration 5m -p "Trace the checkout flow"
+```
+
+The agent gets only `read`, `grep`, `find` and `ls`. A [run limit](docs/reference.md#run-limits)
+stops the run with exit code **124**. Completed changes can remain after a stop.
+
+## Example workflows
+
+![Pion asks before reading another project, tests a CSV export and uses read-only subagents to trace duplicate orders.](docs/workflows.svg)
+
+### Delegate a task
+
+Ask *“Use two read-only subagents to trace the login flow and check its tests.”*
+Up to three run in parallel by default. Workers share the model and sandbox.
+Edits run one worker at a time. [Subagent controls](docs/reference.md#subagents)
+
+### Work in several folders
+
+Use `/project-add --read ../docs` for reference material or
+`/project-add ../client` to allow edits. Grants persist by path. Inspect
+them with `/permissions` and remove a folder with `/project-remove ../client`.
+
+## How it works
+
+![Pion sends prompts and results to the model. Commands run separately in the operating system sandbox.](docs/overview.svg)
+
+Commands can read project files, tools and many paths outside your home,
+and write to the project and temporary folders. Pion blocks known credential
+paths. Review [platform limits](docs/reference.md#known-gaps-and-limitations)
+and [nested repositories](docs/reference.md#a-repository-inside-your-repository)
+before running Git outside the sandbox.
+
+[Detailed diagram](docs/how-pion-works.svg) · [Interactive guide](docs/how-pion-works.html)
+(open locally) · [Troubleshooting](docs/reference.md#troubleshooting) ·
+[Uninstall](docs/reference.md#uninstall)
 
 ## Project
 
 Built by [Thomas Jongstra](https://mindmatter.nl/about/) · [Pion website](https://mindmatter.nl/pion/)
 
 Pion is independent of the pi developers.
-Please [report security issues privately](SECURITY.md).
-
-[Contributing](CONTRIBUTING.md) · [Developer guide](docs/developing.md) ·
-[Apache License 2.0](LICENSE) · [Third-party notices](NOTICE)
+[Report security issues privately](SECURITY.md) · [Contribute](CONTRIBUTING.md) ·
+[Apache 2.0](LICENSE) · [Third-party notices](NOTICE)

@@ -32,8 +32,14 @@ You can send an initial report without a working reproduction.
 
 ## Supported versions
 
-Use [`main`](https://github.com/jongstra/pion/tree/main) as the reference
-for security reports. Pion has no published support schedule for older
-versions. Different commits may have the same version number, so include
-the commit shown by `pion --version` if available. You do not need to
-repeat a harmful action on another build.
+Security fixes target the [latest stable release](https://github.com/jongstra/pion/releases/latest).
+While a release candidate is current, reports against it are welcome too.
+Fixes for a candidate may ship in the next candidate or the final release.
+Older release lines have no scheduled backports.
+
+Report a problem on the version where you saw it, including a development
+checkout. Include the commit from `pion --version` if available. There is
+no need to repeat a harmful action on another build.
+
+See the [1.x compatibility policy](https://github.com/jongstra/pion/blob/main/docs/reference.md#version-compatibility)
+for how security fixes can affect existing configurations.

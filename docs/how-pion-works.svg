@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="680" viewBox="-20 -20 1160 680" role="img" aria-label="Pion and its subagents share the same model and command sandbox. Commands can read client.pem in the project but cannot read ~/.ssh. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="680" viewBox="-20 -20 1160 680" role="img" aria-label="Pion and its subagents share the same model and command sandbox. By default commands may read project keys such as client.pem. Strict secrets adds key protections. The ~/.ssh folder stays blocked. The network mode controls which hosts commands can reach. Pion sends prompts and tool results to the model outside the sandbox.">
 <style>
   svg { max-width: 100%; height: auto }
   svg { --bg: #fff; --band: #f5f5f7; --card: #fff; --ink: #1d1d1f; --soft: #67676c; --line: #d2d2d7; --blue: #0066cc; --blue-tint: #e9f2fd; --green: #1d7a34; --green-tint: #e7f5ea; --red: #c9252d; --red-tint: #fdecec; --amber: #95570a; --amber-tint: #fdf3e0 }
@@ -22,7 +22,7 @@
       <g><rect class="card" x="44" y="90" width="190" height="130" rx="22"/><text class="t" x="66" y="134">You</text><text class="s" x="66" y="162">give tasks,</text><text class="s" x="66" y="184">give permission</text></g>
       <g><path class="edge" d="M242 155 H371" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="140" text-anchor="middle">task, yes or no</text></g>
 
-      <g><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and its subagents</text><text class="s" x="402" y="138">The pinned pi runtime runs with your permissions</text>
+      <g><rect class="card" x="380" y="76" width="396" height="158" rx="22"/><text class="t" x="402" y="114">Pion and its subagents</text><text class="s" x="402" y="138">Pi runs with your permissions</text>
         <rect class="pill" x="400" y="162" width="104" height="48" rx="14"/><text class="chip" x="452" y="191" text-anchor="middle">File check</text>
         <rect class="pill" x="514" y="162" width="114" height="48" rx="14"/><text class="chip" x="571" y="191" text-anchor="middle">Model check</text>
         <rect class="pill" x="638" y="162" width="118" height="48" rx="14"/><text class="chip" x="697" y="191" text-anchor="middle">Permissions</text></g>
@@ -33,20 +33,20 @@
       <g><path class="edge" d="M556 242 V342" marker-end="url(#a)"/><text class="l" x="542" y="298" text-anchor="end">commands and most file operations</text></g>
       <g><path class="edge" d="M600 344 V243" marker-end="url(#a)"/><text class="l" x="614" y="298">results</text></g>
 
-      <g><rect class="box" x="380" y="352" width="396" height="250" rx="26"/><text class="t" x="402" y="394">The sandbox</text><text class="s in" x="402" y="419">Enforced by macOS or Linux itself</text>
+      <g><rect class="box" x="380" y="352" width="396" height="250" rx="26"/><text class="t" x="402" y="394">The sandbox</text><text class="s in" x="402" y="419">Enforced by macOS or Linux</text>
         <rect class="tile" x="400" y="446" width="112" height="60" rx="14"/><text class="chip" x="456" y="481" text-anchor="middle">Commands</text>
         <rect class="tile" x="522" y="446" width="112" height="60" rx="14"/><text class="chip" x="578" y="481" text-anchor="middle">File tools</text>
         <rect class="tile" x="644" y="446" width="112" height="60" rx="14"/><text class="chip" x="700" y="481" text-anchor="middle">File search</text>
-        <text class="s" x="402" y="550">Commands can read project files</text><text class="s" x="402" y="572">like client.pem without asking.</text></g>
+        <text class="s" x="402" y="550">By default, commands can read client.pem.</text><text class="s" x="402" y="572">Strict secrets blocks matching project keys.</text></g>
 
       <g><path class="edge" d="M372 381 H243" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="307" y="370" text-anchor="middle">reads, writes</text><rect class="c-ok" x="44" y="352" width="190" height="58" rx="18"/><text class="t ok" x="60" y="378">Project files</text><text class="s" x="60" y="398">generally open</text></g>
-      <g><path class="edge" d="M243 445 H371" marker-end="url(#a)"/><text class="l" x="307" y="434" text-anchor="middle">commands read</text><rect class="c-mid" x="44" y="416" width="190" height="58" rx="18"/><text class="t" x="60" y="442">System, programs</text><text class="s" x="60" y="462">file tools ask first</text></g>
+      <g><path class="edge" d="M243 445 H371" marker-end="url(#a)"/><text class="l" x="307" y="434" text-anchor="middle">commands read</text><rect class="c-mid" x="44" y="416" width="190" height="58" rx="18"/><text class="t" x="60" y="442">System tools</text><text class="s" x="60" y="462">file tools ask first</text></g>
       <g><path class="edge" d="M243 509 H371" marker-end="url(#a)"/><text class="l" x="307" y="498" text-anchor="middle">if you agree</text><rect class="c-ask" x="44" y="480" width="190" height="58" rx="18"/><text class="t ask" x="60" y="506">Documents</text><text class="s" x="60" y="526">in your home folder</text></g>
       <g><path class="edge no" d="M372 573 H262"/><path class="cross" d="M246 566 l14 14 M260 566 l-14 14"/><text class="l no" x="307" y="562" text-anchor="middle">refused</text><rect class="c-no" x="44" y="544" width="190" height="58" rx="18"/><text class="t no" x="60" y="570">~/.ssh, ~/.aws</text><text class="s" x="60" y="590">blocked paths</text></g>
 
-      <g><path class="edge" d="M784 477 H870" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="844" y="462" text-anchor="middle">by list</text></g>
+      <g><path class="edge" d="M784 477 H870" marker-start="url(#a)" marker-end="url(#a)"/><text class="l" x="844" y="462" text-anchor="middle">by mode</text></g>
       <g><rect class="card" x="880" y="352" width="232" height="250" rx="22"/><text class="t" x="902" y="394">Internet</text>
-        <text class="chip" x="902" y="432">Closed</text><text class="s" x="902" y="453">configured hosts only</text>
-        <text class="chip" x="902" y="488">Restricted</text><text class="s" x="902" y="509">plus GitHub, PyPI and more</text>
+        <text class="chip" x="902" y="432">Closed</text><text class="s" x="902" y="453">organization hosts only</text>
+        <text class="chip" x="902" y="488">Restricted</text><text class="s" x="902" y="509">plus approved hosts</text>
         <text class="chip" x="902" y="544">Open</text><text class="s" x="902" y="565">any public host</text></g>
     </svg>

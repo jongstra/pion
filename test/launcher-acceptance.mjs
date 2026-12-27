@@ -299,6 +299,21 @@ async function presetChecks(settings) {
   assert.equal(JSON.parse(readFileSync(state)).mode, 'open');
   assert.deepEqual(await capture(['--session', path]), []);
   assert.deepEqual(await capture(['--daily', '--session', path]), []);
+  const strict = join(fixture, 'strict-session.jsonl');
+  assert.deepEqual(await capture(['--sensitive', '--strict-secrets', '--session', strict]), []);
+  // On rollback, 0.9.4 recognizes the first marker and resumes Closed with Git Off.
+  const marks = readFileSync(strict, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    .filter(e => e.type === 'custom' && e.customType.startsWith('pion-sensitive') && e.data === true);
+  assert.deepEqual(marks.map(e => e.customType), ['pion-sensitive', 'pion-sensitive-strict']);
+  writeFileSync(join(repo, 'fixture.pem'), 'STRICT_PROBE_PRIVATE');
+  const answers = [[call('bash', { command: 'echo STRICT_PROBE_RAN; cat fixture.pem' })], 'DONE'];
+  respond = () => answers.shift() ?? 'UNEXPECTED';
+  assert.deepEqual(await capture(['--daily', '--session', strict]), []);
+  const tools = JSON.parse(lastRequest).messages.filter(m => m.role === 'tool');
+  assert.match(tools.at(-1)?.content, /STRICT_PROBE_RAN/);
+  assert.doesNotMatch(lastRequest, /STRICT_PROBE_PRIVATE/);
+  rmSync(join(repo, 'fixture.pem'));
+  respond = () => 'PION_SMOKE_OK';
   assert.deepEqual(await capture(['--no-session']), ['web_fetch', 'web_search']);
   writeFileSync(state, JSON.stringify({ mode: 'closed' }));
   const other = join(fixture, 'other');

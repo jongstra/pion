@@ -73,6 +73,11 @@ test('pi uses Pion’s exact minimatch pin for model selection', () => {
     'review the override when pi moves its pin and remove it when both pins match');
 });
 
+test('the offline guide identifies the current release', () => {
+  const guide = readFileSync(join(PKG_ROOT, 'docs/how-pion-works.html'), 'utf8');
+  assert.ok(guide.includes(`Pion ${pkg.version} `), 'update the release in the guide footer');
+});
+
 // The repository's own version table is read by users deciding what Pion runs,
 // and it went stale on the previous bump. This sees the rows whose
 // versions come straight from package.json.
