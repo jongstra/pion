@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
 
 const root = dirname(import.meta.dirname);
-const previous = '5f4267f834c74db99386edbbf58535a37b293eb8'; // 0.8.1 on main
+const previous = '3cbe1b9b5156aa5c4eb386da49b319239c132f89'; // 0.9.0 on main
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-upgrade-')));
 const home = join(temp, 'home'), old = join(temp, 'previous'), project = join(home, 'work');
 const agent = join(home, '.pion/agent'), dist = join(home, '.pion/dist');
@@ -30,7 +30,7 @@ try {
   execFileSync('git', ['archive', '--output', archive, previous], { cwd: root, env });
   execFileSync('tar', ['-xf', archive], { cwd: old, env });
   install(old);
-  assert.match(version(), /^Pion 0\.8\.1 /);
+  assert.match(version(), /^Pion 0\.9\.0 /);
 
   // Seed the old layout, independently of where the new version looks.
   const { projectStatePath } = await import(join(old, 'lib/paths.mjs'));
@@ -45,7 +45,7 @@ try {
   writeFileSync(join(agent, 'auth.json'), JSON.stringify({ lmstudio: { type: 'api_key', key: 'synthetic' } }));
   writeFileSync(join(agent, 'AGENTS.md'), 'Keep my instructions.\n');
   writeFileSync(profile, JSON.stringify({ filesystem: { allowRead: [reference] } }));
-  writeFileSync(preferences, JSON.stringify({ mode: 'open' }));
+  writeFileSync(preferences, JSON.stringify({ mode: 'open', gitAuth: 'ask', dailyMode: 'restricted' }));
   const timestamp = new Date().toISOString();
   writeFileSync(chat, [
     { type: 'session', version: 3, id: 'fixture', cwd: project, timestamp },
@@ -62,14 +62,16 @@ try {
   Object.assign(process.env, { HOME: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1' });
   const { userExceptions } = await import(join(dist, 'lib/exceptions.mjs'));
   const { effectiveAccess } = await import(join(dist, 'lib/mode.mjs'));
-  assert.equal(effectiveAccess(project).gitAuth, 'off', 'existing Open projects do not opt into Git');
+  const { mode, gitAuth, dailyMode } = effectiveAccess(project);
+  assert.deepEqual([mode, gitAuth, dailyMode], ['open', 'ask', 'restricted']);
+  assert.equal(effectiveAccess(join(home, 'new-project')).gitAuth, 'off');
   const { SessionManager } = await import(join(dist, PI_PACKAGE, 'dist/index.js'));
   const grants = userExceptions(project, { domains: [], readPaths: [], writePaths: [] });
   assert.deepEqual(grants, [{ scope: 'project', kind: 'read', value: reference }]);
   assert.equal((await SessionManager.list(project))[0]?.firstMessage, 'Upgrade fixture');
   execFileSync(process.execPath, ['--import', './test/isolate-home.mjs', 'test/installed-runtime.mjs', dist],
     { cwd: root, env, stdio: 'inherit' });
-  console.log(`Upgrade from Pion 0.8.1 to ${pkg.version} verified.`);
+  console.log(`Upgrade from Pion 0.9.0 to ${pkg.version} verified.`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -1,5 +1,21 @@
 # What changed
 
+## 0.9.1 (December 2026)
+
+- A running [sandbox](docs/reference.md#modes) picks up tighter network
+  rules before the next operation. Wider settings saved elsewhere need
+  confirmation here or a new launch.
+- [Push review](docs/reference.md#authenticated-git) shows changed paths
+  and patches for each commit, including files deleted before the final tip.
+- Web search and fetch connect to checked addresses on every redirect.
+- Ordinary edits with a branch approval skip repeated Git subprocesses.
+  Every transfer still checks the repository and permissions.
+- `/mode` separates active Git access from saved preferences.
+  [Temporary permissions](docs/reference.md#permissions) end when you
+  switch chats or restart.
+- Git streams packs in both directions and limits the initial fetch
+  before repacking.
+
 ## 0.9.0 (December 2026)
 
 - [Daily and Sensitive](docs/reference.md#modes) are available from

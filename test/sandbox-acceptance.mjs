@@ -27,7 +27,7 @@ const load = p => import(pathToFileURL(join(root, p)).href);
 const { applyMode } = await load('lib/mode.mjs');
 const { projectStatePath } = await load('lib/paths.mjs');
 const { writeJson, readJson } = await load('lib/settings.mjs');
-const { sandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
+const { sandboxState, sandboxManager, startSandbox, stopSandbox } = await load('lib/sandbox-state.mjs');
 const { editOperations } = await load('lib/sandbox-files.mjs');
 const { runSandboxed, shellQuote } = await load('lib/sandbox-exec.mjs');
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
@@ -74,7 +74,39 @@ async function blocked(name, input) {
   }
   return false;
 }
-try {
+async function checkLiveNetwork() {
+  const project = join(fixture, 'live');
+  mkdirSync(project);
+  const statuses = new Map(), messages = [];
+  const here = { ...ctx, cwd: project, ui: { ...ctx.ui,
+    setStatus: (key, value) => statuses.set(key, value), notify: value => messages.push(value) } };
+  const { saveGrant, setLocalPorts } = await load('lib/exceptions.mjs');
+  const mode = args => ext('mode').commands.get('mode').handler(args, here);
+  applyMode(project, 'open', undefined, { gitAuth: 'ask' });
+  saveGrant(project, 'project', 'domain', 'approved.example');
+  setLocalPorts(project, true);
+  for (const handler of ext('sandbox').handlers.get('session_start')) await handler({ reason: 'new' }, here);
+  const hosts = () => sandboxManager.getNetworkRestrictionConfig().allowedHosts;
+  assert.equal(sandboxState.wildcard, true);
+  assert.ok(hosts().includes('approved.example'));
+  assert.ok(!hosts().includes('*'));
+  // Another terminal changes only the saved settings.
+  applyMode(project, 'closed');
+  await mode('closed');
+  await mode('git off');
+  assert.match(messages.join('\n'), /Already in closed mode/);
+  assert.match(statuses.get('pion-mode'), /CLOSED · Git OFF/);
+  assert.equal(sandboxState.wildcard, false);
+  assert.equal(sandboxManager.getAllowLocalBinding(), false);
+  assert.ok(!hosts().includes('approved.example'));
+  applyMode(project, 'open', undefined, { gitAuth: 'ask' });
+  assert.equal((await runSandboxed('true', project, { onData() {} })).exitCode, 0);
+  assert.equal(sandboxState.wildcard, false, 'a command never adopts a wider setting saved elsewhere');
+  assert.ok(!hosts().includes('approved.example'));
+  console.log('PION LIVE NETWORK: ALL PASS');
+}
+
+async function checkTools() {
   for (const handler of ext('sandbox').handlers.get('session_start')) await handler({}, ctx);
   const tree = () => readdirSync(cwd, { recursive: true }).sort();
   const before = tree();
@@ -268,7 +300,12 @@ try {
   assert.equal(await blocked('read', { path: 'nested/test.pem' }), true);
   assert.equal(await blocked('read', { path: 'nested/.env.example' }), false);
   await reviewChanges({ base: cwd, loaded, extension: ext('sandbox'), ctx, load });
-  await testGitRemote({ base: cwd, agent, extension: ext('sandbox'), ctx, load, tool });
+  await checkLiveNetwork();
+}
+try {
+  const benchmark = process.argv.includes('--benchmark-git');
+  if (!benchmark && !process.argv.includes('--git')) await checkTools();
+  await testGitRemote({ base: cwd, agent, extension: ext('sandbox'), ctx, load, tool, benchmark });
   // Exercise teardown through the same manager used by the registered tool.
   await stopSandbox();
   assert.throws(() => tool('bash').execute('acceptance', { command: 'true' }, undefined, undefined, ctx), /blocked/);

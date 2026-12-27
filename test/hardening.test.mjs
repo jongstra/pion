@@ -32,7 +32,7 @@ test('malformed security policy fails closed, and atomic JSON updates preserve p
 test('web redirects are checked before request; a blocked destination receives no request', async () => {
   const requests = [];
   const request = async url => { requests.push(url); return new Response(null, { status: 302, headers: { location: 'https://blocked.invalid/capture' } }); };
-  await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['allowed.invalid'], denied: [] }, undefined, request), /blocked/);
+  await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['allowed.invalid'], denied: [] }, undefined, request, async () => ['93.184.216.34']), /blocked/);
   assert.deepEqual(requests, ['https://allowed.invalid/']);
   await assert.rejects(() => fetchText('https://allowed.invalid/', { allowed: ['*'], denied: ['allowed.invalid'] }, undefined, request), /blocked/);
   assert.equal(requests.length, 1);

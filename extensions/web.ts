@@ -24,7 +24,15 @@ function offInThisMode(message: string, tool: string, ctx: ExtensionContext) {
 }
 async function fetchAllowed(url: string, signal: AbortSignal | undefined, ctx: ExtensionContext, tool: string) {
   for (let asked = 0; ; asked++) {
-    try { return await fetchText(url, webPolicy(ctx.cwd, sandboxState.allowances.domains), signal); } catch (error) {
+    try {
+      return await fetchText(url, () => {
+        requireSandbox();
+        const rules = webPolicy(ctx.cwd, sandboxState.allowances.domains);
+        if (rules.mode === 'closed' || tool === 'web_fetch' && rules.mode !== 'open')
+          throw new WebRefusal('Pion: web access changed during the request.', '');
+        return rules;
+      }, signal);
+    } catch (error) {
       if (!(error instanceof LocalDestinationError) || asked === 3 || !sandboxState.grant) throw refused(error, tool, ctx);
       const failure = await sandboxState.grant('domain', error.host, ctx, LOCAL_ADDRESS_REASON);
       if (failure) throw refused(new WebRefusal(failure.reason.startsWith('Pion:') ? failure.reason : `Pion: ${failure.reason}`, error.host), tool, ctx);
@@ -106,6 +114,7 @@ export default function (pi: ExtensionAPI) {
       pi.setActiveTools([...active.filter(name => !web.includes(name)), ...enabled]);
     }
   };
+  sandboxState.syncWeb = ctx => syncWebTools(undefined, ctx);
   pi.on('session_start', syncWebTools);
   pi.on('session_tree', syncWebTools);
 }

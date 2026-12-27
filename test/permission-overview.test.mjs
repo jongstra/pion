@@ -1,3 +1,4 @@
+import { endLaunch } from '../lib/live-network.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -84,6 +85,7 @@ test('permissions makes no changes, shows scope and separates grants from curren
   assert.match(closed, /other \(all projects\)/);
   assert.doesNotMatch(closed, /~\/.context|allowed for this session/);
   assert.match(closed, /No refusals recorded/);
+  endLaunch(); // simulate an approved switch from Closed
   applyMode(cwd, 'restricted');
   const restricted = await run('permissions');
   assert.match(restricted, /Network +restricted/);

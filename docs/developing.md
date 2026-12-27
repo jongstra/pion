@@ -149,6 +149,9 @@ the agent can do. Never read `pion.json` or `sandbox.json` from the project.
   The token estimate sums pi's text estimate for that JSON across requests.
   Elapsed time includes startup and tools. These numbers tell you how much
   Pion sends for this script. Model quality and inference speed need a live test.
+- `npm run --silent bench:git` compares the footer check with full branch
+  validation. It uses a real sandbox, a local bare repository and a test SSH
+  command. It reports 20 samples per case after warm-up.
 - `npm run --silent bench:tasks` grades [six scripted tasks](../test/task-cases.mjs)
   in separate temporary projects.
   See [Comparing coding runs](#comparing-coding-runs) for the live option.
@@ -634,6 +637,14 @@ exercise the resulting behavior, including which refusals Pion remembers.
   tracking tip permits only explicit branch creation. The acceptance
   test uses local Git servers in place of SSH and exercises the real
   sandbox without access to any personal credentials.
+- Branch status can reuse an unchanged metadata snapshot for display.
+  Transfers always inspect the target inside the sandbox. Never use the
+  display check to authorize a connection. Review only outgoing commit
+  IDs in the verified bare repository.
+- Pack streams stop both children on cancellation, failure or overflow.
+  The trusted receive uses a fixed Bash invocation to set a file limit
+  before executing Git. Keep `fetch.unpackLimit=1` so Git stores a pack
+  even for small receives. Check limits on both macOS and Linux.
 
 - **`/changes <path>`** checks read access before and after the scoped
   status query and again before displaying the diff. Read the worktree
@@ -1240,7 +1251,13 @@ See [the detection cases](../test/tool-call-repair.test.mjs) and
 
 ### Network rules
 
-- `extensions/web.ts` owns bounded HTTP with per-redirect policy checks.
+- `lib/live-network.mjs` caps a live project's access at the last applied
+  settings. Compare the effective network, including grants, before new
+  operations. A local grant admits only the rule just confirmed. Session
+  switches clear temporary permissions and retain the network ceiling.
+- `lib/web.mjs` uses a fresh Undici dispatcher for each request and redirect.
+  Supply only checked addresses to socket lookup. Keep the URL hostname for
+  TLS and HTTP. Use the same Undici pin as Pi and load it on first use.
   Restricted mode offers DDG search. `web_fetch` requires open mode.
   Pi restores the tool list before `session_start` and `session_tree`.
   Reconcile the two web tools on both events, preserving other tools and CLI choices.

@@ -85,8 +85,11 @@ New projects start closed with Git authentication off.
 | Sensitive | `/mode sensitive` | `pion --sensitive` | Organization hosts only. Git off. Stays closed on resume. |
 
 Prefer fewer hosts? Use `/mode daily restricted`. For [Git over SSH](docs/reference.md#authenticated-git),
-review the branch and commits before approving a push. `/mode git off`
-revokes access without restarting. The footer shows both settings.
+use **Review commits** to see what each commit sends, including files
+later deleted. `/mode git off` revokes access without restarting.
+
+The footer shows active access. `/mode` also shows your saved settings.
+Temporary permissions end when you switch chats or restart Pion.
 
 ### Run a one-off review
 

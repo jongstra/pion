@@ -1,13 +1,15 @@
 // @ts-nocheck -- real sandbox, Git and wire protocol with a local stand-in
 // for SSH. Never use a developer’s configuration, keys, agent or remote.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export async function testGitRemote({ base, agent, ctx, extension, load, tool }) {
+export async function testGitRemote({ base, agent, ctx, extension, load, tool, benchmark }) {
+  const { endLaunch } = await load('lib/live-network.mjs');
   const { applyMode } = await load('lib/mode.mjs');
-  const { gitRemote, gitTarget, stillGranted } = await load('lib/git-remote.mjs');
+  const { gitRemote, gitTarget, stillGranted, grantStatus } = await load('lib/git-remote.mjs');
   const { shellQuote } = await load('lib/sandbox-exec.mjs');
   const { writeJson } = await load('lib/settings.mjs');
   const { projectStatePath } = await load('lib/paths.mjs');
@@ -72,6 +74,7 @@ esac
     assert.equal(request.target.branch, 'topic/demo');
     assert.match(request.commits[0], /change one/);
     assert.match(await request.diff(), /\+one/);
+    assert.match(await request.commit(first), /A\s+file/);
     return 'once';
   });
   assert.equal(created.grant, undefined);
@@ -86,8 +89,27 @@ esac
     return 'session';
   });
   assert.equal(grant.tip, second);
-  assert.equal(grant.branch, 'topic/demo');
+  assert.equal(grant.target.branch, 'topic/demo');
+  assert.equal(grantStatus(grant, access), true);
   assert.equal(await stillGranted(grant, access, signal), true);
+  if (benchmark) {
+    const sample = async check => {
+      const times = [];
+      for (let i = 0; i < 21; i++) {
+        const start = performance.now();
+        assert.equal(await check(), true);
+        if (i) times.push(performance.now() - start);
+      }
+      times.sort((a, b) => a - b);
+      return { samples: times.length, medianMs: (times[9] + times[10]) / 2, p95Ms: times[18] };
+    };
+    const full = await sample(() => stillGranted(grant, access, signal));
+    const display = await sample(() => grantStatus(grant, access));
+    console.log(JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, full, display }));
+    return;
+  }
+  writeFileSync(join(cwd, 'file'), 'ordinary edit\n');
+  assert.equal(grantStatus(grant, access), true);
   const third = commit('three');
   const next = await run('push', assert.fail, grant);
   assert.equal(next.grant.tip, third);
@@ -96,12 +118,35 @@ esac
   const before = connections;
   assert.equal((await run('push', assert.fail, next.grant)).grant, next.grant, 'already at the approved tip');
   git('checkout', '-qb', 'another');
+  assert.notEqual(grantStatus(next.grant, access), true);
   assert.equal(await stillGranted(next.grant, access, signal), false);
   git('checkout', '-q', 'topic/demo');
   id = 'b';
+  assert.equal(grantStatus(next.grant, access), false);
   assert.equal(await stillGranted(next.grant, access, signal), false);
   id = 'a';
   const fourth = commit('four');
+  // A file can leave in the history even when it is absent from both tips.
+  writeFileSync(join(cwd, 'draft'), 'intermediate only\n');
+  git('add', 'draft');
+  git('commit', '-qm', 'add draft');
+  const added = git('rev-parse', 'HEAD');
+  git('rm', '-q', 'draft');
+  git('commit', '-qm', 'remove draft');
+  const deleted = git('rev-parse', 'HEAD');
+  git('update-ref', tracking, fourth);
+  await assert.rejects(run('push', async request => {
+    assert.equal(request.commits.length, 2);
+    assert.equal(await request.diff(), '');
+    assert.match(await request.commit(added), /A\s+draft/);
+    assert.match(await request.commit(deleted), /D\s+draft/);
+    assert.match(await request.commit(added, true), /\+intermediate only/);
+    assert.match(await request.commit(deleted, true), /-intermediate only/);
+    await assert.rejects(request.commit(first), /Not an outgoing commit/);
+    await assert.rejects(request.commit('--help'), /Not an outgoing commit/);
+    return 'cancel';
+  }), /cancelled/);
+  git('update-ref', tracking, third);
   await assert.rejects(run('push', async () => { git('remote', 'set-url', 'origin', 'git@github.com:other/demo.git'); return 'once'; }), /changed/);
   assert.equal(await stillGranted(next.grant, access, signal), false);
   git('remote', 'set-url', 'origin', origin);
@@ -110,10 +155,12 @@ esac
   assert.equal(await stillGranted(next.grant, access, signal), false);
   await assert.rejects(run('fetch', assert.fail), /Git Ask/);
   rmSync(policy);
+  endLaunch(); // model a fresh launch after removing the policy restriction
   const config = JSON.parse(readFileSync(profile));
   writeJson(profile, { ...config, network: { ...config.network, deniedDomains: ['github.com'] } });
   await assert.rejects(run('push', assert.fail), /blocked/);
   writeJson(profile, config);
+  endLaunch();
   git('config', 'remote.origin.pushurl', 'git@github.com:bad/alternate.git');
   await assert.rejects(run('push', assert.fail), /origin/);
   git('config', '--unset', 'remote.origin.pushurl');
@@ -149,6 +196,29 @@ esac
   git('checkout', '-q', '-B', 'topic/demo', second);
   await assert.rejects(run('push', assert.fail), /not an ancestor/);
   assert.equal(remote('rev-parse', ref), second);
+  const { transfer } = await load('lib/git-transport.mjs');
+  writeFileSync(join(cwd, 'binary'), randomBytes(256 * 1024));
+  git('add', 'binary');
+  git('commit', '-qm', 'binary fixture');
+  git('push', '-q', bare, 'HEAD:' + ref);
+  const target = await gitTarget(cwd, signal);
+  const testLimit = 16 * 1024;
+  const limited = await transfer(target, signal, testLimit);
+  try {
+    // The initial receive must stop, before an install/repack is requested.
+    await assert.rejects(limited.fetch(shellQuote(spy)), /transfer failed/);
+  } finally { limited.close(); }
+  assert.equal(git('rev-parse', tracking), fourth);
+  const large = await transfer(target, signal);
+  try {
+    const result = await large.fetch(shellQuote(spy));
+    let bytes = 0;
+    await result.install(async stream => {
+      for await (const chunk of stream) bytes += chunk.length;
+    });
+    assert.ok(bytes > 256 * 1024);
+    assert.equal(result.tip, git('rev-parse', 'HEAD'));
+  } finally { large.close(); }
   assert.equal(existsSync(unexpected), false, 'no project hooks or custom SSH');
   assert.equal(readdirSync(agent).some(name => name.startsWith('transfer-')), false);
   const log = readFileSync(join(agent, 'audit.log'), 'utf8');

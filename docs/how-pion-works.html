@@ -254,7 +254,7 @@ footer { padding-block: 2rem 3rem; color: var(--soft); font-size: 14px; border-t
       <tr><th>Hosts on your private network</th><td class="n">Only if configured</td><td class="a">Only by name</td><td class="a">Only by name</td></tr>
       <tr><th>Web page fetching with <code>web_fetch</code></th><td class="n">No</td><td class="n">No</td><td class="y">Yes</td></tr>
     </tbody></table></div>
-  <p class="note">With Git Ask, review the destination and commits before approving a push. A branch approval covers later fast-forwards until the session ends. Use <code>/mode git off</code> to revoke it. Agent commands still have no access to your SSH credentials.</p>
+  <p class="note">With Git Ask, open each commit to check its files before approving a push. Branch approvals cover later fast-forwards in this chat only. Use <code>/mode git off</code> to revoke it. Agent commands still have no access to your SSH credentials.</p>
   <p class="callout"><b>Choose a model you trust with your files.</b> Even in closed mode, the model can see file contents in tool results. Vision models can also receive images you attach or Pion reads. Check image input with <code>/doctor</code>. A misled agent could upload files to any service its commands can reach, including GitHub in restricted mode.</p>
 </div></section>
 
@@ -315,7 +315,7 @@ npm ci && npm test && npm run adversarial</pre>
   <p class="note">The full description of every rule is in <code>docs/reference.md</code>, and the reason behind each one in <code>docs/developing.md</code>.</p></div>
 </div></section>
 
-<footer><div class="wrap">Describes Pion 0.9.0, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
+<footer><div class="wrap">Describes Pion 0.9.1, December 2026. Pion is an independent project built on the open-source pi coding agent (pi.dev).</div></footer>
 
 <script>
 (function () {

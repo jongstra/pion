@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gitOrigin } from '../lib/git-remote.mjs';
-import { checkedSSH } from '../lib/git-transport.mjs';
+import { once } from 'node:events';
+import { pipePack, checkedSSH } from '../lib/git-transport.mjs';
 
 test('canonical SSH destinations are only derived from direct, credential-free origins', () => {
   for (const url of ['git@github.com:org/demo.git', 'https://github.com/org/demo', 'ssh://git@github.com/org/demo.git'])
@@ -22,4 +23,45 @@ test('canonical SSH destinations are only derived from direct, credential-free o
 test('SSH refuses unsupported hosts before lookup', async () => {
   await assert.rejects(checkedSSH('localhost', []), /Unsupported/);
   await assert.rejects(checkedSSH('github.com -oProxyCommand=x', []), /Unsupported/);
+});
+
+test('pack stream respects backpressure, enforces an exact byte budget and closes at EOF', async () => {
+  const size = 1024 * 1024;
+  const signal = AbortSignal.timeout(5000);
+  let pauses = 0, bytes = 0;
+  await pipePack(async output => {
+    for (let i = 0; i < 128; i++) {
+      if (!output.write(Buffer.alloc(8192))) {
+        pauses++;
+        await once(output, 'drain', { signal });
+      }
+    }
+  }, async input => {
+    for await (const part of input) bytes += part.length;
+  }, signal, size);
+  assert.ok(pauses > 0);
+  assert.equal(bytes, size);
+  let received = 0;
+  await assert.rejects(pipePack(async output => { output.write(Buffer.alloc(8193)); }, async input => {
+    for await (const part of input) received += part.length;
+  }, signal, 8192), /size limit/);
+  assert.equal(received, 0);
+});
+
+test('pack failures abort both processes and wait for cleanup', async () => {
+  let stopped = false;
+  const signal = AbortSignal.timeout(5000);
+  await assert.rejects(pipePack(async (_out, stop) => {
+    await once(stop, 'abort');
+    stopped = true;
+  }, async () => { throw new Error('reader failed'); }, signal), /reader failed/);
+  assert.equal(stopped, true);
+  await assert.rejects(pipePack(async () => { throw new Error('writer failed'); }, async input => {
+    for await (const part of input) assert.fail(String(part));
+  }, signal), /writer failed/);
+  await assert.rejects(pipePack(async () => {}, async () => {}, signal), /incomplete pack/);
+  const stop = new AbortController();
+  await assert.rejects(pipePack(async () => { stop.abort(); }, async input => {
+    for await (const part of input) assert.fail(String(part));
+  }, stop.signal), /aborted/);
 });

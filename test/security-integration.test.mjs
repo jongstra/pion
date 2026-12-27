@@ -2,6 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,7 +26,11 @@ SandboxManager.updateConfig = config => { runtimeConfig = config; };
 SandboxManager.wrapWithSandboxArgv = async () => ({ argv: ['/bin/sh', '-c', 'true'], env: {} });
 SandboxManager.cleanupAfterCommand = () => {};
 const { discoverAndLoadExtensions } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js');
-const { applyMode } = await load('lib/mode.mjs');
+const { applyMode: saveMode } = await load('lib/mode.mjs');
+const { endLaunch } = await load('lib/live-network.mjs');
+// These fixtures simulate an approved mode switch (a restart in Pion).
+// External changes use saveMode directly in live-network.test.mjs.
+const applyMode = (...args) => { endLaunch(); saveMode(...args); };
 const { projectStatePath } = await load('lib/paths.mjs');
 const { baseProfile, loadOrgConfig } = await load('lib/profiles.mjs');
 writeFileSync(join(agent, 'sandbox.json'), JSON.stringify(baseProfile('closed')));
@@ -165,7 +170,7 @@ test('domain exceptions obey modes and persistent revocation leaves no session g
     applyMode(cwd, 'restricted');
     assert.equal(await call('bash', { command: 'curl https://extra.example/test' }), undefined);
     assert.ok(runtimeConfig.network.allowedDomains.includes('extra.example'));
-    assert.match(notices.at(-1), /extra.example.*until Pion exits or restarts/s);
+    assert.match(notices.at(-1), /extra.example.*until you switch chats or restart Pion/s);
     await ext('doctor.ts').commands.get('doctor').handler('--json', ctx);
     const report = JSON.parse(notices.at(-1));
     assert.equal(report.activeModel, 'lmstudio/undefined', 'a model without limits shows no numbers');
@@ -848,10 +853,11 @@ test('a cache folder is a write grant, offered when a command could not write to
 // decides: web_fetch asks through the same dialog as any other domain.
 test('open-mode web_fetch asks before reaching a local address; the shell is not asked about private addresses', async () => {
   const fetchTool = loaded.extensions.find(e => e.tools.has('web_fetch')).tools.get('web_fetch').definition;
-  const input = { url: 'http://localhost:1234/v1/models' };
-  const original = globalThis.fetch, hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
+  const hadUI = ctx.hasUI, hadSelect = ctx.ui.select;
   let requests = 0, prompts = 0, choice = 'Abort', shown = '';
-  globalThis.fetch = async () => { requests++; return new Response('local page'); };
+  const server = createServer((_req, res) => { requests++; res.end('local page'); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const input = { url: `http://localhost:${server.address().port}/local-test` };
   ctx.hasUI = true;
   ctx.ui.select = async text => { prompts++; shown = text; return choice; };
   const policyBefore = readFileSync(projectPolicy, 'utf8');
@@ -883,7 +889,7 @@ test('open-mode web_fetch asks before reaching a local address; the shell is not
     await fetchTool.execute('test', input, undefined, undefined, ctx);
     assert.equal(prompts, 2, 'a session grant is not asked for twice');
   } finally {
-    globalThis.fetch = original; ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
+    server.close(); ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     await ext('sandbox.ts').commands.get('sandbox-revoke').handler('session domain localhost', ctx);
     writeFileSync(projectPolicy, policyBefore);
     applyMode(cwd, 'restricted');

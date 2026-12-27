@@ -1,0 +1,174 @@
+// @ts-nocheck -- real extension handlers with a synthetic interactive terminal.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { workspaceFixture } from './command-fixture.mjs';
+
+const fixture = await workspaceFixture('live-rules');
+const { cwd, sandboxState, runtime } = fixture;
+const { addException, saveGrant, revokeGrant, savedFile, setLocalPorts } = await import('../lib/exceptions.mjs');
+const { endLaunch } = await import('../lib/live-network.mjs');
+const { applyMode, effectiveAccess, preferences } = await import('../lib/mode.mjs');
+const { webPolicy } = await import('../lib/web.mjs');
+const { runSandboxed } = await import('../lib/sandbox-exec.mjs');
+
+async function launch(mode = 'open', gitAuth = 'ask') {
+  endLaunch();
+  applyMode(cwd, mode, undefined, { gitAuth });
+  const { ctx, loaded, notices, extension, run, start } = await fixture.loadCommands();
+  const status = new Map();
+  ctx.ui.setStatus = (name, value) => status.set(name, value);
+  ctx.ui.confirm = async () => assert.fail('unexpected confirmation');
+  ctx.sessionManager = { getSessionId: () => 'current', getEntries: () => [], getSessionFile: () => undefined };
+  ctx.mode = 'tui';
+  let active = ['read', 'web_search', 'web_fetch'];
+  loaded.runtime.getAllTools = () => ['read', 'web_search', 'web_fetch'].map(name => ({ name })); // excluded Git
+  loaded.runtime.getActiveTools = () => active;
+  loaded.runtime.setActiveTools = tools => { active = tools; };
+  const modeExt = loaded.extensions.find(e => e.path.endsWith('mode.ts'));
+  const change = args => modeExt.commands.get('mode').handler(args, ctx);
+  const event = async (name, event = {}) => {
+    for (const handle of extension.handlers.get(name) ?? []) {
+      const result = await handle(event, ctx);
+      if (result) return result;
+    }
+  };
+  await event('session_start', { reason: 'new' });
+  return { ctx, status, run, notices, event, change, start, active: () => active };
+}
+
+test('another terminal closes an open sandbox before a no-op, a Git toggle, a tool or !', async () => {
+  for (const action of ['closed', 'git off', 'tool', '!', 'permissions', 'sandbox']) {
+    const { status, active, change, run, event } = await launch();
+    assert.equal(sandboxState.wildcard, true);
+    applyMode(cwd, 'closed');
+    if (action === 'tool') assert.equal(await event('tool_call', { toolName: 'read', input: {} }), undefined);
+    else if (action === '!') assert.ok((await event('user_bash')).operations);
+    else if (action === 'permissions' || action === 'sandbox') assert.match(await run(action), /Network[: ]+closed/);
+    else await change(action);
+    assert.equal(sandboxState.wildcard, false, action);
+    assert.deepEqual(active(), ['read']);
+    assert.match(status.get('pion-mode'), /CLOSED · Git OFF/);
+    applyMode(cwd, 'open', undefined, { gitAuth: 'ask' });
+    await run('sandbox-enable');
+    assert.equal(sandboxState.wildcard, false, 'no silent widening');
+    assert.equal(effectiveAccess(cwd).gitAuth, 'off');
+  }
+});
+
+test('widening needs local confirmation and a Git toggle preserves pending network preferences', async () => {
+  const { ctx, change, notices } = await launch('restricted', 'off');
+  applyMode(cwd, 'open', undefined, { gitAuth: 'ask' });
+  let asked = 0;
+  ctx.ui.confirm = async (_title, body) => { asked++; assert.match(body, /public internet/); return false; };
+  await change('open');
+  assert.equal(asked, 1);
+  assert.equal(sandboxState.wildcard, false);
+  await change('git off');
+  assert.equal(preferences(cwd).mode, 'open');
+  assert.equal(effectiveAccess(cwd).mode, 'restricted');
+  ctx.ui.confirm = async () => { applyMode(cwd, 'closed'); return true; };
+  await change('open');
+  assert.match(notices.at(-1), /Permissions changed/);
+  assert.equal(effectiveAccess(cwd).mode, 'closed');
+});
+
+test('a Git-only restriction revokes access without interrupting an edit or enabling a later wider preference', async () => {
+  const { event, status } = await launch();
+  const editing = sandboxState.edits;
+  applyMode(cwd, 'open', undefined, { gitAuth: 'off' });
+  assert.equal(await event('tool_call', { toolName: 'read', input: {} }), undefined);
+  assert.equal(sandboxState.edits, editing);
+  assert.match(status.get('pion-mode'), /OPEN · Git OFF/);
+  applyMode(cwd, 'open', undefined, { gitAuth: 'ask' });
+  await sandboxState.checkNetwork();
+  assert.equal(effectiveAccess(cwd).gitAuth, 'off');
+  assert.equal(sandboxState.edits, editing);
+});
+
+test('domain, deny and local port changes follow the applied rules even when the mode stays put', async () => {
+  saveGrant(cwd, 'project', 'domain', 'prior.example');
+  setLocalPorts(cwd, true);
+  const { event, run, ctx } = await launch('restricted');
+  assert.equal(runtime().network.allowLocalBinding, true);
+  assert.ok(runtime().network.allowedDomains.includes('prior.example'));
+  const path = savedFile(cwd, 'project');
+  revokeGrant(cwd, 'project', 'domain', 'prior.example');
+  setLocalPorts(cwd, false);
+  const raw = JSON.parse(readFileSync(path));
+  raw.network.deniedDomains.push('blocked.example');
+  writeFileSync(path, JSON.stringify(raw));
+  await event('tool_call', { toolName: 'bash', input: { command: 'true' } });
+  assert.equal(runtime().network.allowLocalBinding, false);
+  assert.ok(!runtime().network.allowedDomains.includes('prior.example'));
+  assert.ok(runtime().network.deniedDomains.includes('blocked.example'));
+  raw.network.deniedDomains = [];
+  writeFileSync(path, JSON.stringify(raw));
+  saveGrant(cwd, 'global', 'domain', 'other.example');
+  setLocalPorts(cwd, true);
+  ctx.ui.select = async () => 'Allow for this project';
+  ctx.ui.confirm = async () => true;
+  await run('sandbox-allow', 'domain here.example');
+  for (const list of [runtime().network.allowedDomains, webPolicy(cwd).allowed]) {
+    assert.ok(list.includes('here.example'));
+    assert.ok(!list.includes('other.example'));
+  }
+  assert.ok(webPolicy(cwd).denied.includes('blocked.example'));
+  assert.equal(runtime().network.allowLocalBinding, false);
+  setLocalPorts(cwd, false);
+});
+
+test('mode, menu, response and permissions distinguish excluded Git from its saved preference', async () => {
+  const { change, notices, status, ctx, run } = await launch();
+  let title;
+  ctx.ui.select = async (text, choices) => {
+    title = text;
+    assert.doesNotMatch(choices.join('\n'), /Git ASK/);
+  };
+  await change('');
+  assert.match(title, /Git OFF · excluded\nSaved project · Network open · Git ASK/);
+  await change('git ask');
+  assert.match(notices.at(-1), /Git OFF · excluded/);
+  assert.match(await run('permissions'), /Git auth +OFF · excluded/);
+  assert.match(await run('sandbox'), /Git OFF · excluded/);
+  await change('git off');
+  assert.match(status.get('pion-mode'), /Git OFF/);
+});
+
+test('chat switches clear temporary grants, preserve saved rules and discard delayed answers', async () => {
+  saveGrant(cwd, 'global', 'domain', 'other.example');
+  const { ctx, event, run } = await launch('restricted');
+  const grants = sandboxState.allowances;
+  for (const reason of ['new', 'resume', 'fork']) {
+    for (const kind of ['read', 'write', 'secret', 'domain', 'local'])
+      addException(cwd, grants, { scope: 'session', kind, value: 'sample.example' });
+    await event('session_start', { reason });
+    assert.deepEqual(grants, { domains: [], readPaths: [], writePaths: [] });
+    assert.ok(runtime().network.allowedDomains.includes('other.example'));
+  }
+  ctx.ui.select = async () => { await event('session_start', { reason: 'new' }); return 'Allow for this session'; };
+  assert.match(await run('sandbox-allow', 'domain delayed.example'), /chat changed/i);
+  assert.deepEqual(grants.domains, []);
+  ctx.ui.select = async () => { applyMode(cwd, 'closed'); return 'Allow for this session'; };
+  assert.match(await run('sandbox-allow', 'domain delayed.example'), /permissions changed/i);
+  assert.deepEqual(grants.domains, []);
+});
+
+test('failed sandbox refresh blocks commands and clears the wildcard until recovery', async () => {
+  const { event, run, status } = await launch();
+  const manager = sandboxState.manager;
+  const update = manager.updateConfig;
+  applyMode(cwd, 'closed');
+  manager.updateConfig = () => { throw new Error('injected update failure'); };
+  try {
+    assert.match((await event('tool_call', { toolName: 'read', input: {} })).reason, /injected/);
+    assert.equal(sandboxState.ready, false);
+    assert.match(status.get('pion-mode'), /Network blocked · Git OFF/);
+    assert.equal(sandboxState.wildcard, false);
+    assert.equal((await event('user_bash')).result.exitCode, 1);
+    await assert.rejects(runSandboxed('true', cwd, { onData() {} }), /blocked/);
+  } finally { manager.updateConfig = update; }
+  await run('sandbox-enable');
+  assert.equal(sandboxState.ready, true);
+  assert.equal(sandboxState.wildcard, false);
+});

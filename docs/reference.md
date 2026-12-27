@@ -947,7 +947,12 @@ rules, add `--strict-secrets`. Choose a trusted model in every mode.
   against that project. Use `/export` for a local copy.
 - **`/mode closed|restricted|open`** switches the network directly.
   Widening asks for confirmation. Closed also turns off Git authentication.
-- **Changing the network restarts pi** and resumes saved conversations. A session
+- **Another terminal.** Before the next operation, Pion applies tighter
+  network rules or blocks tools if the refresh fails. It keeps wider
+  settings pending until you approve them here or restart. Use `/mode`
+  to compare active and saved settings. Already running commands can
+  finish under their original rules.
+- **Changing the network with `/mode` restarts pi** and resumes saved conversations. A session
   without messages starts fresh. With `--no-session`, Pion asks before
   discarding a conversation, even when narrowing access. Cancelling keeps
   the chat and current mode unchanged. If you used `/resume` after launching
@@ -975,10 +980,13 @@ one tool, `git_remote`, with two actions. It works from the repository root.
 - **Fetch** asks every time. It downloads the current branch and updates
   `origin/<branch>`. It leaves your working tree and local branch alone.
 - **Push** shows the SSH destination, branch, expected tip and proposed
-  commit. Inspect the commits or diff before choosing **Allow once**.
+  commit. **Review commits** opens the changed paths and patch for each
+  commit. **Review net diff** compares just the two tips. A file added and
+  deleted along the way still leaves in the history. Check it before
+  choosing **Allow once**.
   A new branch requires a one-time approval. If the remote has changed,
   fetch and reconcile the branch first.
-- **Session approval** allows later fast-forwards to the same branch
+- **Branch approval** allows later fast-forwards to the same branch in this chat
   without another prompt. The footer shows `Git PUSH · origin/<branch>`.
   This includes future commits you haven't reviewed. Changing the
   repository, remote, branch, tracking tip, model, session or effective rules
@@ -995,12 +1003,15 @@ personal SSH configuration, Git credential helpers and project hooks,
 including pre-push checks. Run any required checks yourself. The helper
 uses an isolated repository outside the command sandbox. Only the
 approved operation can use SSH. It handles complete SHA-1 histories
-with a pack up to 64 MiB. For larger transfers or custom setups, use
-your own terminal.
+with a pack up to 64 MiB. Pion streams packs and limits the initial
+download as Git writes it. For larger transfers or custom setups,
+use your own terminal.
 
 Git Ask excludes subagents, print and RPC runs, review mode, force
 updates, deletions, tags and releases. Use `--exclude-tools git_remote`
-or a [policy file](#policy-files) to disable it. **Git OFF** controls
+or a [policy file](#policy-files) to disable it. The footer and `/mode`
+show **Git OFF · excluded** if your tool selection excludes Git Ask.
+The saved project preference appears separately. **Git OFF** controls
 Pion-managed authentication. Public Git operations still follow the
 command network rules.
 
@@ -1057,11 +1068,14 @@ names what was blocked and why:
 
 | Choice | Effect |
 | ------ | ------ |
-| Allow for this session | until Pion exits or restarts |
+| Allow for this session | this chat only, until you switch chats or restart Pion |
 | Allow for this project | saved, for future sessions in this project |
 | Allow for all projects | saved, for every project |
 | Edit rule | change the rule first, for example to `*.example.com` or to a folder higher up. It must still cover what was blocked |
 | Abort | nothing changes |
+
+`/new`, `/resume` and `/fork` clear temporary file, secret, domain and
+local port grants. Reopening an old chat never restores them.
 
 A saved grant is confirmed once more, with the rule, the file it goes to and
 the command that removes it. No answer within ten minutes counts as no.
@@ -1094,7 +1108,7 @@ The long forms name the kind and the scope themselves:
 Paths can be quoted. Spaces inside a folder name are significant.
 If no matching exception remains in the selected scope, Pion tells you.
 Organization rules and grants in other scopes still apply. Restart other
-running sessions for the change to take effect there.
+running sessions after changing file permissions.
 
 **Where grants are saved.** "All projects" goes to
 `~/.pion/agent/sandbox.json`, "this project" to a `sandbox.json` in the
@@ -1176,14 +1190,16 @@ and shown by `/sandbox`. Linux has no such grant: its sandbox has a loopback
 of its own, so a server started inside a command is reachable within that
 command and services on the host are not.
 
-**Limits.** For a name, Pion checks the addresses it resolves to before the
-request and does not pin them. A host that answers with a public address
-first and a private one a moment later is therefore not caught on private
-ranges. Loopback, link-local and metadata answers are refused by the sandbox
-runtime for shell traffic; the web tools have no such second check.
+**Web tools** connect only to addresses checked for that request and
+verify HTTPS certificates against the original host. Each redirect gets
+a fresh check. Requests time out and response sizes are limited.
 
-Web requests time out, responses are bounded, and every redirect is checked
-against the same rules. Pion refuses HTTP redirects during model requests
+**Shell traffic** goes through a separate sandbox proxy. It refuses
+loopback, link-local and metadata addresses, but a hostname that changes
+from a public to a private address between lookups can still evade the
+private-network check.
+
+Pion refuses HTTP redirects during model requests
 and discovery. Choose an endpoint you trust with your data. The server
 can still forward what it receives.
 

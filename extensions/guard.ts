@@ -21,6 +21,10 @@ export default function (pi: ExtensionAPI) {
       return block(`Tool "${event.toolName}" is unavailable in --review. Use only the inspection tools.`);
     }
     // The mode in force: a policy file that forbids open mode turns a saved "open" into "restricted".
+    if (event.toolName === "web_fetch") {
+      try { await sandboxState.checkNetwork?.(); }
+      catch (error) { return block(String(error)); }
+    }
     if (event.toolName === "web_fetch" && effectivePolicy(ctx.cwd).mode !== "open") {
       return block("web_fetch requires open mode. The user can review /mode open; a domain exception does not enable this tool.");
     }
@@ -48,11 +52,13 @@ export default function (pi: ExtensionAPI) {
         if (result.verdict === "ask-secret") {
           // No UI (print/RPC modes): fail closed rather than silently allowing.
           if (!ctx.hasUI) return block(`"${named}" matches a secret pattern and no UI is available to ask, so access is refused. Use a public example or ask for redacted input.`);
+          const pending = sandboxState.edits.signal;
           const ok = await ctx.ui.confirm(
             "Secret file access",
             `The agent wants to ${event.toolName} ${shown(result.path)}, which matches a secret pattern.\n` +
-              `Allow ${event.toolName} for this session? (Allowances are per tool, memory-only, and reset when pi exits.)`,
+              `Allow ${event.toolName} in this chat only? Switching chats or restarting clears this permission.`,
           );
+          if (pending.aborted) return block('Permissions changed during approval. Ask again.');
           audit(ctx.cwd, ok ? "secret" : "declined", { kind: "secret", tool: event.toolName, target: result.path });
           if (!ok) return block(`access to secret file "${named}" was denied by the user.`);
           addException(ctx.cwd, allowances, { scope: "session", kind: "secret", value: result.key });

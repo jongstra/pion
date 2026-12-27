@@ -25,15 +25,17 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
   const allowances = sandboxState.allowances;
   const limitations = () => sandboxState.limitations.length ? 'Sandbox limited · see /doctor for exposed paths.\n' : '';
   pi.registerCommand('permissions', { description: 'Review access and refusals or check a file with /permissions <path>', handler: async (args, ctx) => {
+    await sandboxState.checkNetwork?.();
     const path = unquoted(args);
     if (args.trim() && !path) { ctx.ui.notify('Usage: /permissions [path]', 'warning'); return; }
     if (path && !sandboxState.ready) { ctx.ui.notify('Sandbox unavailable · tools and model requests are blocked. See /doctor.', 'warning'); return; }
-    const report = path ? pathPermissions(path, ctx.cwd, allowances, pi.getActiveTools()) : permissionOverview(ctx.cwd, allowances, sandboxState.ready);
+    const report = path ? pathPermissions(path, ctx.cwd, allowances, pi.getActiveTools()) : permissionOverview(ctx.cwd, allowances, sandboxState.ready, sandboxState.gitStatus?.(ctx));
     ctx.ui.notify(limitations() + report, 'info');
   } });
   pi.registerCommand('sandbox', { description: 'Show effective sandbox policy', handler: async (_args, ctx) => {
+    await sandboxState.checkNetwork?.();
     const added = addedFolders(ctx);
-    ctx.ui.notify(limitations() + (added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances), 'info');
+    ctx.ui.notify(limitations() + (added ? `Added folders:\n${added}\n` : '') + formatPermissions(ctx.cwd, allowances, sandboxState.gitStatus?.(ctx)), 'info');
   } });
   async function revoke(exceptions: Exception[], ctx: ExtensionContext, secretFile?: string) {
     const removed: Exception[] = [];
@@ -65,7 +67,7 @@ export function registerSandboxCommands(pi: ExtensionAPI, { getCwd, refresh, gra
     if (!await revoke(found, ctx, file)) return;
     if (file) { ctx.ui.notify('Secret-file allowance removed. Pion asks again the next time a tool needs the file.', 'info'); return; }
     ctx.ui.notify(kind === 'local' ? 'Local ports are no longer allowed in that scope. Use /sandbox to see what still applies.'
-      : 'Exception removed. Base policy and other scopes still apply. Use /sandbox to inspect. Restart other sessions to apply this change.', 'info');
+      : 'Exception removed. Base policy and other scopes still apply. Use /sandbox to inspect. Restart other sessions for file changes.', 'info');
   } });
   // The short forms: Pion works out what is meant, the questions stay the same.
   const describe = (items: Exception[], cwd: string, show = shown) => {

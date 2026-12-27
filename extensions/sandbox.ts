@@ -2,7 +2,8 @@ import { createBashToolDefinition, type BashOperations, type ExtensionAPI, type 
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
-import { addException, grantRule, type UserException } from '../lib/exceptions.mjs';
+import { admitRule, endLaunch, rememberNetwork } from '../lib/live-network.mjs';
+import { addException, clearTemporaryGrants, grantRule, type UserException } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, onDisk, resolveToolPath } from '../lib/paths.mjs';
 import { matchesDeniedPath, EXCLUDED_TOOLS, WRITE_TOOLS } from '../lib/guard.mjs';
 import { registerChanges } from './changes.ts';
@@ -45,10 +46,37 @@ export default function (pi: ExtensionAPI) {
   const refusedHosts = new Set<string>();
   // The session a running command belongs to: where a question about it goes.
   let live: ExtensionContext | undefined;
+  type Policy = ReturnType<typeof effectivePolicy>;
+  let applied: { network: string, gitAuth: Policy['gitAuth'] } | undefined;
+  let chat = 0;
+  const networkKey = (config: Policy) => JSON.stringify([
+    config.mode, config.network, allowances.domains, allowances.localPorts,
+  ]);
+  function needsRefresh(config: Policy, ctx: ExtensionContext) {
+    if (networkKey(config) !== applied?.network) return true;
+    // Git authentication uses the private transport. A Git-only toggle
+    // must revoke the approval without cancelling a pending file edit.
+    if (config.gitAuth !== applied.gitAuth) {
+      rememberNetwork(ctx.cwd, config);
+      applied.gitAuth = config.gitAuth;
+      sandboxState.syncAccess?.(ctx);
+    }
+    return false;
+  }
+  const unavailable = (ctx: ExtensionContext, error: unknown) => {
+    sandboxState.ready = sandboxState.wildcard = false;
+    sandboxState.limitations = [];
+    sandboxState.failure = error instanceof Error ? error.message : String(error);
+    sandboxState.syncAccess?.(ctx);
+    ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
+  };
   const refresh = async (ctx: ExtensionContext) => {
+    const recovering = !sandboxState.ready && !!applied;
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
       const config = effectivePolicy(ctx.cwd);
+      const next = networkKey(config);
+      rememberNetwork(ctx.cwd, config);
       // One look, and the rules from it: what appears after it is seen at the next tool call.
       observed = observe(config, allowances, ctx.cwd);
       const notices = new Set<string>(), staysOpen = new Set<string>();
@@ -61,17 +89,26 @@ export default function (pi: ExtensionAPI) {
       // even when a warning was already shown in this session.
       const limitations = fewNotices([...staysOpen], staysOpen, MAX_NOTICES).map(noticeLine);
       await startSandbox(runtime, ctx.cwd, limitations);
+      const changed = applied && (next !== applied.network || config.gitAuth !== applied.gitAuth);
+      applied = { network: next, gitAuth: config.gitAuth };
+      if (changed || recovering) sandboxState.syncAccess?.(ctx);
       ctx.ui.setStatus('sandbox', limitations.length ? 'sandbox limited · /doctor' : config.strictSecrets ? 'sandbox on · strict secrets' : 'sandbox on');
       watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];
       nestedRepositories(ctx);
     } catch (error) {
-      sandboxState.ready = false;
-      sandboxState.limitations = [];
-      sandboxState.failure = error instanceof Error ? error.message : String(error);
-      ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
+      unavailable(ctx, error);
       throw error;
     }
   };
+  // Compare the applied rules, including exceptions, even when the saved
+  // mode itself has not changed. No implicit retry after a failed refresh.
+  function checkNetwork() {
+    if (!live || !sandboxState.ready) return;
+    let config;
+    try { config = effectivePolicy(live.cwd); }
+    catch (error) { unavailable(live, error); throw error; }
+    if (needsRefresh(config, live)) return refresh(live);
+  }
   // Says which repositories lie in another one that git looks into, once each
   // per session and again when one comes back, and returns what is new.
   const nestedRepositories = (ctx: ExtensionContext) => {
@@ -119,8 +156,14 @@ export default function (pi: ExtensionAPI) {
       });
     },
   });
-  pi.on('session_start', async (_event, ctx) => {
+  pi.on('session_start', async (event, ctx) => {
+    if (event.reason === 'new' || event.reason === 'resume' || event.reason === 'fork' || live && live.cwd !== ctx.cwd)
+      clearTemporaryGrants(allowances);
+    chat++;
+    pendingHosts.clear();
     live = ctx;
+    applied = undefined;
+    sandboxState.checkNetwork = checkNetwork;
     refusedCaches.clear();
     noticed.clear();
     refusedReads.clear();
@@ -131,10 +174,22 @@ export default function (pi: ExtensionAPI) {
     named = new Set();
     await refresh(ctx);
   });
-  pi.on('session_shutdown', stopSandbox);
+  pi.on('session_shutdown', async event => {
+    if (event.reason === 'quit') endLaunch();
+    chat++;
+    live = undefined;
+    sandboxState.checkNetwork = undefined;
+    clearTemporaryGrants(allowances);
+    await stopSandbox();
+  });
   pi.on('user_bash', async (_event, ctx) => {
     live = ctx;
-    if (sandboxState.ready) await beforeChange(ctx);
+    try {
+      await checkNetwork();
+      if (sandboxState.ready) await beforeChange(ctx);
+    } catch (error) {
+      return { result: { output: String(error), exitCode: 1, cancelled: false, truncated: false } };
+    }
     return sandboxState.ready
       ? { operations: { exec: async (...args: Parameters<BashOperations['exec']>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
       : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
@@ -161,14 +216,20 @@ export default function (pi: ExtensionAPI) {
     }
     if (kind === 'domain' && target === '*' && config.mode !== 'open') return notGiven('Allowing all domains requires /mode open and its confirmation.');
     if (!ctx.hasUI) return notGiven(`Permission required for ${kind} "${target}", but no interactive UI is available. Run Pion interactively to review /sandbox-allow ${kind} ${target}, then retry.`);
+    const asked = chat;
     const choice = await promptPermission(pi, ctx, kind, target, reason, allowances);
     if (choice.action === 'abort') {
       audit(ctx.cwd, 'declined', { kind, target });
       return notGiven(`Permission for ${kind} "${target}" was not approved (declined, cancelled or timed out). No exception was added.`, true);
     }
+    if (chat !== asked) return notGiven('The chat changed during approval. Ask again.');
+    await checkNetwork();
+    const now = effectivePolicy(ctx.cwd);
+    if (kind === 'domain' && (now.mode === 'closed' || now.network.deniedDomains.some(p => domainMatches(target, p))))
+      return notGiven('Network permissions changed during approval. Ask again.');
     // A broad human grant never removes a deny; the runtime checks denies first.
     const value = grantRule(kind, choice.value, ctx.cwd);
-    if (kind === 'domain' && value === '*' && config.mode !== 'open') {
+    if (kind === 'domain' && value === '*' && now.mode !== 'open') {
       return notGiven('Allowing all domains requires /mode open and its confirmation. No exception was added.');
     }
     return applyGrant(ctx, { scope: choice.action, kind, value });
@@ -183,17 +244,22 @@ export default function (pi: ExtensionAPI) {
     if (config.mode === 'closed') return notGiven('Local ports are not available in closed mode. Use /mode restricted before requesting them.');
     if (localPortsAllowed(config, allowances)) return undefined;
     if (!ctx.hasUI) return notGiven('Permission required for local ports, but no interactive UI is available. Run Pion interactively and use /sandbox-allow local, then retry.');
+    const asked = chat;
     const choice = await promptLocalPorts(pi, ctx, why);
     if (choice === 'abort') {
       audit(ctx.cwd, 'declined', { kind: 'local', scope: undefined });
       return notGiven('Permission for local ports was not approved (declined, cancelled or timed out). Nothing was changed.', true);
     }
+    if (chat !== asked) return notGiven('The chat changed during approval. Ask again.');
+    await checkNetwork();
+    if (effectivePolicy(ctx.cwd).mode === 'closed') return notGiven('Network permissions changed during approval. Ask again.');
     return applyGrant(ctx, { scope: choice, kind: 'local', value: 'local' });
   }
 
   async function applyGrant(ctx: ExtensionContext, exception: UserException): Promise<Refusal | undefined> {
     try { addException(ctx.cwd, allowances, exception); }
     catch (error) { return notGiven(error instanceof Error ? error.message : String(error)); }
+    admitRule(ctx.cwd, exception);
     const { kind, scope, value } = exception;
     audit(ctx.cwd, 'grant', { kind, target: kind === 'local' ? undefined : value, scope });
     await refresh(ctx);
@@ -232,10 +298,11 @@ export default function (pi: ExtensionAPI) {
   function requestHost(name: string, reason?: string) {
     let answer = pendingHosts.get(name);
     if (!answer) {
-      answer = hostQuestions.then(() => askAboutHost(name, reason)).catch(error => ({ allow: false as const, reason: error instanceof Error ? error.message : String(error) }));
+      const asked = chat;
+      answer = hostQuestions.then(() => chat === asked ? askAboutHost(name, reason) : { allow: false as const, reason: 'The chat changed.' }).catch(error => ({ allow: false as const, reason: error instanceof Error ? error.message : String(error) }));
       hostQuestions = answer;
       pendingHosts.set(name, answer);
-      void answer.finally(() => pendingHosts.delete(name));
+      void answer.finally(() => { if (pendingHosts.get(name) === answer) pendingHosts.delete(name); });
     }
     return answer;
   }
@@ -250,7 +317,7 @@ export default function (pi: ExtensionAPI) {
       // What appeared in the home folder since the last look is closed too, and
       // before a command a folder that got a closed file since is held in place.
       let look = lookBefore(event.toolName === 'bash', config, allowances, ctx.cwd);
-      if (!observed || !sameLook(look, observed)) {
+      if (needsRefresh(config, ctx) || !observed || !sameLook(look, observed)) {
         await refresh(ctx);
         requireSandbox();
         look = observed!;
@@ -358,7 +425,8 @@ export default function (pi: ExtensionAPI) {
   // after a compaction, which may sum up what it heard in the middle of its work.
   // Then without a turn of its own: steered, the note would be answered by the
   // model as if it were a prompt, when the compaction comes at the end of a run.
-  pi.on('before_agent_start', (_event, ctx) => {
+  pi.on('before_agent_start', async (_event, ctx) => {
+    await checkNetwork();
     const message = foldersMessage(ctx.sessionManager.buildContextEntries(), ctx.cwd, allowances);
     if (message) return { message };
   });

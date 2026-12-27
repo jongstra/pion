@@ -1,6 +1,8 @@
 // web_fetch and web_search run in the host process, outside the OS sandbox.
 // A wildcard allowance must therefore never reach the user's own machine,
 // the local network or a cloud metadata service.
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fetchText, LocalDestinationError } from "../lib/web.mjs";
@@ -44,7 +46,7 @@ test("a redirect to a private address is refused before the second request", asy
 });
 
 test("a host allowed by name may live on a private address", async () => {
-  const lookup = resolver({ "docs.corp.example": ["10.0.0.5"], "wiki.corp.example": ["10.0.0.6"] });
+  const lookup = resolver({ "localhost": ["127.0.0.1"], "docs.corp.example": ["10.0.0.5"], "wiki.corp.example": ["10.0.0.6"] });
   const policy = { allowed: ["docs.corp.example", "*.corp.example", "localhost", "*"], denied: [] };
   for (const url of ["https://docs.corp.example/", "https://wiki.corp.example/", "http://localhost:1234/"]) {
     const { request, urls } = recorder();
@@ -82,4 +84,56 @@ test("link-local and metadata addresses are refused even when allowed by name", 
     }, url);
     assert.deepEqual(urls, []);
   }
+});
+
+test('socket lookup is pinned per hop, with the original Host and fresh checks on redirects', async t => {
+  /** @type {string[]} */
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.headers.host + String(req.url));
+    if (req.url === '/') res.writeHead(302, { location: '/next' });
+    res.end('local test');
+  });
+  t.after(() => { server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const bound = server.address();
+  assert.ok(bound && typeof bound !== 'string');
+  const host = 'fixture.invalid', authority = host + ':' + bound.port;
+  const url = 'http://' + authority + '/';
+  const policy = { allowed: [host], denied: [] };
+  let lookups = 0;
+  // This name cannot work through system DNS. Both sockets must use our answers.
+  assert.equal(await fetchText(url, policy, undefined, undefined, async name => {
+    assert.equal(name, host);
+    lookups++;
+    return ['127.0.0.1'];
+  }), 'local test');
+  assert.equal(lookups, 2);
+  assert.deepEqual(requests, [authority + '/', authority + '/next']);
+  lookups = 0;
+  await assert.rejects(fetchText(url, policy, undefined, undefined,
+    async () => [lookups++ ? '169.254.169.254' : '127.0.0.1']), /cannot be allowed/);
+  assert.deepEqual(requests.slice(2), [authority + '/']);
+});
+
+test('named hosts still need valid answers and obey address denials, including mixed DNS replies', async () => {
+  const { request, urls } = recorder();
+  const url = 'https://trusted.example/', policy = { allowed: ['trusted.example'], denied: ['192.0.2.1'] };
+  for (const answers of [[], ['bad'], ['fe80::1%lo0'], ['192.0.2.1'], ['::ffff:192.0.2.1'], ['10.0.0.5', '192.0.2.1']])
+    await assert.rejects(fetchText(url, policy, undefined, request, async () => answers), /blocked|resolved/);
+  await assert.rejects(fetchText(url, () => policy, undefined, request, async () => {
+    policy.denied.push('trusted.example');
+    return ['93.184.216.34'];
+  }), /blocked/);
+  assert.deepEqual(urls, []);
+});
+
+test('cancellation during DNS does not wait for or send to a late answer', async () => {
+  const stop = new AbortController();
+  const { request, urls } = recorder();
+  const result = fetchText('https://waiting.invalid/', open, stop.signal, request, () => new Promise(() => {}));
+  stop.abort();
+  await assert.rejects(result, /aborted/);
+  assert.deepEqual(urls, []);
 });
