@@ -48,6 +48,39 @@ test('pack stream respects backpressure, enforces an exact byte budget and close
   assert.equal(received, 0);
 });
 
+test('a reader that recognizes the pack trailer cannot finish before the producer succeeds', async () => {
+  const signal = AbortSignal.timeout(5000);
+  let produced = false, received = '';
+  await pipePack(async output => {
+    output.write('body');
+    output.write('trailer');
+    output.write(Buffer.alloc(0));
+    // Git can validate the last bytes while the other process is still exiting.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(received, 'body', 'stream earlier chunks immediately');
+    produced = true;
+  }, async input => {
+    for await (const chunk of input) {
+      received += chunk;
+      if (received.endsWith('trailer')) assert.equal(produced, true);
+    }
+  }, signal);
+  assert.equal(received, 'bodytrailer');
+});
+
+test('a producer failure never delivers the final chunk', async () => {
+  let received = '';
+  await assert.rejects(pipePack(async output => {
+    output.write('body');
+    output.write('trailer');
+    await new Promise(resolve => setImmediate(resolve));
+    throw new Error('pack failed');
+  }, async input => {
+    for await (const chunk of input) received += chunk;
+  }, AbortSignal.timeout(5000)), /pack failed/);
+  assert.equal(received, 'body');
+});
+
 test('pack failures abort both processes and wait for cleanup', async () => {
   let stopped = false;
   const signal = AbortSignal.timeout(5000);

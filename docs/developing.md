@@ -655,6 +655,8 @@ exercise the resulting behavior, including which refusals Pion remembers.
   display check to authorize a connection. Review only outgoing commit
   IDs in the verified bare repository.
 - Pack streams stop both children on cancellation, failure or overflow.
+  Keep the last chunk until the producer succeeds. `git index-pack` can
+  recognize the trailer and exit before the writer's exit reaches Pion.
   The trusted receive uses a fixed Bash invocation to set a file limit
   before executing Git. Keep `fetch.unpackLimit=1` so Git stores a pack
   even for small receives. Check limits on both macOS and Linux.

@@ -6,6 +6,8 @@
 - [Tool results](docs/reference.md#tool-output) flag partial web pages,
   omitted images and unfinished tasks. Paged reads show how many lines remain.
 - `/doctor` explains when temporary permissions expire.
+- Authenticated Git accepts complete packs even when the reader finishes
+  before Pion receives the writer's exit status.
 - Sandbox checks do less repeated work in large home folders and on Linux.
   Checking Git indexes for nested repositories uses fewer allocations.
 
