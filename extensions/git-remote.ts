@@ -1,5 +1,6 @@
 import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { toolRows } from './tool-output.ts';
 import { audit } from '../lib/audit.mjs';
 import type { Grant } from '../lib/git-remote.mjs';
 import { effectiveAccess } from '../lib/mode.mjs';
@@ -69,6 +70,7 @@ export function registerGitRemote(pi: ExtensionAPI, status: (ctx: ExtensionConte
     if (grant && ['bash', 'subagent', 'write', 'edit'].includes(event.toolName)) await check(ctx);
   });
   pi.registerTool({
+    ...toolRows(tool),
     name: tool, label: 'Git remote', defaultActive: false, executionMode: 'sequential',
     description: 'Request authenticated fetch or fast-forward push of the current committed branch on origin. Fetch only updates the remote-tracking ref. No other remotes, tags or force pushes.',
     parameters: Type.Object({ action: Type.Union([Type.Literal('fetch'), Type.Literal('push')]) }, { additionalProperties: false }),

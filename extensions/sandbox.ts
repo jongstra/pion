@@ -1,3 +1,4 @@
+import { compactTool } from './tool-output.ts';
 import { createBashToolDefinition, type BashOperations, type ExtensionAPI, type ExtensionContext, type ToolResultEvent } from '@earendil-works/pi-coding-agent';
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed } from '../lib/sandbox-exec.mjs';
@@ -124,7 +125,7 @@ export default function (pi: ExtensionAPI) {
     operations: { exec }, shellPath: '/bin/bash', exposeSessionEnvironment: false,
   });
   pi.registerTool({
-    ...bash(),
+    ...compactTool(bash()),
     description: 'Run bash in the working directory. Keeps the last 2000 lines or 50 KB of stdout and stderr, saving longer logs to a temporary file.',
     promptSnippet: 'Run shell commands',
     execute(...args) {

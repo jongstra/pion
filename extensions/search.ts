@@ -1,3 +1,4 @@
+import { compactTool } from './tool-output.ts';
 import { createGrepToolDefinition, createFindToolDefinition, createLsToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
 import { search, searchDenies } from '../lib/search.mjs';
@@ -10,7 +11,7 @@ export default function (pi: ExtensionAPI) {
   const cwd = process.cwd();
   for (const [kind, definition] of [['grep', createGrepToolDefinition(cwd)], ['find', createFindToolDefinition(cwd)]] as const) {
     pi.registerTool({
-      ...definition,
+      ...compactTool(definition),
       description: kind === 'grep' ? 'Search file contents. Returns paths, line numbers and matching lines. Respects .gitignore.' :
         'Find paths by glob, relative to the search directory. Respects .gitignore.',
       async execute(_id, params, signal, _update, ctx) {
@@ -20,7 +21,7 @@ export default function (pi: ExtensionAPI) {
     });
   }
   pi.registerTool({
-    ...createLsToolDefinition(cwd),
+    ...compactTool(createLsToolDefinition(cwd)),
     description: 'List sorted entries, including hidden names. Directories end in /.',
     async execute(_id, params, signal, _update, ctx) {
       requireSandbox(); signal?.throwIfAborted();

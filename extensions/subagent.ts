@@ -1,3 +1,4 @@
+import { toolRows } from './tool-output.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isContextOverflow, isRetryableAssistantError, retryDelayMs, type Message, type ToolCall } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI, type ExtensionToolContext } from '@earendil-works/pi-coding-agent';
@@ -137,6 +138,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   pi.registerTool({
+    ...toolRows('subagent'),
     name: 'subagent', label: 'Subagent', exposure: 'model-only', executionMode: 'sequential',
     promptSnippet: 'Delegate read-only tasks in parallel or edits and commands in work mode.',
     description: `Workers share project instructions, cannot see this chat or delegate, and have the same reply limit as you. Reasoning and reply must fit remaining context. Each gets up to ${maxTurns} turns and ${maxCalls} tool calls. Reports in task order, up to ${maxReportChars} characters each, ${maxBatchChars} total, less if context is tight.`,

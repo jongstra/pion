@@ -385,9 +385,21 @@ under **Steering**. Tools in the current batch can still finish.
 
 On macOS, use **Option** for **Alt**. Type `/hotkeys` to check your bindings.
 
-`web_search` and `web_fetch` show two short rows by default. In fullscreen
-mode, click the header or preview to toggle that result if your terminal
-supports mouse input. This changes only the display. The model still gets the result
+### Tool output
+
+Tool calls start compact. **Click a header** in fullscreen mode to open or
+close one result where mouse input is available. **Ctrl+O** toggles them
+all. Drag to select text. File links still open the file.
+
+- **✓** marks success and **×** marks a failure. The built-in dark and
+  light themes use green and red backgrounds, including for web results.
+- Long commands, file searches and subagent reports show a short preview.
+  Small edits show the changed lines. Larger edits show the path, counts
+  and a sample. Expand to review the recorded diff.
+- Failed commands keep a diagnostic and the exit code when available.
+  Permission prompts and Pion warnings stay visible.
+
+Folding only changes the display. The model and saved chat keep the result
 subject to the usual size and context limits.
 
 ### Resuming long chats

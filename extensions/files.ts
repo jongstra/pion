@@ -1,3 +1,4 @@
+import { compactTool } from './tool-output.ts';
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
 import { normalizeForFuzzyMatch, normalizeToLF } from '../lib/pi-tools.mjs';
@@ -44,7 +45,7 @@ export default function (pi: ExtensionAPI) {
     for (const { path, target } of refused) ctx.ui.notify(visible(`Pion did not load ${path}${target && target !== path ? `: it is a link to ${target}` : ''}, which the agent may not read.`).replace(/\n/g, ' '), 'warning');
   });
   pi.registerTool({
-    ...createReadToolDefinition(cwd),
+    ...compactTool(createReadToolDefinition(cwd)),
     description: 'Read text or images. Page through long files with offset and limit (up to 2000 lines or 50 KB per read).',
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
@@ -53,15 +54,11 @@ export default function (pi: ExtensionAPI) {
       return createReadToolDefinition(ctx.cwd, { autoResizeImages, operations: readOperations(ctx.cwd, params.path, signal) }).execute(id, params, signal, update, ctx);
     },
   });
-  // pi's preview of an edit reads the file outside the sandbox, before anyone
-  // checked the path. The result shows the same difference.
-  const edit = createEditToolDefinition(cwd);
   pi.registerTool({
-    ...edit,
+    ...compactTool(createEditToolDefinition(cwd)),
     description: 'Replace unique, non-overlapping text in one file. Match each oldText against the original.',
     promptSnippet: 'Replace exact text in a file',
     promptGuidelines: ['Batch edits per file. Keep matches short and unique. Merge nearby changes.'],
-    renderCall: (args, theme, context) => edit.renderCall!(args, theme, { ...context, argsComplete: false }),
     async execute(id, params, signal, update, ctx) {
       requireSandbox();
       let snapshot: Buffer | undefined;
@@ -78,7 +75,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   pi.registerTool({
-    ...createWriteToolDefinition(cwd),
+    ...compactTool(createWriteToolDefinition(cwd)),
     description: 'Create or replace a whole file, creating parent directories as needed.',
     async execute(id, params, signal, update, ctx) {
       requireSandbox();

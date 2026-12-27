@@ -1,5 +1,13 @@
 # What changed
 
+## 0.9.2 (December 2026)
+
+- [Tool results](docs/reference.md#tool-output) start compact, with themed
+  success and failure colors for web results too. Click a header in
+  fullscreen mode or use **Ctrl+O** to toggle all results.
+- Small edits show the changed lines. Expand a larger edit to review its
+  full diff. Failed commands show a diagnostic and keep Pion warnings visible.
+
 ## 0.9.1 (December 2026)
 
 - A running [sandbox](docs/reference.md#modes) picks up tighter network

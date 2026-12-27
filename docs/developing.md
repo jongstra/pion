@@ -282,6 +282,12 @@ exercise the resulting behavior, including which refusals Pion remembers.
 
 ### Extensions and tools
 
+- **Fold output only in the terminal.** [Tool rows](../extensions/tool-output.ts)
+  use Pi's theme, per-call click regions and global expand key. Bound previews
+  by terminal columns, including wrapped commands and one-line diffs. Display
+  edits from the result's recorded diff only. Pi's original edit header can
+  reopen a file on the host before authorization. Keep notices visible and
+  leave the model's content, tool schemas and saved history alone.
 - **Required extensions.** The installer and preload both call
   `checkExtensionManifest` in `lib/extension-check.mjs`. Keep `files.ts`
   mandatory so pi cannot fall back to opening files on the host. The

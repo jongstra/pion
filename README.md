@@ -62,8 +62,9 @@ compares that file with `HEAD`, including any earlier edits.
 
 **While Pion works**, type a correction and press **Enter** to
 [steer the next turn](docs/reference.md#steering-a-running-task).
-**Esc** interrupts the task. Click a web result to expand it where mouse
-input is available, or press **Ctrl+O** to toggle all tool output.
+**Esc** interrupts the task. [Tool results](docs/reference.md#tool-output)
+start compact. Click a header in fullscreen mode to expand one result,
+or press **Ctrl+O** to toggle them all.
 
 For screenshots, try `pion @screen.png "Review this layout"`.
 [Vision](docs/reference.md#image-input) defaults to `auto`, including on
