@@ -1,6 +1,7 @@
 // Only install.sh's disposable tree. Keep the checkout and npm cache intact.
 import { lstatSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { bundleTypeBox } from './bundle-typebox.mjs';
 
 const stage = process.argv[2];
 if (!stage || !/\.new\.[a-zA-Z0-9]{8}$/.test(basename(stage)) || !lstatSync(stage).isDirectory()) {
@@ -104,4 +105,9 @@ for (const file of files) {
   if (!source) continue;
   const [, pkg, name] = source, target = compiledRoots.get(pkg);
   if (target !== undefined && files.has(`${pkg}/${target}${name}js`)) unlinkSync(join(modules, file));
+}
+
+if (lstatSync(join(modules, 'typebox'), { throwIfNoEntry: false })) {
+  if (!files.has('typebox/package.json')) throw new Error('Missing regular TypeBox manifest.');
+  await bundleTypeBox(stage, files);
 }

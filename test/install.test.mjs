@@ -181,6 +181,22 @@ ln -s "$HOME/standalone.js" dist/bundle/index.js
   assert.equal(readFileSync(join(f.dist, 'previous'), 'utf8'), 'old');
 });
 
+test('a linked TypeBox entry aborts staging and preserves the previous installation', t => {
+  const f = fixture(t), extra = stubInstaller(f);
+  run(f, 'install.sh', [], extra);
+  writeFileSync(join(f.dist, 'previous'), 'old');
+  writeFileSync(join(f.home, 'original.mjs'), 'keep');
+  writeFileSync(join(f.dir, 'stubs/npm'), `
+cp -R "${root}/node_modules/typebox" node_modules/
+cd node_modules/typebox
+mv build/index.mjs build/index-original.mjs
+ln -s "$HOME/original.mjs" build/index.mjs
+`, { flag: 'a' });
+  assert.match(run(f, 'install.sh', [], extra, 1).stderr, /Unexpected TypeBox entry point/);
+  assert.equal(readFileSync(join(f.home, 'original.mjs'), 'utf8'), 'keep');
+  assert.equal(readFileSync(join(f.dist, 'previous'), 'utf8'), 'old');
+});
+
 // An organization's own template: a guessed address must not become an endpoint.
 test('a given LM Studio address is used by a new install, and never added to an organization\'s template', t => {
   const f = fixture(t), copy = join(f.dir, 'copy'), models = join(copy, 'templates/agent/models.json');
@@ -329,7 +345,7 @@ test('release installs use a published stable or exact tag, never a branch or fa
     { cwd: remote, env: { ...process.env, HOME: f.home, ...env } });
   git('init', '-q', '--template=');
   writeFileSync(join(remote, 'install.sh'), 'cat package.json > "$HOME/installed"\n');
-  for (const version of ['0.9.4', '1.0.0-rc.2']) {
+  for (const version of ['0.9.4', '1.0.0-rc.3']) {
     writeFileSync(join(remote, 'package.json'), JSON.stringify({ name: 'pion', version }));
     git('add', '.');
     git('commit', '-qm', version);
@@ -338,12 +354,12 @@ test('release installs use a published stable or exact tag, never a branch or fa
   git('branch', 'v0.9.4'); // deliberately points to the candidate
   git('tag', 'v9.9.9'); // wrong package version
   const version = () => JSON.parse(readFileSync(join(f.home, 'installed'), 'utf8')).version;
-  run(f, 'install.sh', ['--tag', 'v1.0.0-rc.2'], { ...env, FAKE_RELEASE: 'offline' });
-  assert.equal(version(), '1.0.0-rc.2');
+  run(f, 'install.sh', ['--tag', 'v1.0.0-rc.3'], { ...env, FAKE_RELEASE: 'offline' });
+  assert.equal(version(), '1.0.0-rc.3');
   run(f, 'install.sh', ['--stable'], { ...env, GIT_DIR: join(remote, '.git'), GIT_WORK_TREE: remote });
   assert.equal(version(), '0.9.4');
-  assert.match(git('log', '-1', '--pretty=%s').toString(), /1.0.0-rc.2/);
-  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.0.0-rc.2' }, { tag_name: 'main' }]) {
+  assert.match(git('log', '-1', '--pretty=%s').toString(), /1.0.0-rc.3/);
+  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.0.0-rc.3' }, { tag_name: 'main' }]) {
     run(f, 'install.sh', ['--stable'], { ...env, FAKE_RELEASE: JSON.stringify({ ...release, ...bad }) }, 1);
   }
   run(f, 'install.sh', ['--stable'], { ...env, FAKE_HTTP: '403' }, 1);

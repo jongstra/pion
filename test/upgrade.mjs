@@ -10,7 +10,7 @@ import { PI_PACKAGE } from '../lib/extension-check.mjs';
 const root = dirname(import.meta.dirname);
 const [previous, from] = process.argv.includes('--stable')
   ? ['b203a9f144e4a6ac14b4f9c5063e8049228a2611', '0.9.4']
-  : ['bf062b8621747d7c0226f0de5a03cb477a79fafd', '1.0.0-rc.1'];
+  : ['d30c06f8c8a8ec06f324c5c91a89327f3c06ef25', '1.0.0-rc.2'];
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-upgrade-')));
 const home = join(temp, 'home'), old = join(temp, 'previous'), project = join(home, 'work');
 const agent = join(home, '.pion/agent'), dist = join(home, '.pion/dist');

@@ -28,12 +28,59 @@ async function reviewSha256(base, gitStatus, filePair) {
   assert.ok(!existsSync(join(sha256, 'CALLED')));
 }
 
+async function reviewSubmodules(base, { gitStatus, filePair, changeReview }) {
+  const root = join(base, 'parent'), cwd = join(root, 'src'), name = 'module [1]', sub = join(cwd, name);
+  mkdirSync(sub, { recursive: true });
+  const commit = dir => gitIn(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'sample');
+  for (const dir of [root, sub]) gitIn(dir, 'init', '-q');
+  writeFileSync(join(root, '.gitmodules'), `[submodule "demo"]\n path = src/${name}\n url = ../example\n`);
+  gitIn(root, 'add', '.gitmodules');
+  const update = text => {
+    writeFileSync(join(sub, 'inner'), text);
+    gitIn(sub, 'add', 'inner');
+    commit(sub);
+    const id = gitIn(sub, 'rev-parse', 'HEAD').toString().trim();
+    gitIn(root, 'update-index', '--add', '--cacheinfo', '160000', id, 'src/' + name);
+    return 'Subproject commit ' + id + '\n';
+  };
+  const show = (now, allow = true) => changeReview(cwd, new Set(), undefined, now, () => allow).summary;
+  const previous = update('first');
+  const added = await gitStatus(cwd);
+  assert.match(show(added), /submodule · added · staged/);
+  assert.deepEqual(await filePair(cwd, sub, added), { previous: '', current: previous });
+  commit(root);
+  writeFileSync(join(sub, 'inner'), 'uncommitted');
+  const dirty = await gitStatus(cwd);
+  assert.equal(dirty.files.size, 0);
+  assert.match(show(dirty), /Inner files are excluded/);
+  const current = update('second');
+  const staged = await gitStatus(cwd);
+  assert.deepEqual([...staged.files], [[name, 'M ']]);
+  assert.match(show(staged), /submodule · modified · staged/);
+  assert.doesNotMatch(show(staged), /No file changes|inner|uncommitted/);
+  assert.doesNotMatch(show(staged, false), /module \[1\]/);
+  assert.deepEqual(await filePair(cwd, sub, await gitStatus(cwd, sub)), { previous, current });
+  assert.equal((await gitStatus(cwd, join(cwd, 'module *'))).files.size, 0);
+  commit(root);
+  gitIn(root, 'update-index', '--force-remove', 'src/' + name);
+  const kept = await gitStatus(cwd);
+  assert.deepEqual([...kept.files], [[name, 'D ']]);
+  assert.match(show(kept), /submodule · deleted · staged/);
+  assert.deepEqual(await filePair(cwd, sub, kept), { previous: current, current: '' });
+  renameSync(sub, join(base, 'moved submodule'));
+  const deleted = await gitStatus(cwd);
+  assert.match(show(deleted), /submodule · deleted · staged/);
+  assert.deepEqual(await filePair(cwd, sub, deleted), { previous: current, current: '' });
+}
+
 export async function reviewChanges({ base, loaded, extension, ctx, load }) {
   const { applyMode } = await load('lib/mode.mjs');
-  const { filePair, gitStatus } = await load('lib/changes.mjs');
+  const changes = await load('lib/changes.mjs');
+  const { filePair, gitStatus } = changes;
   const root = join(realpathSync(base), 'review'), cwd = join(root, 'src');
   mkdirSync(cwd, { recursive: true });
   await reviewSha256(base, gitStatus, filePair);
+  await reviewSubmodules(base, changes);
   const git = (...args) => gitIn(root, ...args);
   git('init', '-q');
   const put = (path, text) => writeFileSync(join(cwd, path), text);

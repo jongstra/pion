@@ -1,0 +1,7 @@
+{
+  "name": "pion-typebox-build",
+  "private": true,
+  "dependencies": {
+    "@rollup/wasm-node": "4.71.1"
+  }
+}

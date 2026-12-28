@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.3 (December 2026)
+
+- Start typing at **Pion · starting** in a new chat. The full editor picks
+  up your draft. **Enter** queues one message until the sandbox is ready.
+- Pion can fetch the model list while Pi loads. The installer combines
+  hundreds of TypeBox modules into a small set of shared files.
+- LM Studio startup skips occupied ports and bounds the wait for `lms`.
+- `/changes` shows added, updated and removed submodule commits staged
+  in the parent repository. Inner working trees stay separate.
+- `--mode text` keeps the interactive terminal controls. Names and messages
+  can contain flag-like text such as `--name -a` or `-- -a`.
+
 ## 1.0.0-rc.2 (December 2026)
 
 - `pion -c` and local session lookup check the recorded project, even

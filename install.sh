@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
     --help|-h)
       echo 'Usage: sh install.sh [--stable | --tag vX.Y.Z]'
       echo '  --stable       Latest stable GitHub release'
-      echo '  --tag TAG      Exact release or candidate, e.g. v1.0.0-rc.2'
+      echo '  --tag TAG      Exact release or candidate, e.g. v1.0.0-rc.3'
       echo '  No options     This checkout, including local changes'
       exit 0 ;;
     *) echo "ERROR: unknown option '$1'. Use sh install.sh --help." >&2; exit 1 ;;

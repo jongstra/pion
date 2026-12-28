@@ -38,6 +38,10 @@ Pion redirects the generic @google/genai entry points to the SDK's
 corresponding Node builds. The package includes its Apache-2.0 license.
 https://github.com/googleapis/js-genai
 
+The installer groups TypeBox modules into shared ES modules. TypeBox
+retains its MIT license and copyright notice in node_modules/typebox/license.
+https://github.com/sinclairzx81/typebox
+
 Pion modifies @anthropic-ai/sandbox-runtime during installation.
 lib/runtime-patches.mjs records the changes to path matching, built-in
 denials and macOS isolation. The package includes its Apache-2.0 license.

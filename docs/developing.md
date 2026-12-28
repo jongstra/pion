@@ -238,8 +238,9 @@ systems for permission changes.
 
 1. Review exact production pins, licenses, [notices](../NOTICE), the
    [reference table](reference.md#built-on), `lib/pi.LICENSE` and
-   `lib/pi-sandbox.LICENSE`. Check `npm audit --omit=dev` warnings even
-   on green CI. Review overrides on every bump. Pi and Pion need the same
+   `lib/pi-sandbox.LICENSE`. Check `npm audit --omit=dev` and
+   `npm audit --prefix scripts/typebox --omit=optional` even on green CI.
+   Review overrides on every bump. Pi and Pion need the same
    minimatch for model policy. The sandbox pin uses `zod/v3` through
    Zod 4. Check the actual API in use.
 2. Prefer public exports. Keep Pi internals in `lib/pi-{models,tools,session,credentials}.mjs`
@@ -262,6 +263,9 @@ systems for permission changes.
    and the real [release checks](#release-checks).
 6. Test clean development and `npm ci --omit=dev --omit=peer` builds.
    [Staging](../scripts/stage-runtime.mjs) trims regular files only.
+   [TypeBox](../scripts/bundle-typebox.mjs) uses a separate build lock
+   in `scripts/typebox`. Keep all nine entry points, the license and
+   shared type identities. Remove the bundler before the swap.
    Recheck CLI, RPC, library and Node SDK entry points, including
    `@google/genai` fallbacks and protobufjs. Review builds over 52 MiB
    or 130 packages. Test a disposable install with the commands below.
@@ -291,7 +295,9 @@ PION_TEST_ROOT="$HOME/.pion/dist" node test/launcher-acceptance.mjs
   Git fixtures without personal credentials on both systems.
 - **`/changes <path>`** rechecks access around scoped status and before
   display. Read worktree and captured blob concurrently in separate
-  bounded sandboxes. Cancel and await both on failure.
+  bounded sandboxes. Cancel and await both on failure. For submodule
+  pointers compare HEAD with the parent index only. Never enter a
+  nested checkout for that comparison.
 - **Repository discovery** runs once per session in the project. Reset
   `sandboxState.repositories` on start. Keep writable grants subject to
   [their own limits](reference.md#where-commands-may-write). Walk past
@@ -389,6 +395,13 @@ commands settle. Run Linux checks as an ordinary user. See
 - Launch modular `dist/cli.js` so the mandatory [preload](../lib/runtime.mjs)
   wraps the same instances. Refuse other entries. Only overlap local client
   imports with the sandbox probe. Authorization still precedes use.
+- For a [fresh chat](../lib/startup-input.mjs), Pi owns raw mode from
+  the start. The launcher previews typing and returns the original bytes
+  once to Pi's editor. Never transfer input to a picker or a restart.
+  Keep commands in the editor and queue at most one ordinary message.
+- A fresh [model list](../lib/model-discovery.mjs) can overlap Pi imports
+  after policy validation. Defer proxy settings and key commands to Pi.
+  Discard the result if the profile, endpoints or credentials change.
 - Filter `--only-provider` before startup, credentials and discovery.
   Intersect saved approvals with the provider and exact model on every
   request. Model lists need only the provider restriction.

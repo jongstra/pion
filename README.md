@@ -27,8 +27,8 @@ sh install.sh --stable
 ```
 
 This installs the [latest stable release](https://github.com/jongstra/pion/releases/latest).
-To try **[1.0.0-rc.2](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.2)**,
-use `sh install.sh --tag v1.0.0-rc.2` instead. This guide describes the candidate.
+To try **[1.0.0-rc.3](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.3)**,
+use `sh install.sh --tag v1.0.0-rc.3` instead. This guide describes the candidate.
 [Updates, rollback and 1.x compatibility](docs/reference.md#updating)
 
 ### Set up a model
@@ -45,10 +45,11 @@ cd ~/code/my-project
 pion
 ```
 
-You can type while Pion checks the sandbox. Try *“Fix the failing checkout
-test and run it again.”* Press **Enter** to
-steer a running task or **Esc** to interrupt. Click a result header in
-fullscreen mode to expand it, or press **Ctrl+O** to toggle all results.
+Start typing at the first prompt. **Enter** queues your message until
+the sandbox is ready. Try *“Fix the failing checkout test and run it again.”*
+
+While Pion works, press **Enter** to steer it or **Esc** to interrupt.
+In fullscreen mode, click a result header to expand it. **Ctrl+O** toggles all results.
 Use `/changes` to review the working tree, including earlier edits.
 
 ## Choose network and Git access

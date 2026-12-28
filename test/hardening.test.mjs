@@ -107,6 +107,12 @@ test('mandatory runtime preload refuses any entry but the modular pi CLI', () =>
   }
   const ok = spawnSync(process.execPath, [...preload, PI_CLI, '--version'], { env, encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
+  for (const flag of ['-a', '--no-sandbox']) {
+    const args = ['--name', '--agent-dir', agent, '--name', flag];
+    const run = spawnSync(process.execPath, [...preload, PI_CLI, '--no-approve', ...args, '--version'], { env, encoding: 'utf8' });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /requires sandboxing/);
+  }
 });
 
 // What pi draws, and what it prints to a terminal, is filtered by the same preload.
@@ -155,7 +161,8 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
   const raw = /\x1b\]52;|\x1b\]0;|\x1b\[2J/;
   const all = { stdin: true, stdout: true, stderr: true };
   // At the keyboard, not the main screen: everything is cleaned.
-  for (const args of [['--list-models'], ['--help'], ['--version'], ['--export', 'x.jsonl'], ['-p', 'hi'], ['--mode', 'json', 'hi']]) {
+  for (const args of [['--list-models'], ['--help'], ['--version'], ['--export', 'x.jsonl'], ['-p', 'hi'],
+    ['--mode', 'text', '-p', 'hi'], ['--mode', 'text', '--list-models'], ['--mode', 'json', 'hi'], ['--mode', 'rpc']]) {
     const printed = run(all, args);
     assert.doesNotMatch(printed.stdout + printed.stderr, raw, args.join(' '));
     for (const mark of ['<out xy>', '<log xy>', '<info xy>']) assert.ok(printed.stdout.includes(mark), `${args.join(' ')}: ${mark} in ${JSON.stringify(printed.stdout)}`);
@@ -163,11 +170,14 @@ test('mandatory runtime preload filters what pi prints beside its screen: lists,
   }
   // The main screen: pi draws on stdout itself (filtered line by line elsewhere),
   // so only its direct writes stay as they are. Warnings and console output are cleaned.
-  const screen = run(all, []);
-  assert.match(screen.stdout, /<out x\x1b\]52;/, 'the screen is drawn through this stream');
-  assert.doesNotMatch(screen.stdout.replace(/<out [^\n]*\n/, '') + screen.stderr, raw);
-  for (const mark of ['<log xy>', '<info xy>']) assert.ok(screen.stdout.includes(mark), mark);
-  for (const mark of ['<err xy>', '<error xy>', '<warn xy>']) assert.ok(screen.stderr.includes(mark), mark);
+  for (const args of [[], ['--mode', 'text']]) {
+    const screen = run(all, args);
+    assert.match(screen.stdout, /<out x\x1b\]52;/, 'the screen is drawn through this stream');
+    assert.doesNotMatch(screen.stdout.replace(/<out [^\n]*\n/, '') + screen.stderr, raw);
+    for (const mark of ['<log xy>', '<info xy>']) assert.ok(screen.stdout.includes(mark), mark);
+    for (const mark of ['<err xy>', '<error xy>', '<warn xy>']) assert.ok(screen.stderr.includes(mark), mark);
+  }
+  assert.doesNotMatch(run({ ...all, stdin: false }, ['--mode', 'text']).stdout, raw);
   // Print mode with the answer sent to a file: warnings still go to the terminal.
   const piped = run({ stdin: true, stdout: false, stderr: true }, ['-p', 'hi']);
   assert.match(piped.stdout, /<out x\x1b\]52;/, 'output for a file or another program is left alone');

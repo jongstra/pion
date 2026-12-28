@@ -90,7 +90,8 @@ export function registerChanges(pi: ExtensionAPI) {
         if (previous === current) return ctx.ui.notify('No text difference from HEAD.', 'info');
         const patch = generateUnifiedPatch(relative(ctx.cwd, path), previous, current, 3);
         const text = visible(patch);
-        ctx.ui.notify('Working tree against HEAD · may include earlier edits\n' +
+        const title = now.pointers?.has(relative(ctx.cwd, path)) ? 'Staged submodule against HEAD' : 'Working tree against HEAD · may include earlier edits';
+        ctx.ui.notify(title + '\n' +
           (text.length > 12000 ? text.slice(0, 12000) + '\n… diff truncated' : text), 'info');
       } catch {
         ctx.ui.notify('Cannot show this comparison. Use a small, readable text file in the project.', 'warning');

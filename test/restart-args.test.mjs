@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launchOptions, restartArgs } from "../lib/restart-args.mjs";
+import { freshChat } from "../lib/startup-input.mjs";
 
 const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { parseArgs } = await import(
@@ -14,6 +15,16 @@ const { parseArgs } = await import(
 );
 
 const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
+
+test('only new chats accept input ahead of the editor', () => {
+  for (const args of [[], ['--daily'], ['--sensitive', '--review'], ['--mode', 'text', '--no-session']]) {
+    assert.equal(freshChat(launchOptions(args).args), true);
+  }
+  for (const args of [['--resume'], ['-r'], ['-c'], ['--session', 'file'], ['--mode', 'rpc'], ['--mode', 'json'],
+    ['-p'], ['--version'], ['--list-models'], ['--mode', 'text', 'message'], ['--', 'text'], ['@file']]) {
+    assert.equal(freshChat(launchOptions(args).args), false);
+  }
+});
 
 test('presets keep Pi output modes, option values and literal prompts distinct', () => {
   for (const preset of ['daily', 'sensitive']) {
@@ -25,6 +36,19 @@ test('presets keep Pi output modes, option values and literal prompts distinct',
     assert.equal(result.preset, preset);
     assert.throws(() => launchOptions([option, '--daily']), /single preset/);
     assert.throws(() => launchOptions([option + '=true']), /equals/);
+  }
+});
+
+test('only literal or value arguments can spell a blocked option, including on restart', () => {
+  for (const flag of ['--approve', '-a', '--no-sandbox', '--no-sandbox=false']) {
+    const { args } = launchOptions(['--name', flag, '--', flag]);
+    const parsed = parseArgs(args);
+    assert.equal(parsed.name, flag);
+    assert.deepEqual(parsed.messages, [flag]);
+    assert.deepEqual(restartArgs(args), ['--name', flag]);
+    for (const prefix of [[], ['--name', flag], ['--use-theme'], ['-p'], ['--mode', 'text'], ['--no-approve']]) {
+      assert.throws(() => launchOptions([...prefix, flag]), /requires sandboxing|--approve is not available/);
+    }
   }
 });
 

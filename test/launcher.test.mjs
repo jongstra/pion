@@ -7,7 +7,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tempFolder } from "./home-fixture.mjs";
+import { noLocalServer, tempFolder } from "./home-fixture.mjs";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EXCLUDED_TOOLS } from "../lib/guard.mjs";
@@ -69,8 +71,18 @@ test("Pion help works offline before setup, without sandbox binaries or a pi lau
   assert.match(runLauncher(f, {}, ["-p", "--", "--help"]).runs[0], /-p -- --help$/);
 });
 
-test("LM Studio only starts for its own loopback endpoint, regardless of provider order", () => {
+async function listener() {
+  const server = createServer(socket => socket.destroy()).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return { port: address.port, server };
+}
+
+test("LM Studio only starts for its own idle loopback port, regardless of provider order", { skip: await noLocalServer() }, async t => {
   const f = fixture();
+  const { port, server } = await listener();
+  t.after(() => { if (server.listening) server.close(); });
   mkdirSync(f.agentHome);
   const log = join(f.repo, 'lms.log');
   writeFileSync(join(f.pkg, 'lms'), '#!/bin/sh\necho "$*" >> "$LMS_LOG"\n', { mode: 0o700 });
@@ -82,28 +94,40 @@ test("LM Studio only starts for its own loopback endpoint, regardless of provide
     assert.equal(result.status, 0, result.stderr);
     return readFileSync(log, 'utf8').trim();
   };
-  const omlx = { baseUrl: 'http://127.0.0.1:8000/v1' }, lmstudio = { baseUrl: 'http://localhost:4321/v1' };
-  assert.equal(starts({ omlx, lmstudio }), 'server start --port 4321');
-  assert.equal(starts({ lmstudio, omlx }), 'server start --port 4321');
+  const omlx = { baseUrl: 'http://127.0.0.1:8000/v1' }, lmstudio = { baseUrl: `http://localhost:${port}/v1` };
+  assert.equal(starts({ omlx, lmstudio }), '', 'already listening on IPv4 localhost');
+  assert.equal(starts({ lmstudio: { baseUrl: `http://127.0.0.1:${port}/v1` } }), '');
+  server.close();
+  await once(server, 'close');
+  const command = 'server start --port ' + port;
+  assert.equal(starts({ omlx, lmstudio }), command);
+  assert.equal(starts({ lmstudio, omlx }), command);
   assert.equal(starts({ omlx }), '');
-  assert.equal(starts({ omlx, custom: lmstudio }, 'custom'), 'server start --port 4321');
+  assert.equal(starts({ omlx, custom: lmstudio }, 'custom'), command);
   assert.equal(starts({ lmstudio }, '', '0'), '');
   assert.equal(starts({ omlx, lmstudio }, '', '1', ['--only-provider', 'omlx', '--model', 'test']), '');
-  assert.equal(starts({ omlx, lmstudio }, '', '1', ['--only-provider', 'lmstudio', '--list-models']), 'server start --port 4321');
+  assert.equal(starts({ omlx, lmstudio }, '', '1', ['--only-provider', 'lmstudio', '--list-models']), command);
   assert.equal(starts({ lmstudio: { baseUrl: 'https://models.example/v1' } }), '');
 });
 
-test('a stalled model startup helper cannot outlast a print deadline', () => {
+test('a stalled model startup helper is bounded with and without a print deadline', { skip: await noLocalServer() }, async () => {
+  const { port, server } = await listener();
+  server.close();
+  await once(server, 'close');
   const f = fixture();
   mkdirSync(f.agentHome);
   writeFileSync(join(f.pkg, 'lms'), '#!/bin/sh\nexec /bin/sleep 8\n', { mode: 0o700 });
-  writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers: { lmstudio: { baseUrl: 'http://localhost:4321/v1' } } }));
+  writeFileSync(join(f.agentHome, 'models.json'), JSON.stringify({ providers: { lmstudio: { baseUrl: `http://localhost:${port}/v1` } } }));
   const start = performance.now();
   const result = runLauncher(f, { PATH: f.pkg + ':' + process.env.PATH, PION_AUTOSTART_LMS: '1' },
     ['--max-duration', '1s', '-p', 'once']);
   assert.equal(result.status, 124, result.stderr);
   assert.match(result.stderr, /--max-duration reached/);
   assert.ok(performance.now() - start < 6000, 'should stop the fixture before it returns on its own');
+  const interactive = performance.now();
+  const normal = runLauncher(f, { PATH: f.pkg + ':' + process.env.PATH, PION_AUTOSTART_LMS: '1' });
+  assert.equal(normal.status, 0, normal.stderr);
+  assert.ok(performance.now() - interactive < 7000, 'a hung lms cannot keep a normal launch waiting indefinitely');
 });
 
 test('review, strict secrets and an exact model survive a mode switch without resending the prompt', () => {
@@ -390,6 +414,16 @@ test("--approve is refused before pi starts: a repository's own pi files are nev
     assert.match(stderr, /--approve is not available/);
     assert.deepEqual(runs, [], "pi must not run");
     assert.ok(!existsSync(join(f.agentHome, "settings.json")));
+  }
+});
+
+test('flag-shaped option values and literal messages reach Pi', () => {
+  const f = fixture();
+  for (const args of [['--', '-a'], ['--name', '-a', '-p', 'text'], ['-n', '--approve', '--', '--no-sandbox'],
+    ['--model', '--no-sandbox=true', '--', '--approve']]) {
+    const { runs, status, stderr } = runLauncher(f, {}, args);
+    assert.equal(status, 0, stderr);
+    assert.ok(runs.at(-1)?.endsWith(' ' + args.join(' ')));
   }
 });
 

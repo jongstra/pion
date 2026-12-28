@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.2` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.3` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -247,14 +247,17 @@ Restart and use `/model`. **Enter** selects a model for this chat and
 
 Use **Discover** to download a tool-capable model. Under **Model Server**,
 enable just-in-time loading or load it manually and start the server.
-With `lms` installed, Pion can start the local `lmstudio` provider.
+With `lms` installed, Pion can start the local `lmstudio` provider. It skips
+the helper when the port is in use and waits up to three seconds otherwise.
 Set `PION_AUTOSTART_LMS=0` to disable this. Run `pion setup` to connect.
 
 ## Steering a running task
 
-You can type as soon as the editor appears. During startup, **Enter** queues
-one message. Pion keeps slash commands, `!` commands and a second message
-in the editor. Press **Enter** again once the sandbox is ready.
+In a new `pion` chat, start typing at **Pion · starting**. The full editor
+picks up your draft. **Enter** queues one message until the sandbox is ready.
+Slash commands, `!` commands and a second message stay in the editor.
+Press **Enter** again after startup to send them. With `--resume`, choose
+a chat first.
 
 | Shortcut | Action |
 |---|---|
@@ -360,6 +363,9 @@ point. Other editors and commands share that working tree. A listed file
 can already be clean again. History stores paths, a starting commit and
 hashes of changed names. The view sends no diff to the model and stages nothing.
 
+For submodules, Pion shows staged changes to the commit recorded in the
+parent repository. Review edits inside a submodule from its own directory.
+
 SHA-1 and SHA-256 repositories work. Listings respect `.gitignore` and
 `.git/info/exclude`. Conflicts compare against your side. Pion flags a
 missing baseline or changed HEAD and skips links, binary files and large
@@ -436,7 +442,8 @@ are trusted. Keep credentials out of instructions.
 ```
 
 Use trusted HTTP or HTTPS addresses without credentials, queries or
-fragments. Pion checks `<baseUrl>/models` at startup. Discovery and model
+fragments. Pion checks `<baseUrl>/models` afresh at startup. Interactive
+launches can fetch this list while the editor loads. Discovery and model
 requests refuse redirects. An approved server can still forward the data.
 
 | Optional provider setting | Effect |

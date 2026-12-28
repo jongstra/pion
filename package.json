@@ -1,6 +1,6 @@
 {
   "name": "pion",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "description": "Pion: a sandboxed, closed-by-default coding agent built on pi",
   "type": "module",
   "keywords": [

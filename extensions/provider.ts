@@ -10,7 +10,7 @@ import { getAgentDir, parseArgs } from "@earendil-works/pi-coding-agent";
 import { loadEndpoints, providerKeyEnv } from "../lib/endpoints.mjs";
 import { configuredModel, discoverModels, modelEntry, modelName, selectedModel } from "../lib/provider-models.mjs";
 import { glimmerDate, withGlimmerDate } from "../lib/glimmer-date.mjs";
-import { storedApiKey } from "../lib/pi-credentials.mjs";
+import { discoverProviders } from "../lib/model-discovery.mjs";
 
 // Local servers can spend minutes reading a long chat. Time the main turn
 // without polling the server, looking at the payload or touching the prompt.
@@ -123,22 +123,13 @@ export default async function (pi: ExtensionAPI) {
 
   // Discover all endpoints in parallel: one unreachable endpoint costs the
   // whole startup at most one timeout, not one per endpoint.
-  const started = performance.now();
-  const discovered = await Promise.all(
-    endpoints.map(async (endpoint) => {
-      const key = storedApiKey(getAgentDir(), endpoint.id) ?? process.env[providerKeyEnv(endpoint.id)];
-      const { models, status, action } = await discoverModels(endpoint, key);
-      providerState.endpoints.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
-      return {
-        endpoint,
-        status,
-        keyEnv: providerKeyEnv(endpoint.id),
-        models,
-      };
-    }),
-  );
-
-  providerState.discoveryMs ??= Math.round(performance.now() - started);
+  const { results, ms } = await discoverProviders(getAgentDir(), endpoints);
+  const discovered = endpoints.map((endpoint, index) => {
+    const { models, status, action } = results[index];
+    providerState.endpoints.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
+    return { endpoint, status, keyEnv: providerKeyEnv(endpoint.id), models };
+  });
+  providerState.discoveryMs ??= ms;
 
   // Only servers advertising oMLX Glimmer receive this template option.
   // Read the active projection once per user turn, never for every tool call.

@@ -17,7 +17,9 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - id: audit
-        run: npm audit --omit=dev
+        run: |
+          npm audit --omit=dev
+          npm audit --prefix scripts/typebox --omit=optional
         continue-on-error: true
       - if: steps.audit.outcome == 'failure'
         run: echo "::warning::Check the npm audit report for advisories or registry errors."

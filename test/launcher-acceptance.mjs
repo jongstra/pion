@@ -38,12 +38,14 @@ writeFileSync(join(fixture, '.agents/skills/personal/SKILL.md'), '---\nname: per
 writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
+let modelLists = 0;
+let waitForCatalog;
 let otherRequests = 0;
 let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let alternatives = [];
 let overflow = false;
 let respond = () => 'PION_SMOKE_OK';
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   let body = '';
   req.on('data', chunk => { body += chunk; });
   if (req.url.startsWith('/unused/')) {
@@ -51,6 +53,8 @@ const server = createServer((req, res) => {
     res.writeHead(404);
     res.end('{}');
   } else if (req.url === '/v1/models') {
+    modelLists++;
+    await waitForCatalog;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [model, ...alternatives] }));
   } else if (req.url === '/api/v0/models' && model.id === 'vectors') {
@@ -375,7 +379,17 @@ async function dateChecks(settings) {
 async function startupChecks(settings) {
   json('settings.json', settings);
   const terminal = join(fixture, 'terminal.mjs');
-  writeFileSync(terminal, 'process.stdin.isTTY = process.stdout.isTTY = true; process.stdout.columns = 96; process.stdout.rows = 30;');
+  const catalog = Promise.withResolvers();
+  waitForCatalog = catalog.promise;
+  const modes = join(fixture, 'raw-mode');
+  writeFileSync(terminal, `import { appendFileSync } from 'node:fs';
+    process.stdin.isTTY = process.stdout.isTTY = true;
+    process.stdin.setRawMode = enabled => {
+      appendFileSync(${JSON.stringify(modes)}, (process.send ? 'pi' : 'launcher') + (enabled ? '+' : '-'));
+      process.stdin.isRaw = enabled;
+      return process.stdin;
+    };
+    process.stdout.columns = 96; process.stdout.rows = 30;`);
   const bin = join(fixture, 'scan-bin'), scanning = join(fixture, 'scanning'), proceed = join(fixture, 'proceed');
   mkdirSync(bin);
   writeFileSync(join(bin, 'rg'), `#!/bin/sh
@@ -386,9 +400,10 @@ fi
 PATH="$ORIGINAL_PATH" exec rg "$@"
 `, { mode: 0o755 });
   const before = requests;
+  const listsBefore = modelLists;
   const linked = join(fixture, 'linked install');
   symlinkSync(root, linked);
-  const child = spawn('/bin/sh', [join(linked, 'bin/pion'), '--no-session'], {
+  const child = spawn('/bin/sh', [join(linked, 'bin/pion'), '--no-session', '--mode', 'text'], {
     detached: true, cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: linked, PION_AGENT_DIR: agent,
       NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color',
       PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
@@ -405,14 +420,28 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     assert.fail(`Missing ${test}: ${stripVTControlCharacters(screen).slice(-1200)}`);
   }
   try {
+    await waitFor(() => screen.includes('Pion · starting'));
+    child.stdin.write('EARLX\x7fY_\x1b[200~MESS');
+    child.stdin.write('AGE\nline 2\x1b[201~');
+    await waitFor(() => screen.includes('EARLY_MESSAGE'));
+    assert.doesNotMatch(screen, /queued/);
+    child.stdin.write('\r');
+    await waitFor(() => screen.includes('Pion · queued'));
+    assert.equal(requests, before);
+    assert.ok(!existsSync(scanning));
+    catalog.resolve();
     await waitFor(() => existsSync(scanning) && screen.includes('sandbox checking'));
-    child.stdin.write('EARLY_MESSAGE\r');
+    assert.equal(screen.split('\x1b[?2004h').length, 3, 'preview and real text-mode editor both enable paste handling');
+    assert.ok(!screen.includes('\x1b[?2004l'), 'a paste spanning the handoff must stay bracketed');
+    assert.equal(readFileSync(modes, 'utf8'), 'pi+pi+', 'one owner, no cooked-mode gap');
+    assert.equal(modelLists, listsBefore + 1, 'one fresh list, shared with the provider extension');
     await waitFor(() => screen.includes('Message queued'));
     assert.doesNotMatch(screen, /sandbox on|sandbox limited/);
     assert.equal(requests, before);
     writeFileSync(proceed, '');
     await waitFor(() => screen.includes('PION_SMOKE_OK'));
-    assert.match(lastRequest, /EARLY_MESSAGE/);
+    assert.match(lastRequest, /EARLY_MESSAGE\\nline 2/);
+    assert.equal(lastRequest.split('EARLY_MESSAGE').length, 2, 'one copy of the message');
     // The Tab completion editor must have the normal handlers after init.
     child.stdin.write('/mode\r');
     await waitFor(() => screen.includes('Sensitive + strict') && screen.includes('More…'));
@@ -424,6 +453,8 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     await waitFor(() => screen.length > menu);
     child.stdin.write('\x04');
   } finally {
+    catalog.resolve();
+    waitForCatalog = undefined;
     writeFileSync(proceed, '');
     // The launcher shares these pipes with Pi. Bound cleanup of the whole
     // fixture process group so a failed assertion can't strand the test.
@@ -434,6 +465,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     clearTimeout(timer);
   }
   assert.equal(child.exitCode, 0, 'interactive launcher exits cleanly');
+  assert.match(readFileSync(modes, 'utf8'), /^pi\+pi\+(pi-)+$/, 'both screens restore the original terminal mode');
 }
 
 async function checks() {

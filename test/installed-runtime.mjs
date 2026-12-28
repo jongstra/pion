@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
 
 if (!process.argv[2]) throw new Error('Pass the installed runtime directory.');
@@ -46,6 +47,30 @@ assert.deepEqual(readdirSync(join(pi, 'dist/bundle/chunks')).filter(file => file
 console.log('Installed Pi CLI, RPC and modular API verified.');
 
 const installed = createRequire(join(root, 'package.json'));
+const typebox = join(root, 'node_modules/typebox');
+const exports = JSON.parse(readFileSync(join(typebox, 'package.json'), 'utf8')).exports;
+assert.equal(Object.keys(exports).length, 9);
+for (const key of Object.keys(exports)) {
+  const spec = 'typebox' + key.slice(1);
+  const [before, after] = await Promise.all([import(spec), import(pathToFileURL(installed.resolve(spec)).href)]);
+  assert.deepEqual(Object.keys(after), Object.keys(before), spec);
+  for (const name of Object.keys(before)) assert.equal(typeof after[name], typeof before[name], spec + ' ' + name);
+}
+const { Type } = installed('typebox');
+assert.equal(Type.Object, installed('typebox/type').Object);
+const schema = Type.Object({ value: Type.Integer() });
+const validator = installed('typebox/compile').Compile(schema);
+for (const value of [42, '42', 1.5, null]) {
+  assert.equal(validator.Check({ value }), value === 42);
+  assert.equal(installed('typebox/value').Value.Check(schema, { value }), value === 42);
+}
+const chunks = readdirSync(join(typebox, 'build'), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.mjs'));
+assert.ok(chunks.length <= 20, 'TypeBox must be bundled');
+assert.match(readFileSync(join(typebox, 'license'), 'utf8'), /MIT License/);
+assert.ok(!readdirSync(root).some(name => name.startsWith('.typebox-')));
+assert.ok(!existsSync(join(root, 'node_modules/@rollup/wasm-node')));
+console.log(`Installed TypeBox: all exports, shared types and validation verified (${chunks.length} modules).`);
+
 const sdk = join(root, 'node_modules/@google/genai/dist');
 const [generic, node, web] = await Promise.all(['index.mjs', 'node/index.mjs', 'web/index.mjs'].map(file => import(join(sdk, file))));
 const original = resolve(import.meta.dirname, '../node_modules/@google/genai/dist');
