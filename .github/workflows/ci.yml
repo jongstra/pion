@@ -59,6 +59,8 @@ jobs:
           package-manager-cache: false
       - run: command -v rg || brew install ripgrep
       - run: npm ci
+      - name: Check macOS folder scans, cancellation and warning summaries
+        run: node --import ./test/isolate-home.mjs --test test/sandbox-checks.test.mjs
       - name: Check the installed macOS sandbox and resume a saved session
         run: |
           export npm_config_cache="$(npm config get cache)"

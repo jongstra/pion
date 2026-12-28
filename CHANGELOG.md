@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.6 (December 2026)
+
+- **Esc** cancels a pending `!` or `!!` command during sandbox checks.
+  If you submit another command while one is running, it stays in the editor.
+- Long drafts entered during startup reach the editor faster. Word-by-word
+  Undo and cancellation still work.
+- If a policy file breaks mid-session, the footer shows that the sandbox
+  is unavailable. Use `/doctor` to identify the file, fix it, then run
+  `/sandbox-enable`.
+- Startup warnings have a blank line between messages. The macOS CI job
+  now covers slow folder scans, warning summaries and interactive cancellation.
+
 ## 1.0.0-rc.5 (December 2026)
 
 - Type at **›** immediately. Undo now matches the full editor, including

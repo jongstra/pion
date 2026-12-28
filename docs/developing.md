@@ -116,7 +116,7 @@ model servers or grants.
    with development and production dependencies, plus install, reinstall
    and uninstall. Ubuntu grants Bubblewrap user namespaces on disposable
    runners. Node 26 covers upgrades. macOS on Node 24 checks installed
-   tools, the sandbox and saved-session replay.
+   tools, folder scans, shell cancellation and saved-session replay.
 4. Test `sh install.sh` from a clean checkout in a disposable home.
    [Release selection](../scripts/install-release.mjs) must fetch an exact
    tag and verify the package. Test `--tag` after publishing the tag.
@@ -202,7 +202,9 @@ check the behavior. Look for duplicate implementations before changing a test.
 `sameLook`. Re-resolve links on refresh. Compare home and, before macOS
 commands, protected ancestors. Pass dangling links explicitly. Avoid
 reusing observations between commands or repeating scans in one evaluation.
-Keep `!`, `!!` and model calls on the same check. A slow macOS recheck may
+Keep `!`, `!!` and model calls on the same check. Return shell operations
+before waiting for checks or the `/changes` snapshot so Pi can track the
+command. Use the shell's abort signal in `exec`. A slow macOS recheck may
 use a worker with the original session repositories. Discard its result on
 cancellation or changes to the session, policy or grants.
 
@@ -401,7 +403,8 @@ commands settle. Run Linux checks as an ordinary user. See
   imports with the sandbox probe. Authorization still precedes use.
 - For a [fresh chat](../lib/startup-input.mjs), Pi owns raw mode from
   the start. The [preview](../lib/pi-input.mjs) uses Pi's key parser, undo
-  groups and submit rules. Keep the first prompt independent of progress text.
+  groups and submit rules. Skip autocomplete scans until Pi installs a
+  provider. Keep the first prompt independent of progress text.
   Replay input once, encoding a standalone Esc explicitly so it can't
   combine with the next letter. Never replay into a picker or a restart.
   Keep commands as drafts. Queue one cancellable message until Pi asks

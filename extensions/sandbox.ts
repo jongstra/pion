@@ -3,6 +3,7 @@ import { createBashToolDefinition, type BashOperations, type ExtensionAPI, type 
 import { startSandbox, stopSandbox, requireSandbox, sandboxState, type Refusal } from '../lib/sandbox-state.mjs';
 import { runSandboxed, SandboxTimeoutError } from '../lib/sandbox-exec.mjs';
 import { effectivePolicy } from '../lib/policy.mjs';
+import { InvalidPolicyError } from '../lib/settings.mjs';
 import { admitRule, endLaunch, rememberNetwork } from '../lib/live-network.mjs';
 import { addException, clearTemporaryGrants, grantRule, permissionScopes, type UserException } from '../lib/exceptions.mjs';
 import { insideRoots, isWithin, onDisk, resolveToolPath } from '../lib/paths.mjs';
@@ -75,6 +76,7 @@ export default function (pi: ExtensionAPI) {
     sandboxState.limitations = [];
     sandboxState.scanSummary = undefined;
     sandboxState.failure = error instanceof Error ? error.message : String(error);
+    sandboxState.invalidPolicy = error instanceof InvalidPolicyError;
     sandboxState.syncAccess?.(ctx);
     ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
   };
@@ -100,7 +102,7 @@ export default function (pi: ExtensionAPI) {
         for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(noticeLine(message), 'warning');
         const notes = summary.notes.filter(note => !noticed.has(note));
         for (const note of notes) noticed.add(note);
-        if (notes.length) ctx.ui.notify(`${notes.join('\n')} See /doctor for details.`, 'warning');
+        if (notes.length) ctx.ui.notify(`${notes.join('\n\n')} See /doctor for details.`, 'warning');
       } else if (fresh.some(message => staysOpen.has(message))) {
         // Keep machine-readable stdout intact and private path names out of logs.
         console.error('Warning: Pion sandbox limited. Some paths may remain exposed to commands. Run /doctor in an interactive session for details.');
@@ -127,31 +129,32 @@ export default function (pi: ExtensionAPI) {
       throw error;
     }
   };
-  // Compare the applied rules, including exceptions, even when the saved
-  // mode itself has not changed. No implicit retry after a failed refresh.
+  // A policy read failure disables the applied rules until an explicit retry.
+  function currentPolicy(ctx: ExtensionContext) {
+    try { return effectivePolicy(ctx.cwd); }
+    catch (error) { unavailable(ctx, error); throw error; }
+  }
+  // Compare the applied rules and exceptions even if the mode did not change.
   function checkNetwork() {
     if (!live || !sandboxState.ready) return;
-    let config;
-    try { config = effectivePolicy(live.cwd); }
-    catch (error) { unavailable(live, error); throw error; }
+    const config = currentPolicy(live);
     if (needsRefresh(config, live)) return refresh(live);
   }
 
   // User shell commands and model calls must see the same current rules.
   // A full macOS look is consumed by this refresh only, never a later call.
-  async function checkBefore(ctx: ExtensionContext, command: boolean) {
+  async function checkBefore(ctx: ExtensionContext, command: boolean, signal?: AbortSignal) {
     requireSandbox();
-    const config = effectivePolicy(ctx.cwd);
-    const signal = ctx.signal;
     signal?.throwIfAborted();
+    const config = currentPolicy(ctx);
     let scan: Scan | undefined;
     const started = performance.now();
     if (command && ctx.hasUI && process.platform === 'darwin' && (slowTree || observed?.held.timedOut || observed?.home.scope === 'project')) {
       const prior = applied, session = chat, key = JSON.stringify([config, allowances]);
-      scan = await scanWhileTyping(config, allowances, ctx.cwd, sandboxState.repositories);
+      scan = await scanWhileTyping(config, allowances, ctx.cwd, sandboxState.repositories, signal);
       signal?.throwIfAborted();
       requireSandbox();
-      if (session !== chat || prior !== applied || key !== JSON.stringify([effectivePolicy(ctx.cwd), allowances]))
+      if (session !== chat || prior !== applied || key !== JSON.stringify([currentPolicy(ctx), allowances]))
         throw new Error('Sandbox settings changed during the check. Retry the command.');
     }
     const look = scan?.observed ?? lookBefore(command, config, allowances, ctx.cwd);
@@ -241,17 +244,33 @@ export default function (pi: ExtensionAPI) {
     clearTemporaryGrants(allowances);
     await stopSandbox();
   });
-  pi.on('user_bash', async (_event, ctx) => {
+  pi.on('user_bash', (_event, ctx) => {
     live = ctx;
-    try {
-      await checkBefore(ctx, true);
-      await beforeChange(ctx);
-    } catch (error) {
-      return { result: { output: String(error), exitCode: 1, cancelled: false, truncated: false } };
-    }
-    return sandboxState.ready
-      ? { operations: { exec: async (...args: Parameters<BashOperations['exec']>) => { try { return await runSandboxed(...args); } finally { nestedRepositories(ctx); } } } }
-      : { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
+    if (!sandboxState.ready)
+      return { result: { output: `Pion: sandbox unavailable. ${sandboxState.failure}`, exitCode: 1, cancelled: false, truncated: false } };
+    const session = chat;
+    // Let Pi show and cancel the command while it waits for the sandbox and /changes.
+    const exec: BashOperations['exec'] = async (command, cwd, options) => {
+      const current = () => {
+        options.signal?.throwIfAborted();
+        if (session !== chat || cwd !== ctx.cwd) throw new Error('Pion: session changed. Retry the command.');
+        requireSandbox();
+      };
+      try {
+        current();
+        await checkBefore(ctx, true, options.signal);
+        current();
+        await beforeChange(ctx);
+        current();
+      } catch (error) {
+        if (options.signal?.aborted) throw error;
+        options.onData(Buffer.from(error instanceof Error ? error.message : String(error)));
+        return { exitCode: 1 };
+      }
+      try { return await runSandboxed(command, cwd, options); }
+      finally { if (session === chat) nestedRepositories(ctx); }
+    };
+    return { operations: { exec } };
   });
 
   // Why an exception is not given, and whether a person said so: only that is remembered.
@@ -267,7 +286,7 @@ export default function (pi: ExtensionAPI) {
       return notGiven(kind === 'domain' ? 'This host name is not valid; only plain host names and addresses can be allowed.'
         : 'This path holds control or text-direction characters, so it cannot be put to the user. Rename it, or work with it inside the project.');
     }
-    const config = effectivePolicy(ctx.cwd);
+    const config = currentPolicy(ctx);
     const denied = kind === 'domain'
       ? config.network.deniedDomains.some(p => domainMatches(target, p))
       : matchesDeniedPath(target, ctx.cwd, kind === 'read' ? config.filesystem.denyRead : writeDenies(config.filesystem));
@@ -287,7 +306,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (chat !== asked) return notGiven('The chat changed during approval. Ask again.');
     await checkNetwork();
-    const now = effectivePolicy(ctx.cwd);
+    const now = currentPolicy(ctx);
     if (kind === 'domain' && (now.mode === 'closed' || now.network.deniedDomains.some(p => domainMatches(target, p))))
       return notGiven('Network permissions changed during approval. Ask again.');
     // A broad human grant never removes a deny; the runtime checks denies first.
@@ -302,7 +321,7 @@ export default function (pi: ExtensionAPI) {
   // macOS only: on Linux the sandbox has its own loopback and the runtime
   // ignores the switch, so a grant there would promise nothing.
   async function grantLocalPorts(ctx: ExtensionContext, why: string): Promise<Refusal | undefined> {
-    const config = effectivePolicy(ctx.cwd);
+    const config = currentPolicy(ctx);
     if (process.platform !== 'darwin') return notGiven('Local ports cannot be granted on this platform: the sandbox has its own loopback. A server started inside a command is reachable within that command; services on the host are not.');
     if (config.mode === 'closed') return notGiven('Local ports are not available in closed mode. Use /mode restricted before requesting them.');
     if (localPortsAllowed(config, allowances)) return undefined;
@@ -315,7 +334,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (chat !== asked) return notGiven('The chat changed during approval. Ask again.');
     await checkNetwork();
-    if (effectivePolicy(ctx.cwd).mode === 'closed') return notGiven('Network permissions changed during approval. Ask again.');
+    if (currentPolicy(ctx).mode === 'closed') return notGiven('Network permissions changed during approval. Ask again.');
     return applyGrant(ctx, { scope: choice, kind: 'local', value: 'local' });
   }
 
@@ -347,7 +366,7 @@ export default function (pi: ExtensionAPI) {
     const refuse = (reason: string) => ({ allow: false as const, reason });
     const ctx = live;
     if (!ctx) return refuse('host is not on the allow list');
-    const config = effectivePolicy(ctx.cwd);
+    const config = currentPolicy(ctx);
     // Granted while this request waited in line.
     const allowed = allowedDomains(config, allowances);
     if (allowed.some(p => p !== '*' && domainMatches(host, p))) return true;
@@ -376,7 +395,7 @@ export default function (pi: ExtensionAPI) {
     try {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
-      const { config, home } = await checkBefore(ctx, event.toolName === 'bash');
+      const { config, home } = await checkBefore(ctx, event.toolName === 'bash', ctx.signal);
       if (event.toolName === 'bash') {
         // One name per host: `Example.com.` in a command is example.com in the question and in the rule.
         for (const domain of new Set(extractDomainsFromCommand(String(event.input.command)).map(canonicalHost))) {
@@ -418,7 +437,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const output = outputOf(event);
       if (!mayHaveBlockedRead(output)) return;
-      const config = effectivePolicy(ctx.cwd);
+      const config = currentPolicy(ctx);
       if (!config.protectHome) return;
       const denies = homeContentRules(config, allowances, ctx.cwd).denies;
       const real = (path: string) => { try { return onDisk(resolveToolPath(path, ctx.cwd)); } catch { return undefined; } };
@@ -457,7 +476,7 @@ export default function (pi: ExtensionAPI) {
       const output = outputOf(event);
       const blocked = blockedCacheWrite(output, homedir(), process.platform);
       if (!blocked || refusedCaches.has(blocked.folder)) return;
-      const config = effectivePolicy(ctx.cwd);
+      const config = currentPolicy(ctx);
       const { filesystem } = config;
       // A deny rule explains the refusal: there is nothing to offer.
       if (matchesDeniedPath(blocked.path, ctx.cwd, writeDenies(filesystem))) return;

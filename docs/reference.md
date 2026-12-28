@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.5` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.6` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -278,6 +278,11 @@ This cache is independent of model and conversation caches.
 | **Ctrl+O** | Toggle all tool output. |
 
 Use **Option** for Alt on macOS. Check `/hotkeys` for your bindings.
+
+**Esc** cancels a `!` or `!!` command during sandbox checks or execution,
+even while the model is replying. Press it again after the command stops
+to interrupt the reply. A second command stays in the editor until you
+submit it again.
 
 ### Tool output
 
@@ -770,7 +775,10 @@ or use `/tmp`. On macOS try `mktemp /tmp/build.XXXXXX` or
 ### Policy files
 
 Any of these optional JSON files can tighten rules. The strongest setting
-wins. Invalid JSON stops startup. `/sandbox` shows sources and effects.
+wins. Invalid JSON stops startup. If a policy breaks mid-session, Pion
+blocks tools and model requests when it detects the problem. Use `/doctor`
+to identify the file, repair it and run `/sandbox-enable`. Use `/sandbox`
+to see which policies apply.
 
 | Path | Scope |
 |---|---|

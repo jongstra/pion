@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { workspaceFixture } from './command-fixture.mjs';
 
 const { home, cwd, sandboxState, runtime, loadCommands, skip } = await workspaceFixture('checks');
@@ -17,8 +18,19 @@ const handler = (/** @type {string} */ name) => {
   assert.ok(f);
   return f;
 };
-const shell = (excludeFromContext = false) => /** @type {Promise<import('@earendil-works/pi-coding-agent').UserBashEventResult>} */ (
-  handler('user_bash')({ command: 'true', excludeFromContext }, ctx));
+async function prepareShell(excludeFromContext = false) {
+  const { operations } = /** @type {import('@earendil-works/pi-coding-agent').UserBashEventResult} */ (
+    await handler('user_bash')({ command: 'true', excludeFromContext }, ctx));
+  assert.ok(operations);
+  return operations;
+}
+/** @param {boolean} [excludeFromContext] @param {AbortSignal} [signal] */
+async function shell(excludeFromContext = false, signal) {
+  const operations = await prepareShell(excludeFromContext);
+  let output = '';
+  const result = await operations.exec('true', cwd, { signal, onData(chunk) { output += chunk.toString(); } });
+  return { ...result, output };
+}
 const bash = () => /** @type {Promise<import('@earendil-works/pi-coding-agent').ToolCallEventResult | undefined>} */ (
   handler('tool_call')({ toolName: 'bash', input: { command: 'true' } }, ctx));
 
@@ -62,7 +74,7 @@ test('!, !! and model shell calls apply fresh rules before execution and keep th
     const sibling = join(home, String(index) + '-sibling');
     mkdirSync(sibling);
     assert.ok(!rules().denyRead.includes(sibling));
-    if (index < 2) assert.ok((await shell(index === 1)).operations?.exec);
+    if (index < 2) assert.equal((await shell(index === 1)).exitCode, 0);
     else assert.equal(await bash(), undefined);
     assert.ok(rules().denyRead.includes(sibling));
     assert.equal(sandboxState.repositories, initial);
@@ -71,7 +83,7 @@ test('!, !! and model shell calls apply fresh rules before execution and keep th
   mkdirSync(extra);
   grants.writePaths.push(extra);
   try {
-    assert.ok((await shell()).operations);
+    assert.equal((await shell()).exitCode, 0);
     assert.ok(rules().allowWrite.includes(extra));
   } finally { grants.writePaths.pop(); }
   assert.equal(await bash(), undefined);
@@ -81,14 +93,27 @@ test('!, !! and model shell calls apply fresh rules before execution and keep th
   try {
     mkdirSync(join(home, 'Another'));
     const failed = await shell(true);
-    assert.equal(failed.operations, undefined);
-    assert.match(failed.result.output, /test refresh failed/);
+    assert.equal(failed.exitCode, 1);
+    assert.match(failed.output, /test refresh failed/);
     assert.equal(sandboxState.ready, false);
     assert.equal(sandboxState.scanSummary, undefined);
     assert.equal((await bash())?.block, true);
   } finally { sandboxState.manager.updateConfig = update; }
   await run('sandbox-enable');
   assert.ok(sandboxState.ready);
+});
+
+test('a pending shell command cannot cross a cancellation or session switch', { skip }, async () => {
+  await start();
+  const op = await prepareShell();
+  await assert.rejects(op.exec('true', cwd, {
+    signal: AbortSignal.abort(new Error('interrupted')), onData() {},
+  }), /interrupted/);
+  await start();
+  let output = '';
+  const result = await op.exec('true', cwd, { onData(chunk) { output += chunk.toString(); } });
+  assert.equal(result.exitCode, 1);
+  assert.match(output, /session changed/);
 });
 
 // Only macOS pins folders before commands. Delay exactly one scan, then
@@ -117,7 +142,7 @@ if (process.platform === 'darwin') test('one fresh scan per command, even when m
     assert.ok(rules().denyWrite.some(path => path.endsWith('/tmp/**/*.key')));
     assert.equal(sandboxState.limitations.length, 0);
     assert.equal(notices.length, 1);
-    assert.match(notices[0], /Secret scan timed out.*Extra .env.*\nWrites blocked in 623 paths.*\/doctor/);
+    assert.match(notices[0], /^Secret scan timed out.*Extra \.env.*\n\nWrites blocked in 623 paths.*\/doctor.*$/);
     assert.doesNotMatch(notices[0], /folder-|private/);
     assert.equal(sandboxState.scanSummary?.examples.length, 3);
     assert.match(sandboxState.scanSummary?.examples[0] ?? '', /\\u\{202e\}private/);
@@ -125,25 +150,22 @@ if (process.platform === 'darwin') test('one fresh scan per command, even when m
     script('/bin/sleep 0.2');
     const before = runtime();
     const abort = new AbortController();
-    ctx.signal = abort.signal;
-    const cancelled = shell();
-    setImmediate(() => abort.abort(new Error('test interrupted')));
-    const result = await cancelled;
-    assert.equal(result.operations, undefined);
-    assert.match(result.result.output, /test interrupted/);
+    const cancelled = assert.rejects(shell(false, abort.signal), /test interrupted/);
+    for (let i = 0; i < 300 && scans() < 2; i++) await delay(10);
+    assert.equal(scans(), 2);
+    abort.abort(new Error('test interrupted'));
+    await cancelled;
     assert.equal(runtime(), before);
-    ctx.signal = undefined;
     const stale = bash();
     grants.readPaths.push(home);
     try { assert.match((await stale)?.reason ?? '', /settings changed/); }
     finally { grants.readPaths.pop(); }
     assert.equal(runtime(), before);
-    assert.ok((await shell(true)).operations);
+    assert.equal((await shell(true)).exitCode, 0);
     assert.equal(scans(), 4);
     assert.ok(!rules().denyRead.some(path => path.endsWith('/tmp/**/.env')));
     assert.equal(sandboxState.scanSummary?.notes.length, 0);
   } finally {
-    ctx.signal = undefined;
     process.env.PATH = prior;
     rmSync(rg, { force: true });
   }

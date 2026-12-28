@@ -39,7 +39,7 @@ writeFileSync(join(repo, 'AGENTS.md'), 'REPO_AGENTS_MD');
 let far = '';
 let requests = 0, lastRequest = '';
 let modelLists = 0;
-let waitForCatalog;
+let waitForCatalog, waitForReply;
 let otherRequests = 0;
 let model = { id: 'fixture' }, truncate = false, promptTokens = 10;
 let alternatives = [];
@@ -61,9 +61,10 @@ const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ data: [{ id: 'vectors', type: 'embeddings' }, { id: 'fixture', type: 'llm' }] }));
   } else if (req.url === '/v1/chat/completions') {
-    req.on('end', () => {
+    req.on('end', async () => {
       requests++;
       lastRequest = body;
+      if (waitForReply) await waitForReply;
       const request = JSON.parse(body);
       if (overflow || request.max_completion_tokens > model.top_provider?.max_completion_tokens) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -524,6 +525,74 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     assert.deepEqual(JSON.parse(lastRequest).messages.filter(m => m.role === 'user').map(m => m.content),
       [[{ type: 'text', text: 'old' }]]);
     send('\x04');
+  });
+
+  // Replay a long draft while the child requests the input channel. Scanning
+  // the growing line for completions used to time out this handoff.
+  const long = 'id 07 '.repeat(10499) + 'finish';
+  for (const draft of [long, '\x1b[200~' + long + '\x1b[201~']) {
+    await run(repo, fresh, async ({ before, waitFor, send, discover }) => {
+      await waitFor(/› /);
+      send(draft + ' remove\x1f\r');
+      discover();
+      await waitFor(/Message queued/);
+      assert.equal(requests, before);
+      writeFileSync(proceed, '');
+      await waitFor(/PION_SMOKE_OK/);
+      assert.equal(requests, before + 1);
+      const users = JSON.parse(lastRequest).messages.filter(m => m.role === 'user');
+      assert.deepEqual(users.map(m => m.content), [[{ type: 'text', text: long }]]);
+      send('\x04');
+    });
+  }
+
+  // Two keys can arrive in one terminal read, before even a resolved
+  // extension hook would resume. Esc must cancel the shell, not the reply.
+  await run(repo, fresh, async ({ before, waitFor, send, discover }) => {
+    writeFileSync(proceed, '');
+    discover();
+    await waitFor(/sandbox (on|limited)/);
+    const reply = Promise.withResolvers();
+    waitForReply = reply.promise;
+    try {
+      send('Keep replying\r');
+      await waitFor(() => requests === before + 1);
+      await waitFor(/\(cancelled\)/, send('!!printf wrong > unexpected\r\x1b[27u'));
+    } finally { waitForReply = undefined; reply.resolve(); }
+    await waitFor(/PION_SMOKE_OK/);
+    await waitFor(/already running/, send('!printf once >> first\r!!printf twice > unexpected\r'));
+    await waitFor(() => existsSync(join(repo, 'first')));
+    send('\x03\x04');
+  });
+  assert.equal(readFileSync(join(repo, 'first'), 'utf8'), 'once');
+  assert.ok(!existsSync(join(repo, 'unexpected')));
+
+  // Starting in HOME puts macOS rechecks on a worker. Hold that worker,
+  // then drive Pi's own busy and Esc handlers before a command can launch.
+  if (process.platform === 'darwin') await run(fixture, fresh, async ({ before, waitFor, send }) => {
+    await waitFor(/sandbox (on|limited)/);
+    async function hold(command) {
+      rmSync(scanning, { force: true });
+      rmSync(proceed);
+      const start = send(command + '\r');
+      await waitFor(() => existsSync(scanning));
+      await waitFor(/printf/, start);
+    }
+    for (const prefix of ['!', '!!']) {
+      await hold(prefix + 'printf cancelled > unexpected');
+      const start = send('\x1b');
+      await waitFor(/\(cancelled\)/, start);
+      writeFileSync(proceed, '');
+      assert.ok(!existsSync(join(fixture, 'unexpected')));
+    }
+    await hold('!printf once >> first');
+    await waitFor(/already running/, send('!!printf twice > unexpected\r'));
+    assert.ok(!existsSync(join(fixture, 'first')));
+    writeFileSync(proceed, '');
+    await waitFor(() => existsSync(join(fixture, 'first')) && readFileSync(join(fixture, 'first'), 'utf8') === 'once');
+    assert.ok(!existsSync(join(fixture, 'unexpected')));
+    send('\x03\x04');
+    assert.equal(requests, before);
   });
 
   // Quiet startup is a default only. Keep explicit choices, help and --verbose.

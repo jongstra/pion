@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
+import { Editor } from '@earendil-works/pi-tui';
 import { editorPreview } from '../lib/pi-input.mjs';
 import { resolveEscapeTimeoutMs } from '../node_modules/@earendil-works/pi-tui/dist/terminal.js';
 
@@ -90,4 +91,17 @@ test('cancellation is independent of paste size and leaves exit keys available',
     send('\x03');
     assert.deepEqual(exits, [130]);
   }
+});
+
+test('long raw input keeps Undo and cancellation without scanning for unavailable completions', t => {
+  const editor = /** @type {{isInTriggerContext: () => boolean}} */ (/** @type {unknown} */ (Editor.prototype));
+  const scans = t.mock.method(editor, 'isInTriggerContext');
+  const { send, exits, escapes, expire } = preview(t, 'id 07 '.repeat(10499) + 'finish');
+  assert.match(send(' remove\x1f\r'), /queued/);
+  send('\x1b');
+  expire(resolveEscapeTimeoutMs() + 1);
+  assert.deepEqual(escapes, [1]);
+  assert.match(send('kept draft\x1f'), /› kept$/);
+  assert.deepEqual(exits, []);
+  assert.equal(scans.mock.callCount(), 0);
 });

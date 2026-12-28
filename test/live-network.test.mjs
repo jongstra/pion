@@ -1,7 +1,7 @@
 // @ts-nocheck -- real extension handlers with a synthetic interactive terminal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { workspaceFixture } from './command-fixture.mjs';
 
 const fixture = await workspaceFixture('live-rules');
@@ -34,8 +34,52 @@ async function launch(mode = 'open', gitAuth = 'ask') {
     }
   };
   await event('session_start', { reason: 'new' });
-  return { ctx, status, run, notices, event, change, start, active: () => active };
+  const doctor = loaded.extensions.find(e => e.commands.has('doctor')).commands.get('doctor');
+  return { ctx, status, run, notices, event, change, start, active: () => active,
+    diagnose: (args = '') => doctor.handler(args, ctx) };
 }
+
+test('a broken live policy blocks shell, tools and network until repaired and explicitly retried', async () => {
+  mkdirSync('.pi', { recursive: true });
+  const policy = '.pi/policy.json';
+  for (const first of ['!', 'tool', 'doctor']) {
+    const { event, run, status, notices, diagnose } = await launch();
+    const repair = /invalid \.pi\/policy\.json.*\/sandbox-enable/;
+    writeFileSync(policy, '{oops');
+    try {
+      if (first === '!') {
+        const { operations } = await event('user_bash');
+        let output = '';
+        const result = await operations.exec('true', cwd, { onData(chunk) { output += chunk; } });
+        assert.equal(result.exitCode, 1);
+        assert.match(output, repair);
+      } else if (first === 'tool') {
+        const blocked = await event('tool_call', { toolName: 'read', input: {} });
+        assert.equal(blocked.block, true);
+        assert.match(blocked.reason, repair);
+      } else await diagnose();
+      assert.equal(sandboxState.ready, false);
+      assert.equal(sandboxState.wildcard, false);
+      assert.match(status.get('sandbox'), /unavailable/);
+      assert.match(status.get('pion-mode'), /Network blocked · Git OFF/);
+      await diagnose();
+      assert.match(notices.at(-1), repair);
+      await diagnose('--json');
+      assert.match(JSON.parse(notices.at(-1)).sandbox, repair);
+      assert.doesNotMatch(notices.at(-1), /oops/);
+    } finally { rmSync(policy); }
+    assert.equal((await event('user_bash')).result.exitCode, 1);
+    await assert.rejects(runSandboxed('true', cwd, { onData() {} }), /blocked/);
+    await diagnose();
+    assert.match(notices.at(-1), /policy is readable again.*\/sandbox-enable/);
+    assert.doesNotMatch(notices.at(-1), /permits (Bubblewrap|sandbox-exec)/);
+    await run('sandbox-enable');
+    assert.equal(sandboxState.ready, true);
+    assert.equal(sandboxState.wildcard, true);
+    assert.equal(status.get('sandbox'), 'sandbox on');
+    assert.match(status.get('pion-mode'), /Network OPEN/);
+  }
+});
 
 test('another terminal closes an open sandbox before a no-op, a Git toggle, a tool or !', async () => {
   for (const action of ['closed', 'git off', 'tool', '!', 'permissions', 'sandbox']) {
@@ -43,7 +87,7 @@ test('another terminal closes an open sandbox before a no-op, a Git toggle, a to
     assert.equal(sandboxState.wildcard, true);
     applyMode(cwd, 'closed');
     if (action === 'tool') assert.equal(await event('tool_call', { toolName: 'read', input: {} }), undefined);
-    else if (action === '!') assert.ok((await event('user_bash')).operations);
+    else if (action === '!') assert.equal((await (await event('user_bash')).operations.exec('true', cwd, { onData() {} })).exitCode, 0);
     else if (action === 'permissions' || action === 'sandbox') assert.match(await run(action), /Network[: ]+closed/);
     else await change(action);
     assert.equal(sandboxState.wildcard, false, action);
