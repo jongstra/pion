@@ -1,6 +1,6 @@
 {
   "name": "pion",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "description": "Pion: a sandboxed, closed-by-default coding agent built on pi",
   "type": "module",
   "keywords": [
@@ -13,7 +13,6 @@
       "./extensions/mode.ts",
       "./extensions/doctor.ts",
       "./extensions/menu-order.ts",
-      "./extensions/completion-chain.ts",
       "./extensions/search.ts",
       "./extensions/web.ts",
       "./extensions/files.ts",

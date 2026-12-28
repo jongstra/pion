@@ -374,14 +374,11 @@ async function dateChecks(settings) {
   model = previous;
 }
 
-// Real Pi screen over pipes. Pause the host's file listing until the editor
-// has acknowledged Enter. No timing threshold and no extra TTY dependency.
+// Real Pi screen over pipes. Pause discovery and the sandbox file listing
+// independently, without a TTY dependency or a startup speed assumption.
 async function startupChecks(settings) {
   json('settings.json', settings);
-  const terminal = join(fixture, 'terminal.mjs');
-  const catalog = Promise.withResolvers();
-  waitForCatalog = catalog.promise;
-  const modes = join(fixture, 'raw-mode');
+  const terminal = join(fixture, 'terminal.mjs'), modes = join(fixture, 'raw-mode');
   writeFileSync(terminal, `import { appendFileSync } from 'node:fs';
     process.stdin.isTTY = process.stdout.isTTY = true;
     process.stdin.setRawMode = enabled => {
@@ -399,73 +396,140 @@ if [ "$2" = --files ] && [ ! -f "$HOME/proceed" ]; then
 fi
 PATH="$ORIGINAL_PATH" exec rg "$@"
 `, { mode: 0o755 });
-  const before = requests;
-  const listsBefore = modelLists;
   const linked = join(fixture, 'linked install');
   symlinkSync(root, linked);
-  const child = spawn('/bin/sh', [join(linked, 'bin/pion'), '--no-session', '--mode', 'text'], {
-    detached: true, cwd: repo, env: { ...process.env, HOME: fixture, PION_DIR: linked, PION_AGENT_DIR: agent,
-      NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color',
-      PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
-  });
-  let screen = '';
-  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => screen += chunk);
-  const finished = once(child, 'close');
-  async function waitFor(test) {
-    const end = Date.now() + 20000;
-    while (child.exitCode === null && Date.now() < end) {
-      if (test()) return;
-      await delay(15);
+
+  async function run(cwd, args, drive) {
+    const before = requests, lists = modelLists;
+    const catalog = Promise.withResolvers();
+    if (cwd === repo) {
+      waitForCatalog = catalog.promise;
+      for (const path of [modes, scanning, proceed]) rmSync(path, { force: true });
     }
-    assert.fail(`Missing ${test}: ${stripVTControlCharacters(screen).slice(-1200)}`);
+    const child = spawn('/bin/sh', [join(linked, 'bin/pion'), ...args], {
+      detached: true, cwd, env: { ...process.env, HOME: fixture, PION_DIR: linked, PION_AGENT_DIR: agent,
+        NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color', PI_TUI_ESC_TIMEOUT: '10',
+        PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
+    });
+    let screen = '';
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => screen += chunk);
+    const finished = once(child, 'close');
+    async function waitFor(pattern, start = 0) {
+      const end = Date.now() + 20000;
+      do {
+        if (pattern.test(screen.slice(start))) return;
+        await delay(15);
+      } while (child.exitCode === null && Date.now() < end);
+      assert.fail(`Missing ${pattern}: ${stripVTControlCharacters(screen).slice(-1200)}`);
+    }
+    const send = text => { const start = screen.length; child.stdin.write(text); return start; };
+    try {
+      await drive({ before, lists, waitFor, send, output: () => screen, discover: catalog.resolve });
+    } finally {
+      catalog.resolve();
+      waitForCatalog = undefined;
+      writeFileSync(proceed, '');
+      // Bound cleanup of the whole fixture group, including Linux's sandbox proxy.
+      const timer = setTimeout(() => {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
+      }, 5000);
+      await finished;
+      clearTimeout(timer);
+    }
+    assert.equal(child.exitCode, 0, 'interactive launcher exits cleanly');
   }
-  try {
-    await waitFor(() => screen.includes('Pion · starting'));
-    child.stdin.write('EARLX\x7fY_\x1b[200~MESS');
-    child.stdin.write('AGE\nline 2\x1b[201~');
-    await waitFor(() => screen.includes('EARLY_MESSAGE'));
-    assert.doesNotMatch(screen, /queued/);
-    child.stdin.write('\r');
-    await waitFor(() => screen.includes('Pion · queued'));
+
+  const fresh = ['--no-session', '--mode', 'text'];
+  await run(repo, fresh, async ({ before, lists, waitFor, send, output, discover }) => {
+    await waitFor(/Pion · starting/);
+    send('EARLX\x7fY_\x1b[200~MESS');
+    send('AGE\nline 2\x1b[201~');
+    await waitFor(/line 2/);
+    await waitFor(/line 4/, send('\nline 3\\\rline 4'));
+    assert.doesNotMatch(output(), /queued/);
+    send('\r');
+    await waitFor(/Pion · queued/);
     assert.equal(requests, before);
     assert.ok(!existsSync(scanning));
-    catalog.resolve();
-    await waitFor(() => existsSync(scanning) && screen.includes('sandbox checking'));
-    assert.equal(screen.split('\x1b[?2004h').length, 3, 'preview and real text-mode editor both enable paste handling');
-    assert.ok(!screen.includes('\x1b[?2004l'), 'a paste spanning the handoff must stay bracketed');
+    discover();
+    await waitFor(/sandbox checking/);
+    assert.equal(output().split('\x1b[?2004h').length, 3, 'preview and full editor both enable paste handling');
+    assert.ok(!output().includes('\x1b[?2004l'), 'a paste spanning the handoff must stay bracketed');
     assert.equal(readFileSync(modes, 'utf8'), 'pi+pi+', 'one owner, no cooked-mode gap');
-    assert.equal(modelLists, listsBefore + 1, 'one fresh list, shared with the provider extension');
-    await waitFor(() => screen.includes('Message queued'));
-    assert.doesNotMatch(screen, /sandbox on|sandbox limited/);
+    assert.equal(modelLists, lists + 1, 'one fresh list, shared with the provider extension');
+    await waitFor(/Message queued/);
+    assert.doesNotMatch(output(), /sandbox on|sandbox limited/);
     assert.equal(requests, before);
     writeFileSync(proceed, '');
-    await waitFor(() => screen.includes('PION_SMOKE_OK'));
-    assert.match(lastRequest, /EARLY_MESSAGE\\nline 2/);
+    await waitFor(/PION_SMOKE_OK/);
+    assert.match(lastRequest, /EARLY_MESSAGE\\nline 2\\nline 3\\nline 4/);
     assert.equal(lastRequest.split('EARLY_MESSAGE').length, 2, 'one copy of the message');
-    // The Tab completion editor must have the normal handlers after init.
-    child.stdin.write('/mode\r');
-    await waitFor(() => screen.includes('Sensitive + strict') && screen.includes('More…'));
+    send('/mode\r');
+    await waitFor(/Sensitive \+ strict/);
+    await waitFor(/More…/);
     assert.equal(requests, before + 1);
-    // EOF on a pipe doesn't quit Pi while Linux's sandbox proxy is running.
-    // Dismiss the menu and quit from the empty editor, just as a user would.
-    const menu = screen.length;
-    child.stdin.write('\x1b');
-    await waitFor(() => screen.length > menu);
-    child.stdin.write('\x04');
-  } finally {
-    catalog.resolve();
-    waitForCatalog = undefined;
-    writeFileSync(proceed, '');
-    // The launcher shares these pipes with Pi. Bound cleanup of the whole
-    // fixture process group so a failed assertion can't strand the test.
-    const timer = setTimeout(() => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
-    }, 5000);
-    await finished;
-    clearTimeout(timer);
-  }
-  assert.equal(child.exitCode, 0, 'interactive launcher exits cleanly');
+    await waitFor(/\x1b/, send('\x1b'));
+    send('\x04');
+  });
   assert.match(readFileSync(modes, 'utf8'), /^pi\+pi\+(pi-)+$/, 'both screens restore the original terminal mode');
+
+  await run(repo, fresh, async ({ before, waitFor, send, output, discover }) => {
+    await waitFor(/Pion · starting/);
+    // Ctrl+C is exactly byte 8192, where the old preview stopped handling keys.
+    send('\x1b[200~' + 'x'.repeat(8178) + '\x1b[201~\r\x03');
+    await waitFor(/Pion · cancelled/);
+    send('withdraw this\r');
+    await waitFor(/Pion · queued/);
+    await waitFor(/Pion · cancelled/, send('\x1b'));
+    // If replay joins that Esc to the next letter, the draft loses its "n".
+    await waitFor(/notebook/, send('notebook'));
+    discover();
+    await waitFor(/sandbox checking/);
+    await waitFor(/notebook/, output().lastIndexOf('\x1b[?2004h'));
+    await waitFor(/Message queued/, send('\r'));
+    await waitFor(/Startup message cancelled/, send('\x03'));
+    await waitFor(/Message queued/, send('also withdraw\r'));
+    await waitFor(/Startup message cancelled/, send('ABCD\x1b[D\x1b[D\x1b'));
+    assert.ok(existsSync(scanning));
+    writeFileSync(proceed, '');
+    await waitFor(/sandbox (on|limited)/);
+    assert.equal(requests, before);
+    send('X\r');
+    await waitFor(/PION_SMOKE_OK/);
+    assert.equal(requests, before + 1);
+    assert.deepEqual(JSON.parse(lastRequest).messages.filter(m => m.role === 'user').map(m => m.content),
+      [[{ type: 'text', text: 'ABXCD' }]]);
+    send('\x04');
+  });
+
+  // Keep the synthetic chat out of the project used by the transcript checks.
+  const picker = join(fixture, 'picker');
+  mkdirSync(picker);
+  assert.equal((await launch(settings, [], picker)).sent, 1);
+  const lists = modelLists, before = requests;
+  await run(picker, ['--resume'], async ({ waitFor, send }) => {
+    await waitFor(/Reply with the smoke marker/);
+    send('\x1b');
+  });
+  assert.equal(modelLists, lists, 'closing the picker skips discovery');
+  assert.equal(requests, before);
+  const available = model, previousReply = respond;
+  model = { id: 'unavailable' };
+  respond = () => 'PION_RESUMED_OK';
+  await run(picker, ['-r'], async ({ waitFor, send }) => {
+    await waitFor(/Reply with the smoke marker/);
+    assert.equal(modelLists, lists, 'no pre-selection snapshot');
+    model = available;
+    send('\r');
+    await waitFor(/sandbox (on|limited)/);
+    assert.equal(modelLists, lists + 1);
+    await waitFor(/PION_RESUMED_OK/, send('AFTER_PICKER\r'));
+    assert.match(lastRequest, /AFTER_PICKER/);
+    send('\x04');
+  });
+  respond = previousReply;
+  assert.equal(modelLists, lists + 1);
+  assert.equal(requests, before + 1);
 }
 
 async function checks() {

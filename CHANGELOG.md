@@ -1,5 +1,16 @@
 # What changed
 
+## 1.0.0-rc.4 (December 2026)
+
+- **Esc** or **Ctrl+C** cancels a queued startup message, even after a
+  large paste. Your next draft stays in the editor.
+- A separate **Esc** no longer eats the next letter. The cursor stays
+  where you left it when the full editor takes over.
+- **Ctrl+J** and backslash followed by **Enter** add a line without
+  showing a misleading **queued** label.
+- `pion --resume` fetches the model list after you choose a chat.
+  Closing the picker skips that request.
+
 ## 1.0.0-rc.3 (December 2026)
 
 - Start typing at **Pion · starting** in a new chat. The full editor picks

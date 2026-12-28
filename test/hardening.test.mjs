@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readPolicy, writeJson } from '../lib/settings.mjs';
 import { domainMatches, fetchText, searchResults } from '../lib/web.mjs';
+import { bindStartupEditor } from '../lib/startup-editor.mjs';
 const root = join(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'pion-hardening-'));
 const PI_PKG = join(root, 'node_modules/@earendil-works/pi-coding-agent');
@@ -199,22 +200,34 @@ test('early Enter queues one message for Pi after init and leaves commands as dr
   handleStartupSubmit.call(ui, 'plain pi');
   assert.equal(draft, 'plain pi');
   assert.deepEqual(ui.pendingUserInputs, []);
-  interactive.pionLauncher = ['pion'];
-  try {
-    for (const command of [' /mode', '!pwd', '!!pwd']) {
-      handleStartupSubmit.call(ui, command);
-      assert.equal(draft, command);
-      assert.match(status, /Draft kept/);
-      assert.deepEqual(ui.pendingUserInputs, []);
-    }
-    handleStartupSubmit.call(ui, ' hello ');
+  const history = [];
+  ui.editor.handleInput = () => { draft = ''; };
+  ui.editor.addToHistory = text => history.push(text);
+  ui.pionInput = bindStartupEditor(ui.editor, { matches: key => ['\x03', '\x1b'].includes(key) }, ui.showStatus);
+  for (const command of [' /mode', '!pwd', '!!pwd', '  ']) {
+    ui.editor.onSubmit(command);
+    assert.equal(draft, command);
+    assert.match(status, /Draft kept/);
+    assert.equal(ui.pionInput.queued, false);
+  }
+  for (const cancel of ['\x03', '\x1b']) {
+    ui.editor.onSubmit('withdraw me');
     assert.match(status, /queued/);
-    handleStartupSubmit.call(ui, 'second');
+    ui.editor.onSubmit('second');
+    ui.editor.handleInput(cancel);
+    assert.match(status, /cancelled/);
     assert.equal(draft, 'second');
-    assert.deepEqual(ui.pendingUserInputs, ['hello']);
-    assert.equal(await getUserInput.call(ui), 'hello');
+    assert.equal(ui.pionInput.take(), undefined);
     assert.deepEqual(ui.pendingUserInputs, []);
-  } finally { delete interactive.pionLauncher; }
+    assert.deepEqual(history, []);
+  }
+  ui.editor.onSubmit(' hello ');
+  ui.pendingUserInputs.push('next');
+  assert.equal(await getUserInput.call(ui), 'hello');
+  assert.deepEqual(history, ['hello']);
+  assert.equal(await getUserInput.call(ui), 'next');
+  ui.editor.handleInput('\x03');
+  assert.equal(draft, '', 'Pi handles Ctrl+C after startup');
 });
 
 test('interactive quit resumes the exact saved chat through Pion only', () => {

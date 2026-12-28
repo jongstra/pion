@@ -49,7 +49,7 @@ test('no Pion source names a sampling parameter', () => {
 
 test('private pi imports stay inside the compatibility modules', () => {
   assert.deepEqual(using(/(?:node_modules\/@earendil-works\/|@earendil-works\/pi-[\w-]+\/dist\/)/),
-    ['lib/extension-check.mjs', 'lib/pi-credentials.mjs', 'lib/pi-models.mjs', 'lib/pi-session.mjs', 'lib/pi-tools.mjs']);
+    ['lib/extension-check.mjs', 'lib/pi-credentials.mjs', 'lib/pi-input.mjs', 'lib/pi-models.mjs', 'lib/pi-session.mjs', 'lib/pi-tools.mjs']);
 });
 
 test('the public pi exports patch the same classes the modular CLI runs', async () => {
@@ -136,10 +136,10 @@ test('the security extensions are all loaded, the mode before the sandbox and th
   assert.equal(order.at(-1), './extensions/sandbox.ts');
 });
 
-// pi keeps one editor component: a second extension that sets one silently
-// replaces the first.
-test('only the completion chain replaces the editor', () => {
-  assert.deepEqual(using(/\.setEditorComponent\b/), ['extensions/completion-chain.ts']);
+// Replacing a live editor during startup loses cursor, paste and undo state.
+test('no extension replaces the live editor', () => {
+  assert.deepEqual(using(/\.setEditorComponent\b/), []);
+  assert.deepEqual(using(/\.tryTriggerAutocomplete\b/), ['lib/startup-editor.mjs']);
 });
 
 // A new check on a file tool call is a step in authorizeFile, never a second

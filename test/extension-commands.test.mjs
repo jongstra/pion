@@ -9,20 +9,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { piImport, cwd, agentDir, CombinedAutocompleteProvider, Editor, result, ext, tick, tui, themeStub, sessionStart } from "./extension-fixture.mjs";
+import { bindStartupEditor } from "../lib/startup-editor.mjs";
 
-// Captured once: the extension registers its editor factory a single time
-// per module load (session_start re-fires on session switches).
-let chainFactory;
-
-await sessionStart(ext("completion-chain.ts"), {
-  setEditorComponent: (f) => (chainFactory = f),
-  notify: () => {},
-});
+const { CustomEditor } = await piImport("dist/modes/interactive/components/custom-editor.js");
+function commandEditor() {
+  const keys = { matches: () => false };
+  const editor = new CustomEditor(tui, themeStub, keys);
+  bindStartupEditor(editor, keys, () => {});
+  return editor;
+}
 
 test("completion-chain: Tab chains command → subcommand → argument", async () => {
-  const factory = chainFactory;
-  assert.equal(typeof factory, "function", "editor factory must register (pin bump broke it?)");
-
   const commands = [
     { name: "choose", getArgumentCompletions: (prefix) => {
       if (!prefix) return [{ label: "color", value: "color " }];
@@ -31,7 +28,7 @@ test("completion-chain: Tab chains command → subcommand → argument", async (
     } },
     { name: "mode", ...ext("mode.ts").commands.get("mode") },
   ];
-  const editor = factory(tui, themeStub, { matches: () => false });
+  const editor = commandEditor();
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, cwd));
   assert.ok(editor instanceof Editor, "chain editor extends pi's editor");
 
@@ -55,7 +52,7 @@ test("completion-chain: Tab chains command → subcommand → argument", async (
 });
 
 test("completion-chain: /mode Tab shows four choices and typing still finds every shortcut", async () => {
-  const editor = chainFactory(tui, themeStub, { matches: () => false });
+  const editor = commandEditor();
   editor.setAutocompleteProvider(
     new CombinedAutocompleteProvider([{ name: "mode", ...ext("mode.ts").commands.get("mode") }], cwd),
   );

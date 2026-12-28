@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.3` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.4` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -253,11 +253,11 @@ Set `PION_AUTOSTART_LMS=0` to disable this. Run `pion setup` to connect.
 
 ## Steering a running task
 
-In a new `pion` chat, start typing at **Pion · starting**. The full editor
-picks up your draft. **Enter** queues one message until the sandbox is ready.
-Slash commands, `!` commands and a second message stay in the editor.
-Press **Enter** again after startup to send them. With `--resume`, choose
-a chat first.
+In a new `pion` chat, start typing at **Pion · starting**. **Enter** queues
+one message until the sandbox is ready. **Esc** or **Ctrl+C** cancels that
+message and keeps your next draft. **Ctrl+J** or a backslash followed by
+**Enter** adds a line. Slash commands, `!` commands and a second message
+stay in the editor until you press **Enter** again after startup.
 
 | Shortcut | Action |
 |---|---|
@@ -284,8 +284,9 @@ to 50,000 UTF-16 code units and reports truncation to the model.
 ### Resuming long chats
 
 `pion -c` continues the latest chat recorded for the current project.
-`pion --resume` opens a picker. You can still select another project’s
-chat explicitly. Inside Pion, `/new`, `/resume`, `/fork` and `/clone`
+`pion --resume` opens a picker. Pion fetches the model list only after you
+choose a chat. You can select another project’s chat explicitly.
+Inside Pion, `/new`, `/resume`, `/fork` and `/clone`
 clear temporary grants.
 
 The exit hint uses `--session` with the saved file. For cache reuse, keep the same

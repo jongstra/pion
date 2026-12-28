@@ -153,8 +153,9 @@ check the behavior. Look for duplicate implementations before changing a test.
   [Summaries](../extensions/tool-status.ts) use `details.pion` with a text
   fallback. Refresh rows when budgeting removes an already drawn image.
 - **The host owns slash commands.** Only human input can invoke them.
-  `completion-chain.ts` alone sets the editor. Argument completion runs on
-  each keystroke. Avoid subprocesses, network and slow disk work there.
+  [Tab completion](../lib/startup-editor.mjs) uses the existing editor so
+  the cursor and undo history survive startup. Keep argument completion
+  free of subprocesses, network and slow disk work.
 - **Worker calls stay in-session.** Use `ctx.modelRegistry` and
   `ctx.executeTool` for active, allowed tools. The [batch](../extensions/subagent.ts)
   owns retries, slots and a serial tool queue. [Workers](../extensions/subagent-worker.ts)
@@ -396,11 +397,14 @@ commands settle. Run Linux checks as an ordinary user. See
   wraps the same instances. Refuse other entries. Only overlap local client
   imports with the sandbox probe. Authorization still precedes use.
 - For a [fresh chat](../lib/startup-input.mjs), Pi owns raw mode from
-  the start. The launcher previews typing and returns the original bytes
-  once to Pi's editor. Never transfer input to a picker or a restart.
-  Keep commands in the editor and queue at most one ordinary message.
+  the start. The [preview](../lib/pi-input.mjs) uses Pi's submit rules.
+  Replay input once, encoding a standalone Esc explicitly so it can't
+  combine with the next letter. Never replay into a picker or a restart.
+  Keep commands as drafts. Queue one cancellable message until Pi asks
+  for input after initialization.
 - A fresh [model list](../lib/model-discovery.mjs) can overlap Pi imports
-  after policy validation. Defer proxy settings and key commands to Pi.
+  after policy validation. Wait for selection on `--resume`.
+  Defer proxy settings and key commands to Pi.
   Discard the result if the profile, endpoints or credentials change.
 - Filter `--only-provider` before startup, credentials and discovery.
   Intersect saved approvals with the provider and exact model on every
