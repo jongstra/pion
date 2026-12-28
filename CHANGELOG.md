@@ -11,6 +11,8 @@
 - Pion explains whole-home access and groups paths it cannot inspect.
   Check `/doctor` for examples and extra restrictions after a macOS timeout.
 - Print and JSON sessions warn on stderr when some paths remain exposed.
+- The sandbox now uses `node-forge` 1.5.0, which includes the fix for
+  [GHSA-4f24-j528-49r3](https://github.com/advisories/GHSA-4f24-j528-49r3).
 
 ## 1.0.0-rc.4 (December 2026)
 
