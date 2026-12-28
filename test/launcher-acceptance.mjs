@@ -416,8 +416,9 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     const finished = once(child, 'close');
     async function waitFor(pattern, start = 0) {
       const end = Date.now() + 20000;
+      const ready = typeof pattern === 'function' ? pattern : () => pattern.test(screen.slice(start));
       do {
-        if (pattern.test(screen.slice(start))) return;
+        if (ready()) return;
         await delay(15);
       } while (child.exitCode === null && Date.now() < end);
       assert.fail(`Missing ${pattern}: ${stripVTControlCharacters(screen).slice(-1200)}`);
@@ -453,6 +454,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     assert.ok(!existsSync(scanning));
     discover();
     await waitFor(/sandbox checking/);
+    await waitFor(() => existsSync(scanning));
     assert.equal(output().split('\x1b[?2004h').length, 3, 'preview and full editor both enable paste handling');
     assert.ok(!output().includes('\x1b[?2004l'), 'a paste spanning the handoff must stay bracketed');
     assert.equal(readFileSync(modes, 'utf8'), 'pi+pi+', 'one owner, no cooked-mode gap');
@@ -485,12 +487,14 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     await waitFor(/notebook/, send('notebook'));
     discover();
     await waitFor(/sandbox checking/);
+    // The status appears before the worker starts rg, especially on hosted macOS.
+    await waitFor(() => existsSync(scanning));
     await waitFor(/notebook/, output().lastIndexOf('\x1b[?2004h'));
     await waitFor(/Message queued/, send('\r'));
     await waitFor(/Startup message cancelled/, send('\x03'));
     await waitFor(/Message queued/, send('also withdraw\r'));
     await waitFor(/Startup message cancelled/, send('ABCD\x1b[D\x1b[D\x1b'));
-    assert.ok(existsSync(scanning));
+    assert.doesNotMatch(output(), /sandbox on|sandbox limited/);
     writeFileSync(proceed, '');
     await waitFor(/sandbox (on|limited)/);
     assert.equal(requests, before);
