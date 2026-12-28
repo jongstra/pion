@@ -188,6 +188,11 @@ test('Linux wildcard deny expansion is capped and says so; a missing ripgrep is 
     /** @type {string[]} */ const missing = [];
     assert.deepEqual(expandWriteDenies([join(root, '**/*.pem')], { rg: join(root, 'no-such-rg'), onNotice: m => missing.push(m) }), []);
     assert.match(missing.join('\n'), /could not search/);
+    const partial = join(root, 'partial');
+    writeFileSync(partial, '#!/bin/sh\nprintf "a.pem\\0"\nexit 2\n', { mode: 0o700 });
+    /** @type {(boolean | undefined)[]} */ const exposed = [];
+    assert.deepEqual(expandWriteDenies([join(root, '**/*.pem')], { rg: partial, onNotice: (_, open) => exposed.push(open) }), [join(root, 'a.pem')]);
+    assert.deepEqual(exposed, [true], 'an incomplete Linux scan is a real limitation, even without stderr');
     assert.deepEqual(expandWriteDenies(['/*.pem']), [], 'a pattern rooted at / is too broad to expand');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -531,6 +536,9 @@ test('interactive startup yields to the editor and installs a complete, fresh sc
   mkdirSync(join(root, 'next/.git'), { recursive: true });
   const refresh = scanSandbox(config, grants, root, initial.repositories);
   assert.deepEqual(refresh.repositories.found, [join(root, 'app')]);
+  const rechecked = await scanWhileTyping(config, grants, root, initial.repositories);
+  assert.deepEqual(rechecked.repositories, initial.repositories, 'a command keeps the repository list from session start');
+  assert.deepEqual(rechecked.runtime, buildRuntimeConfig(config, grants, root, { platform, repositories: initial.repositories }));
   const next = await scanWhileTyping(config, grants, root);
   assert.deepEqual(next.repositories.found, [join(root, 'app'), join(root, 'next')]);
   await assert.rejects(scanWhileTyping(config, grants, /** @type {any} */ (null)), { name: 'TypeError' });
@@ -575,11 +583,14 @@ test('macOS holds folders with closed files in place, and closes more when it ca
     for (let i = 0; i < 301; i++) { mkdirSync(join(root, `many/m${i}`), { recursive: true }); writeFileSync(join(root, `many/m${i}/.env`), 'x'); }
     assert.equal(foldersWithSecrets(rules).complete, false);
     /** @type {string[]} */ const notices = [];
-    const full = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin', onNotice: m => notices.push(m) }).filesystem;
+    const full = buildRuntimeConfig(effectivePolicy(root), none, root, { platform: 'darwin', onNotice(message, open, detail) {
+      if (detail && 'fallback' in detail) { assert.equal(open, false); notices.push(message); }
+    } }).filesystem;
     for (const list of [full.denyRead, full.denyWrite]) {
       for (const name of ['**/.env', '**/.env.*']) assert.ok(list.some(path => /^\/(?:private\/)?tmp\//.test(path) && path.endsWith('/tmp/' + name)), name);
     }
-    assert.equal(notices.filter(notice => /cannot hold every folder/.test(notice)).length, 1);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /Secret scan incomplete.*Extra .env and key file restrictions/);
     // Key files are closed for writing only, so elsewhere too.
     assert.ok(full.denyWrite.some(path => path.endsWith('/tmp/**/*.key')) && !full.denyRead.some(path => path.endsWith('/tmp/**/*.key')));
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -1066,7 +1077,8 @@ test('the rules take the home folder and the held folders from the look they are
       assert.deepEqual(buildRuntimeConfig(config, none, root, { platform, observed }), buildRuntimeConfig(config, none, root, { platform }), platform);
       // What the look says is what the rules say, and its messages are passed on.
       /** @type {string[]} */ const notices = [];
-      const marked = { ...observed, home: { ...observed.home, rules: ['/marked/home'] }, held: { ...observed.held, folders: ['/marked/held'] }, notices: ['seen at the look', 'left open'], staysOpen: ['left open'] };
+      /** @type {typeof observed} */
+      const marked = { ...observed, home: { ...observed.home, rules: ['/marked/home'] }, held: { ...observed.held, folders: ['/marked/held'] }, notices: [['seen at the look'], ['left open', true]] };
       const { denyRead, denyWrite } = buildRuntimeConfig(config, none, root, { platform, observed: marked, onNotice: (message, staysOpen) => notices.push(`${message}: ${Boolean(staysOpen)}`) }).filesystem;
       assert.ok(denyRead.includes('/marked/home'), platform);
       assert.equal(denyWrite.includes('/marked/held/.pion-pin'), platform === 'darwin', platform);

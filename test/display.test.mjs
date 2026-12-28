@@ -40,8 +40,8 @@ test('of many messages a few are shown: what stays open first, and the last line
   const some = fewNotices([...closed, ...open], new Set(open), 8);
   assert.deepEqual(some.slice(0, 3), ['open a', 'open b', 'closed 0']);
   assert.equal(some.length, 9);
-  assert.equal(some.at(-1), 'Pion: 4 more messages like these. Every folder they are about is closed to commands.');
+  assert.equal(some.at(-1), 'Pion omitted 4 more sandbox notices.');
   // More that stay open than fit: the last line does not say that all is closed.
   const many = Array.from({ length: 10 }, (_, at) => `open ${at}`);
-  assert.equal(fewNotices([...closed, ...many], new Set(many), 8).at(-1), 'Pion: 12 more messages like these. 2 of them say that something is not closed to commands.');
+  assert.equal(fewNotices([...closed, ...many], new Set(many), 8).at(-1), 'Pion omitted 12 more sandbox notices. 2 concern paths that may still be exposed.');
 });

@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.4` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.5` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -253,11 +253,21 @@ Set `PION_AUTOSTART_LMS=0` to disable this. Run `pion setup` to connect.
 
 ## Steering a running task
 
-In a new `pion` chat, start typing at **Pion · starting**. **Enter** queues
+In a new `pion` chat, start typing at **›**. **Enter** queues
 one message until the sandbox is ready. **Esc** or **Ctrl+C** cancels that
 message and keeps your next draft. **Ctrl+J** or a backslash followed by
 **Enter** adds a line. Slash commands, `!` commands and a second message
 stay in the editor until you press **Enter** again after startup.
+
+Press **Ctrl+O** for full help. In `/settings`, **Quiet startup** defaults
+to **header**. Choose **true** to hide it or **false** for the full startup
+details. Use `pion --verbose` for details on just one launch.
+
+Installed interactive sessions can reuse Node bytecode under
+`~/.pion/dist/.compile-cache`. The first launch builds it, using about
+4–5 MiB per Node version on macOS. Upgrading or uninstalling removes it.
+Use `NODE_DISABLE_COMPILE_CACHE=1 pion` to skip it.
+This cache is independent of model and conversation caches.
 
 | Shortcut | Action |
 |---|---|
@@ -388,9 +398,15 @@ compare a named file. Diffs allow 128 KiB and 2,000 lines per side.
 
 **Sandbox on** means a wrapped startup command passed within ten seconds.
 **Sandbox limited** means some paths remain exposed to commands. Read
-`/doctor` for details. A failed startup or refresh blocks tools and model
+`/doctor` for details. Print and JSON runs warn on stderr without naming
+private paths. A failed startup or refresh blocks tools and model
 requests. Fix the issue and run `/sandbox-enable` to retry.
 **Waiting for model** appears after five seconds of silence and sends no extra requests.
+
+**Writes blocked** means Pion could not inspect some paths and blocked
+changes there. `/doctor` shows a count and up to three examples. You can
+leave unrelated system folders alone. On macOS, a timed-out secret scan
+adds restrictions in other writable folders, including temporary folders.
 
 ## Troubleshooting
 
@@ -695,10 +711,12 @@ can turn protection back on.
 
 **Limits**
 
-- Starting in or granting your whole home or a parent exposes home content
-  except denied paths. A home of `/` has no protection. A link is judged
-  at its target.
-- Pion lists home before each command. New entries are covered on the next
+- Starting in `~` or a parent allows commands to change most home files.
+  Restart in your project folder to narrow access. For chat, an empty
+  working folder is enough. A grant covering home also applies to future
+  entries. Explicit denials still apply. A home of `/` has no content
+  protection. Pion checks links at their targets.
+- Pion checks home before each command, including `!` and `!!`. New entries are covered on the next
   scan. If it cannot list home, commands stop. It warns about unreadable
   ancestors, names it cannot protect (literal `*`, macOS control characters
   or Linux invalid text) and limits of 2,000 entries on Linux or 20,000

@@ -196,12 +196,15 @@ check the behavior. Look for duplicate implementations before changing a test.
 | Authorization | `authorizeFile` and `commandHostNeeds` return testable verdicts. Extensions prompt only when allowed. |
 | Refusals | `grant` returns a structured `Refusal`. Remember only `byUser` for hosts and reads. Skip ineligible paths to offer the next one. Cache refusals always suppress repeats. |
 | Profiles | `materializeProfile` reads once with `readJsonChecked` and writes changes only. Warn on rebuild. Never silently replace malformed JSON while saving a grant. |
-| Notices | `fewNotices` prioritizes incomplete protection. Mark exposures with `onNotice(message, true)` and summarize omissions accurately within eight messages. |
+| Notices | `fewNotices` prioritizes exposures marked with `onNotice(message, true)`. Use `blockedWrite` for paths denied as a precaution. Keep print and JSON warnings on stderr and omit private names. |
 
 `observe` supplies one filesystem observation to `buildRuntimeConfig` and
 `sameLook`. Re-resolve links on refresh. Compare home and, before macOS
 commands, protected ancestors. Pass dangling links explicitly. Avoid
-caching observations across sessions or repeating scans in one evaluation.
+reusing observations between commands or repeating scans in one evaluation.
+Keep `!`, `!!` and model calls on the same check. A slow macOS recheck may
+use a worker with the original session repositories. Discard its result on
+cancellation or changes to the session, policy or grants.
 
 [Sandbox policy](../lib/sandbox-policy.mjs) composes Git, secret and home
 rules. Keep those builders independent. Leave `writeRoots` here so
@@ -397,11 +400,15 @@ commands settle. Run Linux checks as an ordinary user. See
   wraps the same instances. Refuse other entries. Only overlap local client
   imports with the sandbox probe. Authorization still precedes use.
 - For a [fresh chat](../lib/startup-input.mjs), Pi owns raw mode from
-  the start. The [preview](../lib/pi-input.mjs) uses Pi's submit rules.
+  the start. The [preview](../lib/pi-input.mjs) uses Pi's key parser, undo
+  groups and submit rules. Keep the first prompt independent of progress text.
   Replay input once, encoding a standalone Esc explicitly so it can't
   combine with the next letter. Never replay into a picker or a restart.
   Keep commands as drafts. Queue one cancellable message until Pi asks
   for input after initialization.
+- Scope the optional Node bytecode cache to a private, marked install.
+  Respect Node's own cache settings. Preserve the package root write deny,
+  measure cold and warm starts separately and discard the cache on upgrade.
 - A fresh [model list](../lib/model-discovery.mjs) can overlap Pi imports
   after policy validation. Wait for selection on `--resume`.
   Defer proxy settings and key commands to Pi.

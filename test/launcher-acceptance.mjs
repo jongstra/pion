@@ -96,12 +96,12 @@ const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(va
 json('models.json', { providers: { audit: { baseUrl } } });
 json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
 /** Run the real launcher once; returns exit code, combined output and new model requests. */
-async function launch(settings, extraArgs = ['--no-session'], cwd = repo) {
+async function launch(settings, extraArgs = ['--no-session'], cwd = repo, home = fixture) {
   json('settings.json', settings);
   const before = requests;
   const args = extraArgs.includes('--list-models') ? extraArgs : ['-p', ...extraArgs, 'Reply with the smoke marker'];
   const child = spawn('/bin/sh', [join(root, 'bin/pion'), ...args], {
-    cwd, env: { ...process.env, HOME: fixture, PION_DIR: root, PION_AGENT_DIR: agent,
+    cwd, env: { ...process.env, HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
@@ -399,7 +399,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   const linked = join(fixture, 'linked install');
   symlinkSync(root, linked);
 
-  async function run(cwd, args, drive) {
+  async function run(cwd, args, drive, home = fixture) {
     const before = requests, lists = modelLists;
     const catalog = Promise.withResolvers();
     if (cwd === repo) {
@@ -407,7 +407,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
       for (const path of [modes, scanning, proceed]) rmSync(path, { force: true });
     }
     const child = spawn('/bin/sh', [join(linked, 'bin/pion'), ...args], {
-      detached: true, cwd, env: { ...process.env, HOME: fixture, PION_DIR: linked, PION_AGENT_DIR: agent,
+      detached: true, cwd, env: { ...process.env, HOME: home, PION_DIR: linked, PION_AGENT_DIR: agent,
         NODE_OPTIONS: '--import=' + pathToFileURL(terminal), TERM: 'xterm-256color', PI_TUI_ESC_TIMEOUT: '10',
         PATH: bin + ':' + process.env.PATH, ORIGINAL_PATH: process.env.PATH, PI_OFFLINE: '1', PION_AUTOSTART_LMS: '0' },
     });
@@ -442,7 +442,8 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
 
   const fresh = ['--no-session', '--mode', 'text'];
   await run(repo, fresh, async ({ before, lists, waitFor, send, output, discover }) => {
-    await waitFor(/Pion · starting/);
+    await waitFor(/› /);
+    assert.doesNotMatch(output(), /Pion · starting|Loading…/);
     send('EARLX\x7fY_\x1b[200~MESS');
     send('AGE\nline 2\x1b[201~');
     await waitFor(/line 2/);
@@ -460,6 +461,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     assert.equal(readFileSync(modes, 'utf8'), 'pi+pi+', 'one owner, no cooked-mode gap');
     assert.equal(modelLists, lists + 1, 'one fresh list, shared with the provider extension');
     await waitFor(/Message queued/);
+    assert.match(stripVTControlCharacters(output()), /π Pion.*commands.*more/);
     assert.doesNotMatch(output(), /sandbox on|sandbox limited/);
     assert.equal(requests, before);
     writeFileSync(proceed, '');
@@ -476,7 +478,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   assert.match(readFileSync(modes, 'utf8'), /^pi\+pi\+(pi-)+$/, 'both screens restore the original terminal mode');
 
   await run(repo, fresh, async ({ before, waitFor, send, output, discover }) => {
-    await waitFor(/Pion · starting/);
+    await waitFor(/› /);
     // Ctrl+C is exactly byte 8192, where the old preview stopped handling keys.
     send('\x1b[200~' + 'x'.repeat(8178) + '\x1b[201~\r\x03');
     await waitFor(/Pion · cancelled/);
@@ -505,6 +507,64 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
       [[{ type: 'text', text: 'ABXCD' }]]);
     send('\x04');
   });
+
+  await run(repo, fresh, async ({ before, waitFor, send, output, discover }) => {
+    await waitFor(/› /);
+    await waitFor(/old draft/, send('old draft'));
+    await waitFor(/Loading…/);
+    await waitFor(/› old\x1b/, send('\x1f'));
+    await waitFor(/Pion · queued/, send('\r'));
+    assert.equal(requests, before);
+    discover();
+    await waitFor(/Message queued/);
+    assert.doesNotMatch(output(), /Model scope:|\[Extensions\]|Pion · starting/);
+    writeFileSync(proceed, '');
+    await waitFor(/PION_SMOKE_OK/);
+    assert.equal(requests, before + 1);
+    assert.deepEqual(JSON.parse(lastRequest).messages.filter(m => m.role === 'user').map(m => m.content),
+      [[{ type: 'text', text: 'old' }]]);
+    send('\x04');
+  });
+
+  // Quiet startup is a default only. Keep explicit choices, help and --verbose.
+  for (const [quietStartup, verbose] of [[false], ['header'], [true], [true, true]]) {
+    json('settings.json', { ...settings, quietStartup });
+    await run(repo, verbose ? [...fresh, '--verbose'] : fresh, async ({ waitFor, send, output, discover }) => {
+      writeFileSync(proceed, '');
+      discover();
+      await waitFor(/sandbox (on|limited)/);
+      const screen = stripVTControlCharacters(output());
+      assert.equal(screen.includes('[Extensions]'), !!verbose || quietStartup === false, screen.slice(-800));
+      assert.equal(screen.includes('π Pion'), quietStartup === 'header');
+      if (quietStartup === 'header') {
+        await waitFor(/to expand tools/, send('\x0f'));
+        await waitFor(/π Pion/, send('\x0f'));
+      }
+      send('\x04');
+    });
+  }
+  // Same real limitation in all three modes. A private filename must never
+  // enter machine output, and a quiet header must never hide the warning.
+  const limited = mkdtempSync(join(tempOutsideWriteFolders(), 'pion-limit-'));
+  try {
+    mkdirSync(join(limited, 'PRIVATE*HOME'));
+    for (const args of [['--no-session'], ['--no-session', '--mode', 'json']]) {
+      const result = await launch(settings, args, repo, limited);
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.stderr.split('Warning: Pion sandbox limited').length, 2, result.stderr);
+      assert.doesNotMatch(result.stdout, /Warning: Pion sandbox/);
+      assert.doesNotMatch(result.output, /PRIVATE/);
+      if (args.includes('json')) for (const line of result.stdout.trim().split('\n')) JSON.parse(line);
+      else assert.match(result.stdout, /PION_SMOKE_OK/);
+    }
+    writeFileSync(join(limited, 'proceed'), '');
+    await run(repo, fresh, async ({ waitFor, send, discover }) => {
+      discover();
+      await waitFor(/sandbox limited/);
+      await waitFor(/PRIVATE\*HOME/);
+      send('\x04');
+    }, limited);
+  } finally { rmSync(limited, { recursive: true, force: true }); }
 
   // Keep the synthetic chat out of the project used by the transcript checks.
   const picker = join(fixture, 'picker');

@@ -14,7 +14,7 @@ import { scanSandbox, scanWhileTyping } from '../lib/sandbox-scan.mjs';
 import { blockedHomeReads, mayHaveBlockedRead, pathsInCommand, protectedTarget } from '../lib/home-content.mjs';
 import { commandHostNeeds, promptPermission, promptLocalPorts, policyDenial, LOCAL_ADDRESS_REASON, BLOCKED_ADDRESS, CACHE_FOLDER_REASON, RUNNING_COMMAND_REASON, HOME_CONTENT_REASON, HOME_CONTENT_OUTPUT_REASON } from '../lib/permissions.mjs';
 import { addressClass, canonicalHost, ipLiteral } from '../lib/address.mjs';
-import { cannotBeShown, fewNotices, isHostSyntax, shown, visible } from '../lib/display.mjs';
+import { cannotBeShown, fewNotices, isHostSyntax, shown, textPrefix, visible } from '../lib/display.mjs';
 import { writeDenies } from '../lib/authorize.mjs';
 import { blockedCacheWrite, prepareCacheFolder } from '../lib/cache-offer.mjs';
 import { audit } from '../lib/audit.mjs';
@@ -26,7 +26,7 @@ import { statSync } from 'node:fs';
 
 /** Messages shown at one refresh. */
 const MAX_NOTICES = 8;
-const noticeLine = (message: string) => visible(message.replaceAll('\n', '\\n'));
+const noticeLine = (message: string) => textPrefix(visible(message.replaceAll('\n', '\\n')), 340);
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 /** What a tool printed, as text. */
 const outputOf = (event: ToolResultEvent) => event.content.map(part => part.type === 'text' ? part.text : '').join('\n');
@@ -39,7 +39,9 @@ export default function (pi: ExtensionAPI) {
   // Cache folders and hosts the user declined: asked once per session, not per command.
   const refusedCaches = new Set<string>();
   // What the running rules were made from: a later look is compared with it.
-  let observed: ReturnType<typeof scanSandbox>['observed'] | undefined;
+  type Scan = ReturnType<typeof scanSandbox>;
+  let observed: Scan['observed'] | undefined;
+  let slowTree = false;
   const noticed = new Set<string>();
   let nested = nestedRepositoryWatch(process.platform);
   let watched: string[] = [], named = new Set<string>();
@@ -48,13 +50,17 @@ export default function (pi: ExtensionAPI) {
   // The session a running command belongs to: where a question about it goes.
   let live: ExtensionContext | undefined;
   type Policy = ReturnType<typeof effectivePolicy>;
-  let applied: { network: string, gitAuth: Policy['gitAuth'] } | undefined;
+  let applied: { network: string, files: string, gitAuth: Policy['gitAuth'] } | undefined;
   let chat = 0;
   const networkKey = (config: Policy) => JSON.stringify([
     config.mode, config.network, allowances.domains, allowances.localPorts,
   ]);
+  const fileKey = (config: Policy) => JSON.stringify([
+    config.filesystem, config.protectHome, config.homeToolFolders, config.readGrants, config.strictSecrets,
+    allowances.readPaths, allowances.writePaths,
+  ]);
   function needsRefresh(config: Policy, ctx: ExtensionContext) {
-    if (networkKey(config) !== applied?.network) return true;
+    if (networkKey(config) !== applied?.network || fileKey(config) !== applied.files) return true;
     // Git authentication uses the private transport. A Git-only toggle
     // must revoke the approval without cancelling a pending file edit.
     if (config.gitAuth !== applied.gitAuth) {
@@ -67,39 +73,51 @@ export default function (pi: ExtensionAPI) {
   const unavailable = (ctx: ExtensionContext, error: unknown) => {
     sandboxState.ready = sandboxState.wildcard = false;
     sandboxState.limitations = [];
+    sandboxState.scanSummary = undefined;
     sandboxState.failure = error instanceof Error ? error.message : String(error);
     sandboxState.syncAccess?.(ctx);
     ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
   };
-  const refresh = async (ctx: ExtensionContext, startup = false) => {
+  const refresh = async (ctx: ExtensionContext, startup = false, current?: { config: Policy, look?: Scan['observed'], scan?: Scan }) => {
     const recovering = !sandboxState.ready && !!applied;
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
       const started = performance.now();
-      const config = effectivePolicy(ctx.cwd);
-      const next = networkKey(config);
+      const config = current?.config ?? effectivePolicy(ctx.cwd);
+      const next = { network: networkKey(config), files: fileKey(config), gitAuth: config.gitAuth };
       rememberNetwork(ctx.cwd, config);
-      const scan = startup && ctx.hasUI
+      const scan = current?.scan ?? (startup && ctx.hasUI
         ? await scanWhileTyping(config, allowances, ctx.cwd)
-        : scanSandbox(config, allowances, ctx.cwd, sandboxState.repositories);
+        : scanSandbox(config, allowances, ctx.cwd, sandboxState.repositories, current?.look));
+      if (!current) slowTree = performance.now() - started > 150;
       observed = scan.observed;
-      sandboxState.repositories = scan.repositories;
-      const { runtime, notices, staysOpen } = scan;
+      sandboxState.repositories ??= scan.repositories;
+      const { runtime, notices, staysOpen, summary } = scan;
       // Once each, and a few at a time, with what stays open first (fewNotices).
       const fresh = [...notices].filter(message => !noticed.has(message));
       for (const message of fresh) noticed.add(message);
-      for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(noticeLine(message), 'warning');
+      if (ctx.hasUI) {
+        for (const message of fewNotices(fresh, staysOpen, MAX_NOTICES)) ctx.ui.notify(noticeLine(message), 'warning');
+        const notes = summary.notes.filter(note => !noticed.has(note));
+        for (const note of notes) noticed.add(note);
+        if (notes.length) ctx.ui.notify(`${notes.join('\n')} See /doctor for details.`, 'warning');
+      } else if (fresh.some(message => staysOpen.has(message))) {
+        // Keep machine-readable stdout intact and private path names out of logs.
+        console.error('Warning: Pion sandbox limited. Some paths may remain exposed to commands. Run /doctor in an interactive session for details.');
+      }
       // The toast is shown once. The status and /doctor reflect every refresh,
       // even when a warning was already shown in this session.
       const limitations = fewNotices([...staysOpen], staysOpen, MAX_NOTICES).map(noticeLine);
       const prepared = performance.now();
       await startSandbox(runtime, ctx.cwd, limitations);
+      sandboxState.scanSummary = summary;
       if (startup) {
         const ready = performance.now();
         sandboxState.startup = { readyMs: Math.round(ready), rulesMs: Math.round(prepared - started), sandboxMs: Math.round(ready - prepared) };
       }
-      const changed = applied && (next !== applied.network || config.gitAuth !== applied.gitAuth);
-      applied = { network: next, gitAuth: config.gitAuth };
+      // Changing only file access must not rebuild the web tool list.
+      const changed = applied && (next.network !== applied.network || next.gitAuth !== applied.gitAuth);
+      applied = next;
       if (changed || recovering) sandboxState.syncAccess?.(ctx);
       ctx.ui.setStatus('sandbox', limitations.length ? 'sandbox limited · /doctor' : config.strictSecrets ? 'sandbox on · strict secrets' : 'sandbox on');
       watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];
@@ -117,6 +135,34 @@ export default function (pi: ExtensionAPI) {
     try { config = effectivePolicy(live.cwd); }
     catch (error) { unavailable(live, error); throw error; }
     if (needsRefresh(config, live)) return refresh(live);
+  }
+
+  // User shell commands and model calls must see the same current rules.
+  // A full macOS look is consumed by this refresh only, never a later call.
+  async function checkBefore(ctx: ExtensionContext, command: boolean) {
+    requireSandbox();
+    const config = effectivePolicy(ctx.cwd);
+    const signal = ctx.signal;
+    signal?.throwIfAborted();
+    let scan: Scan | undefined;
+    const started = performance.now();
+    if (command && ctx.hasUI && process.platform === 'darwin' && (slowTree || observed?.held.timedOut || observed?.home.scope === 'project')) {
+      const prior = applied, session = chat, key = JSON.stringify([config, allowances]);
+      scan = await scanWhileTyping(config, allowances, ctx.cwd, sandboxState.repositories);
+      signal?.throwIfAborted();
+      requireSandbox();
+      if (session !== chat || prior !== applied || key !== JSON.stringify([effectivePolicy(ctx.cwd), allowances]))
+        throw new Error('Sandbox settings changed during the check. Retry the command.');
+    }
+    const look = scan?.observed ?? lookBefore(command, config, allowances, ctx.cwd);
+    if (command) slowTree = performance.now() - started > 150;
+    if (needsRefresh(config, ctx) || !observed || !sameLook(look, observed)) {
+      await refresh(ctx, false, { config, look: look.held ? look : undefined, scan });
+      signal?.throwIfAborted();
+      requireSandbox();
+      return { config, home: observed!.home };
+    }
+    return { config, home: look.home };
   }
   // Says which repositories lie in another one that git looks into, once each
   // per session and again when one comes back, and returns what is new.
@@ -198,8 +244,8 @@ export default function (pi: ExtensionAPI) {
   pi.on('user_bash', async (_event, ctx) => {
     live = ctx;
     try {
-      await checkNetwork();
-      if (sandboxState.ready) await beforeChange(ctx);
+      await checkBefore(ctx, true);
+      await beforeChange(ctx);
     } catch (error) {
       return { result: { output: String(error), exitCode: 1, cancelled: false, truncated: false } };
     }
@@ -330,15 +376,7 @@ export default function (pi: ExtensionAPI) {
     try {
       requireSandbox();
       if (EXCLUDED_TOOLS.includes(event.toolName)) throw new Error(`Tool "${event.toolName}" is disabled by Pion policy. Permission exceptions cannot enable it.`);
-      const config = effectivePolicy(ctx.cwd);
-      // What appeared in the home folder since the last look is closed too, and
-      // before a command a folder that got a closed file since is held in place.
-      let look = lookBefore(event.toolName === 'bash', config, allowances, ctx.cwd);
-      if (needsRefresh(config, ctx) || !observed || !sameLook(look, observed)) {
-        await refresh(ctx);
-        requireSandbox();
-        look = observed!;
-      }
+      const { config, home } = await checkBefore(ctx, event.toolName === 'bash');
       if (event.toolName === 'bash') {
         // One name per host: `Example.com.` in a command is example.com in the question and in the rule.
         for (const domain of new Set(extractDomainsFromCommand(String(event.input.command)).map(canonicalHost))) {
@@ -352,7 +390,7 @@ export default function (pi: ExtensionAPI) {
         // not read gets the question first. Without it the command would see
         // a refusal on macOS and, on Linux, a folder that looks empty.
         if (config.protectHome) {
-          const denies = look.home.denies;
+          const denies = home.denies;
           const granted: string[] = [];
           for (const named of pathsInCommand(String(event.input.command), homedir(), ctx.cwd)) {
             let target: string | undefined;

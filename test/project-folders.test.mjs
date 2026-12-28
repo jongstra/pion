@@ -311,16 +311,26 @@ test('the list of added folders is only a list: it grants nothing', { skip }, as
 
 // A command can make any number of folders unreadable, and each is closed whole
 // with a message. Before every next command they would bury the one that matters.
-test('messages of a refresh come once, and a few at a time', { skip: skip || (process.getuid?.() === 0 && 'root can list every folder') }, async () => {
+test('one count for blocked paths and a bounded sample in /doctor, even after a refresh', { skip: skip || (process.getuid?.() === 0 && 'root can list every folder') }, async () => {
+  await run('sandbox-enable');
+  const prior = [...sandboxState.limitations];
   const odd = Array.from({ length: 40 }, (_, i) => join(cwd, `odd-${i}`));
   for (const dir of odd) { mkdirSync(dir); chmodSync(dir, 0); }
   try {
     await run('sandbox-enable');
-    const about = () => notices.filter(notice => /odd-\d+/.test(notice) || /more messages like these/.test(notice));
-    assert.ok(about().length > 1 && about().length <= 9, `${about().length}`);
-    assert.ok(notices.some(notice => /more messages like these/.test(notice)));
+    const about = () => notices.filter(notice => /odd-\d+|Writes blocked/.test(notice));
+    assert.equal(about().length, 1);
+    assert.match(about()[0], /Writes blocked in 40 paths.*\/doctor/);
+    assert.doesNotMatch(about()[0], /odd-/);
+    for (const dir of odd) assert.ok(runtime().filesystem.denyWrite.includes(dir));
     await run('sandbox-enable');
     assert.equal(about().length, 0, 'not again');
+    const { diagnostics, formatDiagnostics } = await import('../lib/doctor.mjs');
+    const report = await diagnostics(cwd);
+    assert.equal(report.sandboxScan.blockedCount, 40);
+    assert.equal(report.sandboxScan.examples.length, 3);
+    assert.equal(formatDiagnostics(report).match(/odd-\d+/g).length, 3);
+    assert.deepEqual(report.sandboxLimitations, prior, 'blocked writes do not reduce protection');
     const { observe, sameLook } = await import('../lib/sandbox-policy.mjs'), { effectivePolicy } = await import('../lib/policy.mjs');
     const looks = Array.from({ length: 6 }, () => observe(effectivePolicy(cwd), sandboxState.allowances, cwd, 'darwin'));
     assert.ok(looks.every(look => sameLook(look, looks[0])), 'the same folders are the same look');

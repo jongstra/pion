@@ -690,7 +690,7 @@ test('with home content protected, a command that names a folder outside the pro
     // A grant of the home folder itself leaves nothing to hide, and /sandbox says so.
     sandboxState.allowances.readPaths.push(home);
     await ext('sandbox.ts').commands.get('sandbox').handler('', ctx);
-    assert.match(notices.at(-1), /Home content: protection is on, but hides nothing here/);
+    assert.match(notices.at(-1), /Home content: a read rule covers your home folder/);
   } finally {
     ctx.hasUI = hadUI; ctx.ui.select = hadSelect;
     sandboxState.allowances.readPaths.length = 0;

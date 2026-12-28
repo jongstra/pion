@@ -11,15 +11,18 @@ import { PI_PACKAGE } from '../lib/extension-check.mjs';
 if (!process.argv[2]) throw new Error('Pass the installed runtime directory.');
 const root = resolve(process.argv[2]);
 assert.equal(readFileSync(join(root, '.pion-runtime'), 'utf8').trim(), 'pion-runtime-v1');
-let bytes = 0, files = 0;
+let bytes = 0, files = 0, cacheBytes = 0;
 for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
   if (!file.isFile()) continue;
-  bytes += statSync(join(file.parentPath, file.name)).size;
+  const path = join(file.parentPath, file.name), size = statSync(path).size;
+  if (path.startsWith(join(root, '.compile-cache') + '/')) { cacheBytes += size; continue; }
+  bytes += size;
   files++;
 }
 const lock = JSON.parse(readFileSync(join(root, 'node_modules/.package-lock.json'), 'utf8'));
 const packages = Object.keys(lock.packages).length;
 console.log(`Pion installation weighs ${(bytes / 2 ** 20).toFixed(2)} MiB (${bytes} bytes, ${files} files, ${packages} packages).`);
+if (cacheBytes) console.log(`Local Node bytecode uses another ${(cacheBytes / 2 ** 20).toFixed(2)} MiB.`);
 assert.ok(bytes <= 52 * 2 ** 20, 'Review runtime growth beyond 52 MiB');
 assert.ok(packages <= 130, 'Review the installed dependency tree beyond 130 packages');
 for (const arch of ['arm64', 'x64']) {

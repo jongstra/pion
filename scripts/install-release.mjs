@@ -50,7 +50,7 @@ const [mode, tag, ...extra] = process.argv.slice(2);
 try {
   if (mode === '--stable' && tag === undefined) install(await latest());
   else if (mode === '--tag' && tag && !extra.length && stable.test(tag.replace(/-rc\.(?:0|[1-9]\d*)$/, ''))) install(tag);
-  else throw new Error('Use --stable or --tag with an exact version such as v1.0.0-rc.4.');
+  else throw new Error('Use --stable or --tag with an exact version such as v1.0.0-rc.5.');
 } catch (error) {
   console.error('ERROR:', error instanceof Error ? error.message : String(error));
   if (mode === '--stable') console.error(`See https://github.com/${repo}/releases or use sh install.sh --tag TAG.`);

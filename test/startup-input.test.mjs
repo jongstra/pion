@@ -57,11 +57,25 @@ test('split Unicode and partial paste markers remain data, including control byt
 
 test('newlines keep a draft and only a real submission shows queued', t => {
   const { send } = preview(t);
-  assert.match(send('one\n'), /starting/);
-  assert.match(send('two\\\r'), /starting/);
+  assert.equal(send('one\n'), '\r› ');
+  assert.equal(send('two\\\r'), '\r› ');
   assert.match(send('three\r'), /queued/);
   assert.match(send('another draft\x03'), /cancelled.*another draft/);
   assert.match(send('\r'), /queued/);
+});
+
+test('lazy preview preserves word undo, even when typing crosses the handoff to the key parser', t => {
+  for (const prefix of ['', 'old', 'old ', 'old dra', 'old draft']) {
+    const { send } = preview(t, prefix);
+    assert.match(send('old draft'.slice(prefix.length) + '\x1f'), /› old$/);
+    assert.match(send('\r'), /queued/);
+    assert.match(send('\x03'), /cancelled/);
+  }
+  const { send } = preview(t, 'one two three');
+  assert.match(send('\x1f'), /› one two$/);
+  assert.match(send('\x1f'), /› one$/);
+  assert.match(send('\x1f'), /› $/);
+  assert.doesNotMatch(send('\r'), /queued/);
 });
 
 test('cancellation is independent of paste size and leaves exit keys available', t => {

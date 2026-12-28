@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.5 (December 2026)
+
+- Type at **›** immediately. Undo now matches the full editor, including
+  the text **Enter** queues. **Ctrl+O** expands the compact startup help.
+- Interactive launches can reuse a private Node compile cache. Upgrading
+  clears it. Set `NODE_DISABLE_COMPILE_CACHE=1` to opt out.
+- `!`, `!!` and model shell commands check the same current folder rules.
+  macOS avoids scanning twice when a command needs updated rules.
+- Pion explains whole-home access and groups paths it cannot inspect.
+  Check `/doctor` for examples and extra restrictions after a macOS timeout.
+- Print and JSON sessions warn on stderr when some paths remain exposed.
+
 ## 1.0.0-rc.4 (December 2026)
 
 - **Esc** or **Ctrl+C** cancels a queued startup message, even after a

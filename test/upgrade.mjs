@@ -2,7 +2,7 @@
 // and npm packages, so this runs separately from the offline unit tests.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PI_PACKAGE } from '../lib/extension-check.mjs';
@@ -10,7 +10,7 @@ import { PI_PACKAGE } from '../lib/extension-check.mjs';
 const root = dirname(import.meta.dirname);
 const [previous, from] = process.argv.includes('--stable')
   ? ['b203a9f144e4a6ac14b4f9c5063e8049228a2611', '0.9.4']
-  : ['e8eb7f70c0fd96e2f5d380154a36bb5b22bc1ce0', '1.0.0-rc.3'];
+  : ['4d86055f08366b86f45ee33033ceba15c313892d', '1.0.0-rc.4'];
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'pion-upgrade-')));
 const home = join(temp, 'home'), old = join(temp, 'previous'), project = join(home, 'work');
 const agent = join(home, '.pion/agent'), dist = join(home, '.pion/dist');
@@ -33,6 +33,9 @@ try {
   execFileSync('tar', ['-xf', archive], { cwd: old, env });
   install(old);
   assert.ok(version().startsWith(`Pion ${from} (`));
+  const cache = join(dist, '.compile-cache');
+  mkdirSync(cache, { mode: 0o700 });
+  writeFileSync(join(cache, 'old'), 'old bytecode');
 
   // Seed the old layout, independently of where the new version looks.
   const { projectStatePath } = await import(join(old, 'lib/paths.mjs'));
@@ -57,6 +60,7 @@ try {
   const before = files.map(read);
 
   install(root);
+  assert.ok(!existsSync(cache), 'replacing the installation discards its private compile cache');
   const pkg = JSON.parse(read(join(root, 'package.json')));
   assert.equal(version(), `Pion ${pkg.version} (Pi ${pkg.dependencies['@earendil-works/pi-coding-agent']})`);
   files.forEach((file, i) => assert.equal(read(file), before[i], `Upgrade changed ${file}`));

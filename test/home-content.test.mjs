@@ -138,6 +138,7 @@ test('the trash is closed, unless the user allowed it or a folder in it', () => 
   const trash = `${home}/.Trash`;
   const tree = { [home]: ['.Trash', 'Documents'], [trash]: ['old', 'other'] };
   assert.deepEqual(denies(tree, [], { also: [trash] }), [trash, `${home}/Documents`]);
+  assert.deepEqual(denies(tree, [], { also: [trash], limit: 1 }), [trash], 'explicit entries stay protected at the cap');
   assert.deepEqual(denies(tree, [trash], { also: [trash] }), [`${home}/Documents`]);
   assert.deepEqual(denies(tree, [`${trash}/old`], { also: [trash] }), [`${trash}/other`, `${home}/Documents`]);
   assert.deepEqual(denies(tree, [home], { also: [trash] }), []);
