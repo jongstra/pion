@@ -517,7 +517,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
     assert.equal(requests, before);
     discover();
     await waitFor(/Message queued/);
-    assert.doesNotMatch(output(), /Model scope:|\[Extensions\]|Pion · starting/);
+    assert.doesNotMatch(output(), /Model scope:|\[Extensions\]|write-guard\.ts|Pion · starting/);
     writeFileSync(proceed, '');
     await waitFor(/PION_SMOKE_OK/);
     assert.equal(requests, before + 1);
@@ -534,7 +534,9 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
       discover();
       await waitFor(/sandbox (on|limited)/);
       const screen = stripVTControlCharacters(output());
-      assert.equal(screen.includes('[Extensions]'), !!verbose || quietStartup === false, screen.slice(-800));
+      // Verbose paths can push the section heading above the viewport on
+      // a 30-row terminal. Its last extension is visible in both layouts.
+      assert.equal(screen.includes('write-guard.ts'), !!verbose || quietStartup === false, screen.slice(-800));
       assert.equal(screen.includes('π Pion'), quietStartup === 'header');
       if (quietStartup === 'header') {
         await waitFor(/to expand tools/, send('\x0f'));
