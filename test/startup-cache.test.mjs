@@ -14,16 +14,17 @@ const source = `
   import { getCompileCacheDir } from 'node:module';
   import { enableStartupCache } from ${JSON.stringify(helper.href)};
   const before = process.env.NODE_COMPILE_CACHE;
-  enableStartupCache(process.argv[1]);
-  enableStartupCache(process.argv[1]);
+  const options = { create: process.argv[2] !== 'reuse' };
+  enableStartupCache(process.argv[1], options);
+  enableStartupCache(process.argv[1], options);
   if (process.env.NODE_COMPILE_CACHE !== before) throw new Error('inherited cache changed');
   console.log(getCompileCacheDir() ?? '');`;
 /** @param {string} root @param {Record<string, string>} [settings] */
-function cacheFor(root, settings = {}) {
+function cacheFor(root, settings = {}, mode = 'create') {
   const env = { ...process.env };
   delete env.NODE_DISABLE_COMPILE_CACHE;
   delete env.NODE_COMPILE_CACHE;
-  return execFileSync(process.execPath, ['--input-type=module', '-e', source, root],
+  return execFileSync(process.execPath, ['--input-type=module', '-e', source, root, mode],
     { env: { ...env, ...settings }, encoding: 'utf8' }).trim();
 }
 
@@ -56,13 +57,20 @@ test('interactive bytecode is private to the installed runtime and respects Node
   assert.equal(cacheFor(alias + '/'), '');
   symlinkSync(other, cache);
   assert.equal(cacheFor(root), '');
+  assert.equal(cacheFor(root, {}, 'reuse'), '');
   rmSync(cache);
   mkdirSync(cache);
   chmodSync(cache, 0o755);
   assert.equal(cacheFor(root), '');
+  assert.equal(cacheFor(root, {}, 'reuse'), '');
   rmSync(cache, { recursive: true });
+  assert.equal(cacheFor(root, {}, 'reuse'), '');
+  assert.ok(!existsSync(cache), 'a print-only install stays cold');
   const dir = cacheFor(root);
   assert.ok(dir.startsWith(cache + '/') || dir === cache, dir);
   assert.equal(statSync(cache).mode & 0o777, 0o700);
   assert.equal(cacheFor(root), dir, 'the same Node release reuses its own directory');
+  assert.equal(cacheFor(root, {}, 'reuse'), dir, 'print can reuse an interactive cache');
+  assert.equal(cacheFor(root, { NODE_DISABLE_COMPILE_CACHE: '1' }, 'reuse'), '');
+  assert.ok(cacheFor(root, { NODE_COMPILE_CACHE: other }, 'reuse').startsWith(other));
 });

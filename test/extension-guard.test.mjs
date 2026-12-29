@@ -109,16 +109,24 @@ test("guard: a session allowance covers one tool only, never a second one", asyn
     return undefined;
   };
   try {
+    for (const tool of ["grep", "find", "ls"]) {
+      const result = await fireToolCall(tool, { path: "~/.m2/settings.xml", pattern: "*" }, ui);
+      assert.equal(result?.block, true);
+      assert.match(result.reason, /search.*protected/i);
+    }
+    assert.deepEqual(asked, []);
+    assert.deepEqual(grants, []);
+    assert.deepEqual(sandboxState.allowances.secretPaths ?? [], []);
     assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "user allowed the read");
     assert.equal(await fireToolCall("read", { path: "~/.m2/settings.xml" }, ui), undefined, "still allowed");
     assert.equal(asked.length, 1, "an allowance is remembered, not re-prompted");
     assert.equal(grants.length, 1, "the secret question is followed by one grant question");
-    await fireToolCall("grep", { pattern: "password", path: "~/.m2/settings.xml" }, ui);
-    assert.equal(asked.length, 2, "allowing one tool to read must not silently allow another");
+    assert.equal((await fireToolCall("grep", { pattern: "password", path: "~/.m2/settings.xml" }, ui))?.block, true);
+    assert.equal(asked.length, 1, "an explicit read does not change what search can see");
     // Package settings decide where the next install fetches its code: no
     // allowance makes them writable, and nothing is asked.
     assert.equal((await fireToolCall("write", { path: "~/.m2/settings.xml" }, ui))?.block, true, "a read allowance never allows a write");
-    assert.equal(asked.length, 2, "a write to package settings is refused without a question");
+    assert.equal(asked.length, 1, "a write to package settings is refused without a question");
   } finally {
     Object.assign(sandboxState, before);
     Object.assign(sandboxState.allowances, { readPaths: [], writePaths: [], secretPaths: [] });

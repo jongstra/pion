@@ -1,4 +1,5 @@
 import { compactTool } from './tool-output.ts';
+import { toolDetails } from './tool-status.ts';
 import { createGrepToolDefinition, createFindToolDefinition, createLsToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { join } from 'node:path';
 import { search, searchDenies } from '../lib/search.mjs';
@@ -17,7 +18,8 @@ export default function (pi: ExtensionAPI) {
         'Find paths by glob, relative to the search directory. Respects .gitignore.',
       async execute(_id, params, signal, _update, ctx) {
         requireSandbox();
-        return { content: [{ type: 'text', text: await search(kind, params, ctx.cwd, signal) }], details: {} };
+        const { text, ...status } = await search(kind, params, ctx.cwd, signal);
+        return { content: [{ type: 'text', text }], details: toolDetails({ search: status }) };
       },
     });
   }
@@ -43,7 +45,8 @@ export default function (pi: ExtensionAPI) {
         if (lines.length >= limit || bytes + size > maxBytes) { truncated = true; break; }
         lines.push(line); bytes += size;
       }
-      return { content: [{ type: 'text', text: lines.join('\n') + (truncated ? LISTING_TRUNCATED : '') || '(empty)' }], details: {} };
+      const text = lines.join('\n') + (truncated ? LISTING_TRUNCATED : '') || '(empty)';
+      return { content: [{ type: 'text', text }], details: toolDetails({ search: { truncated } }) };
     },
   });
 }

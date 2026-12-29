@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { SandboxRuntimeConfigSchema } from '@anthropic-ai/sandbox-runtime';
 import { z } from 'zod/v3';
@@ -63,14 +64,20 @@ test('the public pi exports patch the same classes the modular CLI runs', async 
 });
 
 // A change to pi's own pin must prompt review of the scoped override.
-test('pi uses Pion’s exact minimatch pin for model selection', () => {
+test('Pi and Pion share the reviewed minimatch and Undici pins', () => {
   const read = (/** @type {string} */ rel) => JSON.parse(readFileSync(join(PKG_ROOT, rel), "utf8"));
   const pi = read('node_modules/@earendil-works/pi-coding-agent/package.json');
-  assert.match(pkg.dependencies.minimatch, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
-  const override = Object.entries(pkg.overrides[pi.name] ?? {}).filter(([name]) => name.startsWith('minimatch'));
-  const expected = pi.dependencies.minimatch === pkg.dependencies.minimatch ? [] : [[`minimatch@${pi.dependencies.minimatch}`, '$minimatch']];
-  assert.deepEqual(override, expected,
-    'review the override when pi moves its pin and remove it when both pins match');
+  const fromPi = createRequire(join(PKG_ROOT, 'node_modules', pi.name, 'package.json'));
+  const fromPion = createRequire(import.meta.url);
+  for (const name of ['minimatch', 'undici']) {
+    const pin = pkg.dependencies[name];
+    assert.match(pin, /^\d+\.\d+\.\d+$/, 'an exact pin, not a range');
+    const override = Object.entries(pkg.overrides[pi.name] ?? {}).filter(([key]) => key.startsWith(name + '@'));
+    const expected = pi.dependencies[name] === pin ? [] : [[name + '@' + pi.dependencies[name], '$' + name]];
+    assert.deepEqual(override, expected, 'review the override when Pi moves its pin and remove it when both pins match');
+    assert.equal(fromPi.resolve(name), fromPion.resolve(name));
+    assert.equal(read('node_modules/' + name + '/package.json').version, pin);
+  }
 });
 
 test('the offline guide identifies the current release', () => {

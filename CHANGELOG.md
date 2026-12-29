@@ -1,5 +1,20 @@
 # What changed
 
+## 1.0.1 (December 2026)
+
+- `grep`, `find` and `ls` skip protected paths without asking for an
+  unusable grant. An explicit `read` still follows the secret policy.
+- Limited `grep` results keep context with the last included match.
+  **⚠** marks incomplete searches and truncated directory listings.
+- `/doctor` shows how long each model server took to respond.
+- `pion -p` can reuse the private Node cache created by an interactive
+  launch. Linux and WSL2 collect fewer filenames during sandbox setup.
+- Updated [Undici](https://github.com/nodejs/undici/releases/tag/v8.14.1)
+  and [node-forge](https://github.com/digitalbazaar/forge/releases/tag/v1.6.0)
+  for upstream security fixes. Updated minimatch and its glob matcher.
+
+Close Pion and run `sh install.sh --stable` from your checkout to update.
+
 ## 1.0.0 (December 2026)
 
 Pion’s first stable release starts the [1.x compatibility commitment](docs/reference.md#version-compatibility).

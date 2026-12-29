@@ -571,6 +571,13 @@ test('ls lists in the sandbox: any name, folders marked, dangling links and secr
   const text = (await run('ls', { path: dir })).content[0].text;
   assert.equal(commands.length, 1);
   assert.deepEqual(text.split('\n').sort(), ['line', 'break', '-n', '.hidden', 'é', 'a*b', 'folder/', 'to-folder/'].sort());
+  const limited = await run('ls', { path: dir, limit: 1 });
+  assert.deepEqual(limited.details.pion.search, { truncated: true });
+  assert.match(limited.content[0].text, /listing truncated/);
+  for (const name of ['ls', 'grep', 'find']) {
+    await assert.rejects(run(name, { path: join(dir, 'x.pem'), pattern: 'x' }), /denied by policy/);
+  }
+  assert.equal(commands.length, 2, 'protected explicit paths never reach the shell');
   mkdirSync(join(dir, 'nothing'));
   assert.equal((await run('ls', { path: join(dir, 'nothing') })).content[0].text, '(empty)');
   await assert.rejects(() => run('ls', { path: join(dir, 'é') }), /ENOTDIR/);
@@ -595,6 +602,22 @@ test('search preserves split UTF-8, filenames with punctuation and the exact bou
   const prefix = 'x'.repeat(49999);
   assert.equal(long.push(Buffer.from(prefix + '😀')), true);
   assert.deepEqual(long.finish(), { text: prefix, truncated: true });
+});
+
+test('grep never borrows context from an omitted group or file after the last hit', () => {
+  const first = 'src/a\x001:hit\n';
+  for (const tail of ['--\nsrc/b\x001-before\nsrc/b\x002:hit\n', 'src/aa\x001-before\nsrc/aa\x002:hit\n',
+    '--\nsrc/a\x005-before\nsrc/a\x006:hit\n']) {
+    const bytes = Buffer.from(first + tail);
+    for (const size of [1, 3, 7, bytes.length]) {
+      const result = searchResults('grep', 1, 1);
+      for (let i = 0; i < bytes.length; i += size) if (result.push(bytes.subarray(i, i + size))) break;
+      assert.deepEqual(result.finish(), { text: 'src/a:1:hit', truncated: true });
+    }
+  }
+  const filtered = searchResults('grep', 1, 2, name => name === 'src/a');
+  assert.equal(filtered.push(Buffer.from(first + 'src/a\x002-after\n--\nother\x001-before\nother\x002:hit\n')), false);
+  assert.deepEqual(filtered.finish(), { text: 'src/a:1:hit\nsrc/a-2-after', truncated: false });
 });
 
 test('newlines in grep paths do not count as matches and a dash is a real file', async () => {
@@ -695,13 +718,19 @@ test('search stops the producer at overflow without masking cancellation or fail
     for (const kind of ['find', 'grep']) {
       const emit = kind === 'find' ? 'first\\000second\\000' : 'first\\0001:hit\\nsecond\\0001:hit\\n';
       rewrite = () => `printf '${emit}'; ${slow}`;
-      const output = (await run(kind, { path: cwd, pattern: 'hit', limit: 1 })).content[0].text;
+      const { content, details } = await run(kind, { path: cwd, pattern: 'hit', limit: 1 });
+      assert.deepEqual(details.pion.search, { truncated: true, incomplete: false });
+      const output = content[0].text;
       assert.match(output, /^first.*\n\[Pion: results truncated/);
       assert.doesNotMatch(output, /second/);
       assert.ok(!existsSync(join(cwd, 'UNNECESSARY')));
     }
     rewrite = () => 'exit 2';
-    assert.match((await run('grep', { pattern: 'none' })).content[0].text, /No matches found.*search incomplete/s);
+    const partial = await run('grep', { pattern: 'none' });
+    assert.match(partial.content[0].text, /No matches found.*search incomplete/s);
+    assert.deepEqual(partial.details.pion.search, { incomplete: true, truncated: false });
+    rewrite = () => 'exit 1';
+    assert.deepEqual((await run('grep', { pattern: 'none' })).details.pion.search, { incomplete: false, truncated: false });
     rewrite = () => 'printf "error" >&2; exit 2';
     await assert.rejects(run('grep', { pattern: 'bad' }), /Search failed.*error/);
     const cancel = new AbortController();

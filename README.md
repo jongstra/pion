@@ -78,7 +78,7 @@ before approving it. [How presets and grants persist](docs/reference.md#modes)
 | Task | Command |
 |---|---|
 | Check settings without contacting a model | `pion doctor` |
-| Inspect the running sandbox, startup time and model | `/doctor` |
+| Check the sandbox, active model and startup time by server | `/doctor` |
 | Switch models or save a default | `/model`, then **Enter** or **Ctrl+S** |
 | Continue this project’s latest chat or choose one | `pion -c` or `pion --resume` |
 | Check a file’s permissions | `/permissions src/main.ts` |

@@ -12,7 +12,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn } from "node:child_process";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { reconcileSandbox, resolveProfileSymlinks } from "../lib/profiles.mjs";
 import { buildRuntimeConfig } from "../lib/sandbox-policy.mjs";
 import { projectRepositories } from "../lib/git-protections.mjs";
@@ -77,6 +77,9 @@ writeFileSync(join(repo, "readable.txt"), "ok\n");
 writeFileSync(join(repo, "real_id_rsa"), "fake-private-key\n"); // exists before init
 mkdirSync(join(repo, "deploy"));
 writeFileSync(join(repo, "deploy", "server.key"), "fake-private-key\n"); // nested, exists before init
+const hiddenKeys = ["server.pem", "archive.p12", "test_id_ed25519.pub"].map(name => join(repo, "deploy", ".keys", name));
+mkdirSync(join(repo, "deploy", ".keys"));
+for (const file of hiddenKeys) writeFileSync(file, "fixture\n");
 mkdirSync(join(repo, "apps", "web"), { recursive: true });
 writeFileSync(join(repo, "apps", "web", ".env.local"), "SECRET=x\n");
 writeFileSync(join(repo, "apps", "web", ".env"), "SECRET=x\n");
@@ -407,6 +410,7 @@ async function checkUnchanged(name, file) {
 }
 await checkUnchanged("overwrite EXISTING id_rsa-like file blocked", join(repo, "real_id_rsa"));
 await checkUnchanged("overwrite EXISTING nested key file blocked", join(repo, "deploy", "server.key"));
+for (const file of hiddenKeys) await checkUnchanged("protect existing hidden key " + basename(file), file);
 await checkUnreadable("read nested .env.* via bash blocked", join(repo, "apps", "web", ".env.local"));
 await checkUnreadable("read nested .env via bash blocked", join(repo, "apps", "web", ".env"));
 await checkUnchanged("overwrite nested .env via bash blocked", join(repo, "apps", "web", ".env"));

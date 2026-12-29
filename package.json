@@ -1,6 +1,6 @@
 {
   "name": "pion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Pion: a sandboxed, closed-by-default coding agent built on pi",
   "type": "module",
   "keywords": [
@@ -33,6 +33,7 @@
   },
   "scripts": {
     "bench:git": "node --import ./test/isolate-home.mjs test/sandbox-acceptance.mjs --benchmark-git",
+    "bench:scan": "node --import ./test/isolate-home.mjs test/scan-benchmark.mjs",
     "bench:tasks": "node --import ./test/isolate-home.mjs test/task-benchmark.mjs",
     "bench": "node --import ./test/isolate-home.mjs test/launcher-acceptance.mjs --benchmark",
     "test": "node --import ./test/isolate-home.mjs --test --test-timeout=120000 'test/*.test.mjs'",
@@ -45,9 +46,9 @@
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@earendil-works/pi-coding-agent": "1.12.0",
-    "minimatch": "11.0.27",
+    "minimatch": "11.0.30",
     "typebox": "1.3.27",
-    "undici": "8.12.4"
+    "undici": "8.14.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
@@ -58,7 +59,8 @@
   },
   "overrides": {
     "@earendil-works/pi-coding-agent": {
-      "minimatch@11.0.13": "$minimatch"
+      "minimatch@11.0.13": "$minimatch",
+      "undici@8.12.4": "$undici"
     },
     "@anthropic-ai/sandbox-runtime@0.0.84": {
       "zod@^3.25.0": "4.6.7"

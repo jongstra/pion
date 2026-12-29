@@ -125,8 +125,8 @@ export default async function (pi: ExtensionAPI) {
   // whole startup at most one timeout, not one per endpoint.
   const { results, ms } = await discoverProviders(getAgentDir(), endpoints);
   const discovered = endpoints.map((endpoint, index) => {
-    const { models, status, action } = results[index];
-    providerState.endpoints.set(endpoint.id, { status, models: models.length, ...(action ? { action } : {}) });
+    const { models, status, action, elapsedMs } = results[index];
+    providerState.endpoints.set(endpoint.id, { status, models: models.length, elapsedMs, ...(action ? { action } : {}) });
     return { endpoint, status, keyEnv: providerKeyEnv(endpoint.id), models };
   });
   providerState.discoveryMs ??= ms;

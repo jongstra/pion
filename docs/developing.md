@@ -62,6 +62,7 @@ Run suites in order. Concurrent runs can distort timings and Ctrl+C tests.
 | `node --import ./test/isolate-home.mjs test/upgrade.mjs` | Install the pinned previous version, then upgrade in a disposable home. Needs that commit in Git and npm access or a populated cache. |
 | `npm run --silent bench` | Scripted reads, search, edit, duplicate logs and failure. Includes startup, UTF-8 request bytes and estimated text tokens. |
 | `npm run --silent bench:git` | Footer check versus branch validation. Real sandbox, local bare Git, fake SSH and 20 samples after warm-up. |
+| `npm run --silent bench:scan` | Linux wildcard write protection over 40,000 files. Compare filtered and full walks and require identical protected paths. |
 | `npm run --silent bench:tasks` | [Six scripted tasks](../test/task-cases.mjs) in isolated projects |
 
 ### Comparing coding runs
@@ -258,7 +259,8 @@ systems for permission changes.
    `lib/pi-sandbox.LICENSE`. Check `npm audit --omit=dev` and
    `npm audit --prefix scripts/typebox --omit=optional` even on green CI.
    Review overrides on every bump. Pi and Pion need the same
-   minimatch for model policy. The sandbox pin uses `zod/v3` through
+   minimatch for model policy and share a single Undici version. Check
+   upstream advisories as well as npm audit. The sandbox pin uses `zod/v3` through
    Zod 4. Check the actual API in use.
 2. Prefer public exports. Keep Pi internals in `lib/pi-{models,tools,session,credentials}.mjs`
    and paths in `extension-check.mjs`. Test the modular CLI's class identity,
@@ -421,7 +423,8 @@ commands settle. Run Linux checks as an ordinary user. See
   Keep commands as drafts. Queue one cancellable message until Pi asks
   for input after initialization.
 - Scope the optional Node bytecode cache to a private, marked install.
-  Respect Node's own cache settings. Preserve the package root write deny,
+  Only interactive launches create it. Respect Node's own cache settings.
+  Preserve the package root write deny,
   measure cold and warm starts separately and discard the cache on upgrade.
 - A fresh [model list](../lib/model-discovery.mjs) can overlap Pi imports
   after policy validation. Wait for selection on `--resume`.

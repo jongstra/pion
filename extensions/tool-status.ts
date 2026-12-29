@@ -4,7 +4,10 @@ import type { Report } from './subagent-worker.ts';
 
 export const taskState = (r: Report) => r.skipped ? 'skipped' : r.error ? 'failed' : r.stopped ? 'stopped early' : 'OK';
 type TaskState = ReturnType<typeof taskState>;
-export type ToolStatus = { tasks?: TaskState[], pageTruncated?: boolean, imageOmitted?: boolean };
+export type ToolStatus = {
+  tasks?: TaskState[], pageTruncated?: boolean, imageOmitted?: boolean,
+  search?: { truncated: boolean, incomplete?: boolean },
+};
 export const toolDetails = (pion: ToolStatus) => ({ pion });
 
 // Older sessions have only the first line. Accept the exact numbered batch

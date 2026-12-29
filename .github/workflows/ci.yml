@@ -110,6 +110,7 @@ jobs:
       - run: npm ci
       - run: npm run test:release
       - run: npm run bench
+      - run: npm run bench:scan
       - run: npm run bench:tasks
       - name: Install, reinstall and uninstall in an isolated home
         run: |

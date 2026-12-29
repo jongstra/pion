@@ -77,9 +77,11 @@ test('a timed-out provider does not get a second discovery window or hide health
   const { agent, endpoint, base, calls } = await fixture(t);
   const endpoints = [{ ...endpoint, id: 'slow', baseUrl: base + '/wait', discoveryTimeoutMs: 300 }, endpoint];
   startDiscovery({ agent, settings: {}, endpoints });
-  const { results } = await discoverProviders(agent, endpoints);
+  const { results, ms } = await discoverProviders(agent, endpoints);
   assert.equal(results[0].status, 'discovery timed out');
   assert.equal(results[1].models.length, 1);
+  assert.ok(results[0].elapsedMs >= 200 && results[0].elapsedMs <= ms);
+  assert.ok(results.every(r => Number.isInteger(r.elapsedMs) && r.elapsedMs >= 0));
   assert.equal(calls.length, 2);
 });
 

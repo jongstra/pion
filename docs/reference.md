@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Install an exact version | `sh install.sh --tag v1.0.0` |
+| Install an exact version | `sh install.sh --tag v1.0.1` |
 | Return to the previous stable release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -265,9 +265,9 @@ Press **Ctrl+O** for full help. In `/settings`, **Quiet startup** defaults
 to **header**. Choose **true** to hide it or **false** for the full startup
 details. Use `pion --verbose` for details on just one launch.
 
-Installed interactive sessions can reuse Node bytecode under
-`~/.pion/dist/.compile-cache`. The first launch builds it, using about
-4–5 MiB per Node version on macOS. Upgrading or uninstalling removes it.
+An installed interactive session creates a private Node bytecode cache
+under `~/.pion/dist/.compile-cache`. Print runs (`pion -p`) can reuse it.
+It uses about 4–6 MiB per Node version on macOS. Upgrading or uninstalling removes it.
 Use `NODE_DISABLE_COMPILE_CACHE=1 pion` to skip it.
 This cache is independent of model and conversation caches.
 
@@ -409,8 +409,11 @@ compare a named file. Diffs allow 128 KiB and 2,000 lines per side.
 - Use `/doctor` for the active model, fallback reason, vision, loaded tools,
   worker limits, sandbox status, grants, **Sensitive** and **Strict secrets**.
   Startup time runs from the Pi process starting until the sandbox is ready.
-  The breakdown highlights model discovery, rule building and sandbox setup.
-  Restart after fixing model discovery or credentials.
+  The breakdown covers model discovery, rule building and sandbox setup.
+  Servers are queried in parallel. Each endpoint shows its discovery time
+  (`discovery.elapsedMs` in JSON). If one slow server holds up the rest,
+  use `--only-provider NAME` with an exact model to skip the others.
+  This disables fallback. Restart after fixing discovery or credentials.
 - Append `--json` to either for full rules, model issues, unavailable paths
   and sandbox warnings. Review paths and hostnames before sharing.
 
@@ -838,8 +841,9 @@ in the project and ordinary added folders with recursive `.env` protection.
 Private installs and certificate tests can fail. Pion checks paths. It
 cannot spot a secret pasted into source or chat.
 
-Search skips protected entries, linked directories and nested `.git`
-entries. Filename globs still respect `.gitignore`. An explicit readable
+`grep`, `find` and `ls` skip protected entries without prompting, even
+after an approved `read`. Recursive search skips linked directories and
+nested `.git` entries. Filename globs respect `.gitignore`. An explicit readable
 path can select an ignored file or Git directory. Narrow truncated searches
 (50,000 bytes or the result limit). `grep` counts matches separately from
 context lines. A partial text read still checks the entire file. The input

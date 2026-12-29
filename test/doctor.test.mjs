@@ -23,6 +23,28 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
   defaultProvider: 'local', defaultModel: 'org/model:oq6', enabledModels: ['local/**'],
 }));
 
+test('doctor shows provider discovery times and only suggests pinning for a single slow outlier', async () => {
+  const saved = new Map(providerState.endpoints);
+  try {
+    providerState.endpoints.set('local', { status: 'available', models: 1, elapsedMs: 0 });
+    providerState.endpoints.set('capped', { status: 'discovery timed out', models: 0, elapsedMs: 3001 });
+    const report = await diagnostics(fixture);
+    const text = formatDiagnostics(report);
+    assert.match(text, /available \(1 model\) · 0 ms/);
+    assert.match(text, /discovery timed out \(0 models\) · 3001 ms/);
+    assert.match(text, /--only-provider NAME.*no fallback/);
+    assert.doesNotMatch(formatDiagnostics({ ...report, onlyProvider: 'local' }), /--only-provider NAME/);
+    for (const [first, second] of [[undefined, 2700], [10, 100], [2400, 2700]]) {
+      providerState.endpoints.set('capped', { status: 'available', models: 2, elapsedMs: second });
+      providerState.endpoints.set('local', first === undefined ? { status: 'skipped by --only-provider', models: 0 }
+        : { status: 'available', models: 1, elapsedMs: first });
+      const current = formatDiagnostics(await diagnostics(fixture));
+      assert.doesNotMatch(current, /--only-provider NAME/);
+      if (first === undefined) assert.doesNotMatch(current, /skipped.* ms/);
+    }
+  } finally { providerState.endpoints = saved; }
+});
+
 test('doctor is read-only, redacts endpoint credentials, and distinguishes configuration from live checks', async t => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('doctor must not contact endpoints'); };

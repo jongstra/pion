@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, realpathSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, type } from 'node:os';
 import { dirname, join } from 'node:path';
 import { allowedDomains, matchesPattern, buildRuntimeConfig, observe, sameLook, extractDomainsFromCommand, homeContentRules, writeRoots } from '../lib/sandbox-policy.mjs';
@@ -174,6 +174,37 @@ test('wildcard secret-file denies cover the whole project, and Linux protects ex
     assert.deepEqual(concrete, ['a.pem', 'apps/web/.env', 'apps/web/.env.local', 'deep/x/b.key', 'weird[1]?.key'],
       'existing nested matches are protected by path; node_modules/.git are skipped; a symlink resolves to its target; a missing .pi, .agents or .env gets no placeholder');
     assert.deepEqual(notices, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Linux filters default deny candidates before collecting names and falls back for custom patterns', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pion-scan-')));
+  try {
+    const rg = join(root, 'record-scan');
+    writeFileSync(rg, '#!/bin/sh\nrg "$@" > listed\ncode=$?\ncat listed\nexit "$code"\n', { mode: 0o700 });
+    const output = () => readFileSync(join(root, 'listed'), 'utf8').split('\0');
+    const files = ['.env', '.private/.env.local', 'ignored/space name.pem', 'nested/1\n2.key',
+      'nested/archive.p12', 'a.id_rsa.pub', 'id_ed25519'];
+    const skipped = ['plain.txt', 'node_modules/foo.pem', 'src/.git/protected.key'];
+    for (const file of [...files, ...skipped, 'other/example[1].special']) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), 'x');
+    }
+    writeFileSync(join(root, '.ignore'), 'ignored/\n');
+    symlinkSync('nested/archive.p12', join(root, 'alias.pem'));
+    symlinkSync('missing', join(root, 'dangling.key'));
+    const patterns = ['.env', '.env.*', '*.key', '*.pem', '*.p12', '*id_rsa*', '*id_ed25519*'].map(p => join(root, '**', p));
+    const fast = expandWriteDenies(patterns, { rg }).sort();
+    assert.deepEqual(fast, files.map(file => join(root, file)).sort());
+    const listed = output();
+    assert.ok(!skipped.some(path => listed.includes(path)), 'ordinary and excluded names stay out of the scan output');
+    const full = expandWriteDenies([...patterns, join(root, '**/example[1].*')], { rg }).sort();
+    assert.ok(output().includes('plain.txt'), 'a custom pattern must fall back to the full listing');
+    assert.deepEqual(full, [...fast, join(root, 'other/example[1].special')].sort());
+    // rg normally omits links. Even a name that became a link after the
+    // listing must protect its target and never mount over a dangling link.
+    writeFileSync(rg, '#!/bin/sh\nprintf "alias.pem\\0dangling.key\\0"\n');
+    assert.deepEqual(expandWriteDenies(patterns, { rg }), [join(root, 'nested/archive.p12')]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

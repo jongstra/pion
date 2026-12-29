@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { stripVTControlCharacters as strip } from 'node:util';
 import { setKeybindings, visibleWidth } from '@earendil-works/pi-tui';
 import { outputBudget } from '../lib/read-guard.mjs';
+import { LISTING_TRUNCATED, SEARCH_INCOMPLETE, SEARCH_TRUNCATED } from '../lib/tool-notices.mjs';
 import { cwd, ext, piImport, tui } from './extension-fixture.mjs';
 
 const { ToolExecutionComponent } = await piImport('dist/modes/interactive/components/tool-execution.js');
@@ -213,6 +214,29 @@ test('real search and failure markers stay visible when folded', () => {
   const command = row('bash', { command: 'build' });
   command.result(many + '\n[Pion: tool failed, output trimmed to fit context.]\nError compiling\nCommand exited with code 2', {}, true);
   assert.match(command.render().join(' '), /Exit 2.*Error compiling.*output trimmed/);
+});
+
+test('partial searches warn on live rows and replay without treating filenames as notices', () => {
+  for (const [name, note] of [['grep', SEARCH_INCOMPLETE], ['find', SEARCH_TRUNCATED],
+    ['ls', LISTING_TRUNCATED], ['grep', SEARCH_INCOMPLETE + SEARCH_TRUNCATED]]) {
+    const view = row(name, { path: '.', pattern: 'x' });
+    const search = { truncated: note.includes('truncated'), incomplete: note.includes('incomplete') };
+    for (const details of [{ pion: { search } }, {}]) {
+      view.result('file.txt' + note, details);
+      const compact = view.render();
+      assert.match(compact[0], /⚠/);
+      assert.doesNotMatch(compact[0], /✓/);
+      const expanded = view.click().join(' ');
+      for (const marker of note.trim().split('\n')) assert.equal(expanded.split(marker).length, 2);
+      assert.deepEqual(view.click(), compact);
+    }
+    view.result('file.txt', { pion: { search } });
+    assert.match(view.render()[0], /⚠/, 'the context budget may have removed the inline marker');
+    view.result('file.txt' + note, { pion: { search: { incomplete: false, truncated: false } } });
+    assert.match(view.render()[0], /✓/, 'complete results may end with marker-like file content');
+    view.result('Pion: access denied', { pion: { search } }, true);
+    assert.match(view.render()[0], /×/);
+  }
 });
 
 test('partial web responses have a two-line warning and one notice on expansion', () => {

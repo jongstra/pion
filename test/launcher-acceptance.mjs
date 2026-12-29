@@ -97,12 +97,12 @@ const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(va
 json('models.json', { providers: { audit: { baseUrl } } });
 json('auth.json', { audit: { type: 'api_key', key: 'fake-fixture-key' } });
 /** Run the real launcher once; returns exit code, combined output and new model requests. */
-async function launch(settings, extraArgs = ['--no-session'], cwd = repo, home = fixture) {
+async function launch(settings, extraArgs = ['--no-session'], cwd = repo, home = fixture, env = {}) {
   json('settings.json', settings);
   const before = requests;
   const args = extraArgs.includes('--list-models') ? extraArgs : ['-p', ...extraArgs, 'Reply with the smoke marker'];
   const child = spawn('/bin/sh', [join(root, 'bin/pion'), ...args], {
-    cwd, env: { ...process.env, HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
+    cwd, env: { ...process.env, ...env, HOME: home, PION_DIR: root, PION_AGENT_DIR: agent,
       PION_AUTOSTART_LMS: '0', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
@@ -720,11 +720,32 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   assert.deepEqual(entries.filter(e => e.type === 'session_info').map(e => e.name), ['First', 'Second']);
 }
 
+// Run only on a staged installation, after a real interactive launch.
+async function printCacheChecks(settings) {
+  const probe = join(fixture, 'cache-probe.mjs');
+  writeFileSync(probe, `import { getCompileCacheDir } from 'node:module';
+    if (process.send) process.on('exit', () => console.error('PION_CACHE', !!getCompileCacheDir()));`);
+  let first;
+  for (const enabled of [false, true]) {
+    const result = await launch(settings, ['--no-session', '--review'], repo, fixture, {
+      NODE_OPTIONS: '--import=' + pathToFileURL(probe), NODE_COMPILE_CACHE: undefined,
+      NODE_DISABLE_COMPILE_CACHE: enabled ? undefined : '1',
+    });
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.sent, 1);
+    assert.ok(result.stderr.includes('PION_CACHE ' + enabled), result.stderr);
+    assert.match(result.stdout, /PION_SMOKE_OK/);
+    if (first) assert.deepEqual(JSON.parse(lastRequest), first, 'bytecode reuse changed the model request');
+    first = JSON.parse(lastRequest);
+  }
+}
+
 async function checks() {
   const settings = { defaultProvider: 'audit', defaultModel: 'fixture', enabledModels: ['audit/**'] };
   if (process.argv.includes('--benchmark')) return benchmark(settings);
   if (process.argv.includes('--vision')) return visionChecks(settings);
   await startupChecks(settings);
+  if (process.env.PION_TEST_ROOT && existsSync(join(root, '.pion-runtime'))) await printCacheChecks(settings);
   if (process.argv.includes('--startup')) return;
   await presetChecks(settings);
   await dateChecks(settings);

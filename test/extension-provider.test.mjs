@@ -202,6 +202,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
       const actual = providerState.endpoints.get(id);
       assert.equal(actual.status, status, id);
       assert.equal(actual.models, id === 'available' ? 1 : 0, id);
+      assert.ok(Number.isInteger(actual.elapsedMs) && actual.elapsedMs >= 0, id);
       if (id !== 'available') assert.match(actual.action, /restart Pion/);
     }
     const provider = loaded.extensions.find(e => e.path.endsWith('provider.ts'));
@@ -222,6 +223,7 @@ test('provider diagnostics distinguish authentication, empty, malformed, unreach
     assert.match(output, /Using available\/model.*authentication rejected \(HTTP 401\)/s);
     assert.doesNotMatch(output, /RESPONSE_SECRET/);
     assert.match((await report()).fallbackReason, /authentication rejected \(HTTP 401\)/);
+    assert.ok((await report()).endpoints.every(e => Number.isInteger(e.discovery.elapsedMs)));
     save('available', 'org/old');
     assert.match((await report()).selectionReason, /saved default changed/);
     await sessionStart(provider, ctx.ui, ctx);

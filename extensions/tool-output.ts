@@ -4,6 +4,7 @@ import { renderDiff, type Theme, type ToolRenderers } from '@earendil-works/pi-c
 import { Box, Text, getCapabilities, hyperlink, stripTerminalSequences, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { pathToFileURL } from 'node:url';
 import { visible } from '../lib/display.mjs';
+import { SEARCH_TOOLS } from '../lib/guard.mjs';
 import { normalizeToolPath, toolPath } from '../lib/paths.mjs';
 import { savedImageOmission } from '../lib/read-guard.mjs';
 import { FAILURE_NOTE, LISTING_TRUNCATED, OUTPUT_TRIMMED, SEARCH_INCOMPLETE, SEARCH_TRUNCATED, WEB_TRUNCATED } from '../lib/tool-notices.mjs';
@@ -43,7 +44,7 @@ function header(name: string, args: Record<string, unknown>, theme: Theme, ctx: 
     if (expanded) label += tasks.map((task, i) => '\n' + (i + 1) + '. ' + visible(task)).join('');
     else if (tasks.length === 1) label += ' · ' + short(tasks[0]);
   } else {
-    const path = toolPath(args) ?? (['grep', 'find', 'ls'].includes(name) ? '.' : '');
+    const path = toolPath(args) ?? (SEARCH_TOOLS.includes(name) ? '.' : '');
     let file = theme.fg('accent', format(path));
     // Resolve only the spelling. Never reopen or stat a path to draw its row.
     if (path && getCapabilities().hyperlinks) {
@@ -173,10 +174,25 @@ function summary(name: string, text: string, theme: Theme, ctx: Context) {
   return name === 'read' ? '' : short(text.split('\n', 1)[0]);
 }
 
+// Old chats only have the suffix. Prefer recorded status even when false:
+// filenames may look like notices and a later budget can remove the suffix.
+function searchNotes(name: string, text: string, status: ToolStatus['search']) {
+  const notes: string[] = [];
+  if (!SEARCH_TOOLS.includes(name)) return notes;
+  if (text.endsWith(OUTPUT_TRIMMED)) text = text.slice(0, -OUTPUT_TRIMMED.length);
+  const limit = name === 'ls' ? LISTING_TRUNCATED : SEARCH_TRUNCATED;
+  if (status ? status.truncated : text.endsWith(limit)) {
+    notes.push(limit);
+    text = text.slice(0, -limit.length);
+  }
+  if (name !== 'ls' && (status ? status.incomplete : text.endsWith(SEARCH_INCOMPLETE))) notes.push(SEARCH_INCOMPLETE);
+  return notes;
+}
+
 // Permission decisions are appended as separate blocks. Recognize only
 // the tool's own inline markers, never arbitrary "[Pion: ...]" lines in
 // a file, command log or fetched page. Expansion uses the original blocks.
-function separateNotices(blocks: string[], name: string, error: boolean, partial: boolean) {
+function separateNotices(blocks: string[], name: string, error: boolean, partial: boolean, search: string[]) {
   const notices = new Set<string>();
   const output: string[] = [];
   for (const [index, raw] of blocks.entries()) {
@@ -197,10 +213,9 @@ function separateNotices(blocks: string[], name: string, error: boolean, partial
       text = text.slice(0, -note.length);
     };
     take(OUTPUT_TRIMMED);
-    if (name === 'ls') take(LISTING_TRUNCATED);
-    if (name === 'find' || name === 'grep') {
-      take(SEARCH_TRUNCATED);
-      take(SEARCH_INCOMPLETE);
+    if (index === 0) for (const note of search) {
+      notices.add(note.trim());
+      if (text.endsWith(note)) text = text.slice(0, -note.length);
     }
     if (partial && text.endsWith(WEB_TRUNCATED)) text = text.slice(0, -WEB_TRUNCATED.length);
     output.push(text);
@@ -241,7 +256,8 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
         (images ? watchImage(result.content, ctx) : savedImageOmission(blocks[0] ?? '')));
       const task = name === 'subagent' && incompleteTask(status, blocks);
       const partial = web && (status?.pageTruncated === true || (blocks[0] ?? '').endsWith('[Response truncated]'));
-      ctx.state.warning = !!(omitted || task || partial || details?.imageUnsupportedByModel || blocks[0] === '[text omitted]');
+      const search = isError ? [] : searchNotes(name, blocks[0] ?? '', status?.search);
+      ctx.state.warning = !!(omitted || task || partial || search.length || details?.imageUnsupportedByModel || blocks[0] === '[text omitted]');
       const diff = name === 'edit' && !isError && string(details?.diff);
       if (expanded && !diff) {
         if (omitted && images) full(theme.fg('warning', 'Image omitted · context limit'));
@@ -251,7 +267,7 @@ export function toolRows(name: string, native?: ToolRenderers): ToolRenderers {
         return row;
       }
 
-      const { notices, log } = separateNotices(blocks, name, isError, partial);
+      const { notices, log } = separateNotices(blocks, name, isError, partial, search);
       const page = name === 'read' && !isError && readPage(log, (ctx.args ?? {}) as Record<string, unknown>, details?.truncation?.outputLines);
       if (diff) {
         if (expanded) full(renderDiff(diffText(diff)));
