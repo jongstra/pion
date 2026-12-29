@@ -79,6 +79,7 @@ check_owned() {
 }
 
 BIN_DIR=${PION_BIN_DIR:-"$HOME/.local/bin"}
+case "$BIN_DIR" in /*) ;; *) install_error "Use an absolute directory path for PION_BIN_DIR: $BIN_DIR" ;; esac
 PION_DIST_DIR=$(install_dir "${PION_DIST_DIR:-$HOME/.pion/dist}")
 PION_AGENT_DIR=$(install_dir "${PION_AGENT_DIR:-$HOME/.pion/agent}")
 DIST_OLD=$(install_dir "$PION_DIST_DIR.old")

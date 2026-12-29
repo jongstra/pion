@@ -110,6 +110,12 @@ test('repairing policy finishes saving Sensitive and strict once, including upgr
       assert.equal(sandboxState.ready, false);
       assert.equal(readFileSync(file, 'utf8'), other);
       writeFileSync(file, original);
+      SessionManager.open(file).appendCustomEntry('pion-sensitive', false);
+      const changed = readFileSync(file);
+      await assert.rejects(app.run('sandbox-enable'), /Session file changed/);
+      assert.equal(sandboxState.ready, false);
+      assert.deepEqual(readFileSync(file), changed);
+      writeFileSync(file, original);
     }
     await app.run('sandbox-enable');
     await app.run('sandbox-enable');
@@ -269,6 +275,38 @@ test('domain, deny and local port changes follow the applied rules even when the
   assert.ok(webPolicy(cwd).denied.includes('blocked.example'));
   assert.equal(runtime().network.allowLocalBinding, false);
   setLocalPorts(cwd, false);
+});
+
+test('a stale chat cannot enable Git Ask during confirmation, but Git Off can always revoke', async t => {
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  for (const stream of [process.stdin, process.stdout]) {
+    const tty = stream.isTTY;
+    stream.isTTY = true;
+    t.after(() => { stream.isTTY = tty; });
+  }
+  for (const initial of ['off', 'ask']) {
+    const app = await launch('restricted', initial, { autoStart: false, git: true });
+    const manager = app.ctx.sessionManager = SessionManager.create(cwd);
+    manager.appendMessage({ role: 'user', content: 'saved', timestamp: Date.now() });
+    const file = manager.getSessionFile();
+    app.modeExt.handlers.get('session_start')[0]({ reason: 'startup' }, app.ctx);
+    await app.event('session_start', { reason: 'startup' });
+    const protect = () => SessionManager.open(file).appendCustomEntry('pion-sensitive', true);
+    if (initial === 'off') {
+      app.ctx.ui.confirm = async () => { protect(); return true; };
+      await app.change('git ask');
+      assert.match(app.notices.at(-1), /Session file changed/);
+    } else {
+      assert.ok(app.active().includes('git_remote'));
+      protect();
+      await app.change('git off');
+      assert.match(app.notices.at(-1), /approval revoked/);
+    }
+    assert.equal(preferences(cwd).gitAuth, 'off');
+    assert.equal(effectiveAccess(cwd).gitAuth, 'off');
+    assert.ok(!app.active().includes('git_remote'));
+    assert.equal(SessionManager.open(file).getEntries().at(-1).customType, 'pion-sensitive');
+  }
 });
 
 test('mode, menu, response and permissions distinguish excluded Git from its saved preference', async () => {

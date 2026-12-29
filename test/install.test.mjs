@@ -334,7 +334,7 @@ test('release installs use a published stable or exact tag, never a branch or fa
     if (url !== 'https://api.github.com/repos/jongstra/pion/releases/latest') throw Error('unexpected URL');
     return Response.json(JSON.parse(process.env.FAKE_RELEASE), {status: Number(process.env.FAKE_HTTP || 200)});
   };`);
-  const release = { tag_name: 'v0.9.4', draft: false, prerelease: false };
+  const release = { tag_name: 'v1.0.0', draft: false, prerelease: false };
   const env = {
     NODE_OPTIONS: '--import=' + pathToFileURL(fake).href, TMPDIR: tmp, FAKE_RELEASE: JSON.stringify(release),
     GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '1',
@@ -345,27 +345,33 @@ test('release installs use a published stable or exact tag, never a branch or fa
     { cwd: remote, env: { ...process.env, HOME: f.home, ...env } });
   git('init', '-q', '--template=');
   writeFileSync(join(remote, 'install.sh'), 'cat package.json > "$HOME/installed"\n');
-  for (const version of ['0.9.4', '1.0.0-rc.8']) {
+  for (const version of ['0.9.4', '1.0.0-rc.8', '1.0.0']) {
     writeFileSync(join(remote, 'package.json'), JSON.stringify({ name: 'pion', version }));
     git('add', '.');
     git('commit', '-qm', version);
     git('tag', '-a', 'v' + version, '-m', version);
   }
-  git('branch', 'v0.9.4'); // deliberately points to the candidate
+  git('branch', 'v1.0.0', 'refs/tags/v1.0.0-rc.8'); // deliberately points to the candidate
   git('tag', 'v9.9.9'); // wrong package version
   const version = () => JSON.parse(readFileSync(join(f.home, 'installed'), 'utf8')).version;
-  run(f, 'install.sh', ['--tag', 'v1.0.0-rc.8'], { ...env, FAKE_RELEASE: 'offline' });
-  assert.equal(version(), '1.0.0-rc.8');
+  for (const args of [['--tag', 'v0.9.4'], ['--stable']]) {
+    assert.match(run(f, 'install.sh', args, { ...env, PION_BIN_DIR: 'relative' }, 1).stderr, /absolute/);
+    assert.equal(existsSync(join(f.home, 'installed')), false);
+  }
+  for (const exact of ['1.0.0-rc.8', '1.0.0', '0.9.4']) {
+    run(f, 'install.sh', ['--tag', 'v' + exact], { ...env, FAKE_RELEASE: 'offline' });
+    assert.equal(version(), exact);
+  }
   run(f, 'install.sh', ['--stable'], { ...env, GIT_DIR: join(remote, '.git'), GIT_WORK_TREE: remote });
-  assert.equal(version(), '0.9.4');
-  assert.match(git('log', '-1', '--pretty=%s').toString(), /1.0.0-rc.8/);
+  assert.equal(version(), '1.0.0');
+  assert.equal(git('log', '-1', '--pretty=%s').toString().trim(), '1.0.0');
   for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.0.0-rc.8' }, { tag_name: 'main' }]) {
     run(f, 'install.sh', ['--stable'], { ...env, FAKE_RELEASE: JSON.stringify({ ...release, ...bad }) }, 1);
   }
   run(f, 'install.sh', ['--stable'], { ...env, FAKE_HTTP: '403' }, 1);
   for (const args of [['--stable', '--tag'], ['--tag'], ['--tag', 'main'], ['--tag', 'v0.9.4', 'other'],
     ['--tag', 'v9.9.9'], ['--tag', 'v8.0.0'], ['--tag', 'v0.9.4^{}']]) run(f, 'install.sh', args, env, 1);
-  assert.equal(version(), '0.9.4');
+  assert.equal(version(), '1.0.0');
   assert.deepEqual(readdirSync(tmp).filter(n => n.startsWith('pion-release-')), []);
 });
 
@@ -380,9 +386,10 @@ test('install refuses a conflicting launcher before changing the runtime', t => 
   assert.equal(readFileSync(join(f.dist, 'keep'), 'utf8'), 'old');
 });
 
-test('install rejects relative runtime paths and invalid config destinations before the swap', t => {
+test('install rejects relative runtime or launcher paths and invalid config destinations before the swap', t => {
   const f = fixture(t), extra = stubInstaller(f);
   assert.match(run(f, 'install.sh', [], { ...extra, PION_DIST_DIR: 'relative' }, 1).stderr, /absolute/);
+  assert.match(run(f, 'install.sh', [], { ...extra, PION_BIN_DIR: 'relative' }, 1).stderr, /absolute/);
   assert.equal(existsSync(join(f.dir, 'relative')), false);
   mkdirSync(f.dist);
   writeFileSync(join(f.dist, 'keep'), 'old');

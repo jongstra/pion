@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
     --help|-h)
       echo 'Usage: sh install.sh [--stable | --tag vX.Y.Z]'
       echo '  --stable       Latest stable GitHub release'
-      echo '  --tag TAG      Exact release or candidate, e.g. v1.0.0-rc.8'
+      echo '  --tag TAG      Exact release or candidate, e.g. v1.0.0'
       echo '  No options     This checkout, including local changes'
       exit 0 ;;
     *) echo "ERROR: unknown option '$1'. Use sh install.sh --help." >&2; exit 1 ;;
@@ -42,12 +42,12 @@ if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.e
 fi
 
 PION_DIR="$(node -e 'const p=require("path"),f=require("fs");console.log(p.dirname(f.realpathSync(process.argv[1])))' "$0")"
+PION_SOURCE=$PION_DIR
+. "$PION_DIR/lib/install-paths.sh"
 if [ -n "$RELEASE" ]; then
   exec node "$PION_DIR/scripts/install-release.mjs" "$@"
 fi
 echo "==> Pion bootstrap from $PION_DIR"
-PION_SOURCE=$PION_DIR
-. "$PION_DIR/lib/install-paths.sh"
 
 # Build the installed runtime: pion runs from $PION_DIST_DIR, not from this
 # checkout. Staged build + swap keeps the old runtime intact if npm ci fails,

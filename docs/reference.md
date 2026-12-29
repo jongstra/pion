@@ -129,8 +129,8 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.8` |
-| Return to a known release | `sh install.sh --tag v0.9.4` |
+| Install an exact version | `sh install.sh --tag v1.0.0` |
+| Return to the previous stable release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
 If your checkout predates these options, update `main` with
@@ -161,8 +161,8 @@ inspect them and move the backup aside before retrying.
 
 ## Version compatibility
 
-Starting with **1.0.0**, Pion follows [Semantic Versioning](https://semver.org/).
-Candidates are for testing and can still change before the final release.
+Pion follows [Semantic Versioning](https://semver.org/) from **1.0.0** onward.
+Prereleases are for testing and can change before release.
 
 - **Within 1.x**, documented Pion commands, options and exit codes retain
   their meaning. Existing supported settings and grants continue to work
@@ -221,9 +221,9 @@ more readily. Setup also offers [regular Glimmer](https://huggingface.co/Shifted
 On M1/M2 Macs, try **Float16 Activations** for Glimmer and 4-bit Spark in
 oMLX’s advanced model settings. Sharp Spark already uses FP16.
 
-Setup replaces untouched first-run defaults. Once you have a saved chat or
-edited settings, it keeps existing choices. It preserves model approvals that
-cover your selection. New servers allow their models. On existing servers,
+Setup replaces only untouched first-run defaults. If you have used a project,
+saved a chat, edited settings or configured a session folder, it keeps your
+servers and approvals. New servers allow their models. On existing servers,
 choose one additional ID or allow all. If another session changes the
 configuration during setup, review it and retry.
 
@@ -308,8 +308,14 @@ clear temporary grants.
 
 A `/mode` restart keeps your current title and the file selected with
 `--session`, even after `/reload` before your first message. Use `/name`
-to change the title. If the file disappears or belongs to a different
-chat, Pion stops the switch. Restore the original or use `pion --resume`.
+to change the title.
+
+**Use one terminal per chat.** A change to Sensitive or strict secrets
+doesn't update other open copies. If the saved protection differs or the
+file changes identity, Pion stops mode switches, Git Ask activation,
+forks and clones. You can still use `/mode git off`. Close the other
+copies and reopen the saved chat with `pion --resume` or
+`pion --session FILE`. If the file is missing, restore it first.
 
 The exit hint uses `--session` with the saved file. For cache reuse, keep the same
 model, tools and network settings. Server eviction, a tool change or

@@ -115,13 +115,13 @@ model servers or grants.
 3. [CI](../.github/workflows/ci.yml) tests Linux on Node 22.19.0 and 24
    with development and production dependencies, plus install, reinstall
    and uninstall. Ubuntu grants Bubblewrap user namespaces on disposable
-   runners. Node 26 covers upgrades. macOS on Node 24 checks installed
+   runners. Node 26 covers both upgrade paths. macOS on Node 24 checks installed
    tools, folder scans, shell cancellation and saved-session replay.
 4. Test `sh install.sh` from a clean checkout in a disposable home.
    [Release selection](../scripts/install-release.mjs) must fetch an exact
    tag and verify the package. Test `--tag` after publishing the tag.
-   Mark candidates as prereleases and verify `--stable` still installs the
-   previous stable version.
+   Mark candidates as prereleases. After publishing, verify `--stable` installs
+   the latest full release, including when a newer candidate exists.
 
 Trim only staged dependencies, before validation. Check compiled counterparts
 and retain both Linux seccomp binaries on Linux and WSL. Remove a legacy
@@ -222,8 +222,12 @@ rules. Keep those builders independent. Leave `writeRoots` here so
   `retractedDomains` and identifiable superseded runtime roots are deliberate
   exceptions. Keep `~/.context/auth.json` denied and protect the shared store.
 - Send active project, session ID and absolute transcript path over the
-  private child channel. Match the saved header ID before changing modes
-  and again after the child exits. Recompute policy and reopen that file.
+  private child channel. Under the project lock, check the header ID,
+  final newline and latest Sensitive marker before changing modes, enabling
+  Git Ask or saving a marker. A failed marker write must restore the project
+  settings. Always allow Git revocation. Check the chat again after child
+  exit and before a fork or clone.
+  Recompute policy and reopen that file.
   Before the first turn, carry the chat's Sensitive lock separately from
   launch-wide flags. Keep an absent `--session` destination across reloads
   of that chat only. Otherwise resume unsaved chats by ID.

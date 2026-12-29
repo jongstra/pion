@@ -72,6 +72,23 @@ test("the launcher checks the saved chat ID again after the child exits", () => 
   assert.equal(readFileSync(file, "utf8"), replacement);
 });
 
+test("the launcher checks the saved Sensitive setting again after the child exits", () => {
+  for (const lock of ['1', 'strict', undefined]) {
+    const expected = lock === 'strict' ? 0 : 1;
+    const f = fixture();
+    const file = join(f.repo, 'saved.jsonl'), flag = join(f.repo, 'switch');
+    writeFileSync(flag, '');
+    const saved = [{ type: 'session', id: 'alpha' }, { type: 'custom', customType: 'pion-sensitive', data: true },
+      { type: 'custom', customType: 'pion-sensitive-strict', data: true }].map(e => JSON.stringify(e)).join('\n') + '\n';
+    writeFileSync(file, saved);
+    const result = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: 'alpha', PI_STUB_FILE: file,
+      ...(lock && { PI_STUB_SENSITIVE: lock }) });
+    assert.equal(result.status, expected, result.stderr);
+    assert.equal(result.runs.length, expected ? 1 : 2);
+    assert.equal(readFileSync(file, 'utf8'), saved);
+  }
+});
+
 test("restart distinguishes a pending file from a missing transcript or an occupied destination", () => {
   for (const [pending, exists, expected] of [[true, false, 0], [false, false, 1], [true, true, 1]]) {
     const f = fixture();

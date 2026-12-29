@@ -36,10 +36,11 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - run: npm ci --omit=dev --omit=peer
-      - name: Check the previous release upgrade and installed entry points
+      - name: Check upgrades from the previous candidate and stable release
         run: |
           export npm_config_cache="$(npm config get cache)"
           node --import ./test/isolate-home.mjs test/upgrade.mjs
+          node --import ./test/isolate-home.mjs test/upgrade.mjs --stable
 
   macos:
     runs-on: macos-15

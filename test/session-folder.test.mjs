@@ -3,7 +3,7 @@
 // or any folder the user can write. The launcher overrules it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SESSION_DIR_ENV, defaultSessionFolder, matchesSession, pinnedSessionFolder } from '../lib/session-folder.mjs';
@@ -37,6 +37,29 @@ test('session identity comes from the first parsed entry within the pinned heade
   assert.ok(matchesSession(file, 'alpha'));
   writeFileSync(file, header.padStart(1024 * 1024 + 1));
   assert.equal(matchesSession(file, 'alpha'), false);
+});
+
+test('protection checks follow Pi markers across chunks, ignore quoted text and never repair a partial file', t => {
+  const { root } = setup();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'chat.jsonl');
+  const header = '{"type":"session","id":"chat"}\n';
+  const ordinary = '{"type":"custom","customType":"pion-sensitive","data":true}\n';
+  const strict = '{"type":"custom","customType":"pion-sensitive-strict","data":true}\n';
+  const leave = ordinary.replace('true', 'false');
+  const message = JSON.stringify({ type: 'message', content: 'π'.repeat(80000) + leave }) + '\n';
+  const prefix = header + ordinary;
+  const body = prefix + ' '.repeat(65536 - prefix.length - 37) + strict + message + 'pion-sensitive\n';
+  writeFileSync(file, body);
+  assert.ok(matchesSession(file, 'chat', 'strict'));
+  assert.equal(matchesSession(file, 'chat', '1'), false);
+  writeFileSync(file, body + leave);
+  assert.ok(matchesSession(file, 'chat', false));
+  writeFileSync(file, body + leave + ordinary.replace('pion-', 'pion\\u002d'));
+  assert.ok(matchesSession(file, 'chat', '1'));
+  writeFileSync(file, body.trimEnd());
+  assert.equal(matchesSession(file, 'chat', 'strict'), false);
+  assert.equal(readFileSync(file, 'utf8'), body.trimEnd());
 });
 
 test('the names match the pinned pi: its environment variable and its default folder', async () => {

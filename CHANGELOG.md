@@ -1,5 +1,26 @@
 # What changed
 
+## 1.0.0 (December 2026)
+
+Pion’s first stable release starts the [1.x compatibility commitment](docs/reference.md#version-compatibility).
+New projects still start with **Network CLOSED · Git OFF**.
+
+- Type at **›** while Pion starts. **Enter** queues your first message
+  until the sandbox is ready. Use `/doctor` for startup times and warnings.
+- `/mode` puts Daily and Sensitive first. **Sensitive + strict** also
+  blocks project keys and protected build settings. Saved chats and their
+  forks remember this choice.
+- Mode changes, enabling Git Ask, forks and clones stop if another
+  window changed the chat’s protection. Close other copies and reopen
+  the chat. A failed chat save restores the project permissions. Check
+  `/doctor` before using a chat saved with a candidate. If needed, choose
+  `/mode sensitive strict` again.
+- `pion setup` keeps existing servers and approvals when you use a custom
+  chat folder or edit settings. Installer paths must be absolute.
+
+To upgrade, close Pion and run `sh install.sh --stable` in a current
+checkout. [Upgrade and rollback instructions](docs/reference.md#updating)
+
 ## 1.0.0-rc.8 (December 2026)
 
 - Switching to Closed before the first message keeps a chat Sensitive.

@@ -16,6 +16,7 @@ import { discoverModels } from "../lib/provider-models.mjs";
 import { checkToolCall } from "../lib/model-check.mjs";
 import { MODELS, SERVERS, emulatesBf16, isModel, preferredServer, suggestions } from "../lib/model-servers.mjs";
 import { SetupStopped, setup, typedAddress } from "../lib/setup.mjs";
+import { SESSION_DIR_ENV } from "../lib/session-folder.mjs";
 import { noLocalServer, tempFolder } from "./home-fixture.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -24,6 +25,7 @@ const skip = await noLocalServer();
 const MAC = { mac: true, omlx: true, emulatesBf16: false, memory: 64, container: false };
 const LINUX = { mac: false, omlx: false, emulatesBf16: false, memory: 16, container: false };
 const FILES = ["models.json", "auth.json", "settings.json"];
+delete process.env[SESSION_DIR_ENV]; // Ignore the host's session storage preference.
 
 /** A config folder as a first install leaves it. The servers are never the
  * real addresses: something may run there on the machine that tests. */
@@ -286,6 +288,9 @@ test("the first server stays for someone who uses it", { skip }, async t => {
   /** @type {Record<string, (dir: string) => void>} */
   const uses = {
     "a saved chat": dir => { mkdirSync(join(dir, "sessions/--work--"), { recursive: true }); writeFileSync(join(dir, "sessions/--work--/1.jsonl"), "{}\n"); },
+    "project state from an external --session": dir => mkdirSync(join(dir, "projects/work"), { recursive: true }),
+    "a custom session directory": dir => writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...json(dir, "settings.json"), sessionDir: "sessions-2" })),
+    "edited image settings": dir => writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...json(dir, "settings.json"), images: { blockImages: true } })),
     "another default model": dir => writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...json(dir, "settings.json"), defaultModel: "mine" })),
     "a key": dir => writeFileSync(join(dir, "auth.json"), JSON.stringify({ unsloth: { type: "api_key", key: "mine" } })),
   };
@@ -297,6 +302,11 @@ test("the first server stays for someone who uses it", { skip }, async t => {
   };
   for (const [name, use] of Object.entries(uses)) assert.deepEqual(await after(use), [["omlx", "unsloth"], ["unsloth/**", "omlx/**"]], name);
   assert.deepEqual(await after(dir => mkdirSync(join(dir, "sessions/--work--"), { recursive: true })), [["omlx"], ["omlx/**"]], "an empty folder is no chat");
+  const custom = tempFolder('pion-external-sessions-');
+  writeFileSync(join(custom, "1.jsonl"), "{}\n");
+  process.env[SESSION_DIR_ENV] = custom;
+  t.after(() => { delete process.env[SESSION_DIR_ENV]; });
+  assert.deepEqual(await after(() => {}), [["omlx", "unsloth"], ["unsloth/**", "omlx/**"]], "session directory from environment");
 });
 
 test("a missing, malformed or late key can still be entered", { skip }, async t => {

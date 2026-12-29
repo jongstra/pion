@@ -19,6 +19,14 @@ const repo = () => tempFolder("pion-repo-");
 /** @type {(cwd: string, f: string) => any} */
 const readPi = (cwd, f) => JSON.parse(readFileSync(projectStatePath(cwd, f), "utf8"));
 
+test("a profile write failure cannot publish wider project preferences", () => {
+  const cwd = repo();
+  mkdirSync(projectStatePath(cwd, 'sandbox.json'), { recursive: true });
+  assert.throws(() => applyMode(cwd, 'open', org, { gitAuth: 'ask' }));
+  assert.equal(getMode(cwd), 'closed');
+  assert.equal(effectiveAccess(cwd).gitAuth, 'off');
+});
+
 test("the default mode is closed; open mode is allowed until a policy forbids it", () => {
   const cwd = repo();
   assert.equal(getMode(cwd), "closed");
