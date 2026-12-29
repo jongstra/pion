@@ -222,13 +222,18 @@ rules. Keep those builders independent. Leave `writeRoots` here so
   `retractedDomains` and identifiable superseded runtime roots are deliberate
   exceptions. Keep `~/.context/auth.json` denied and protect the shared store.
 - Send active project, session ID and absolute transcript path over the
-  private child channel. Wait for close, recompute policy and reopen that
-  exact file. Before the first turn, keep an explicit `--session` destination
-  only while it is still absent. Otherwise resume unsaved chats by ID.
+  private child channel. Match the saved header ID before changing modes
+  and again after the child exits. Recompute policy and reopen that file.
+  Before the first turn, carry the chat's Sensitive lock separately from
+  launch-wide flags. Keep an absent `--session` destination across reloads
+  of that chat only. Otherwise resume unsaved chats by ID.
   Preserve `--no-session` and confirm any unsaved loss. Never substitute a
   different chat. [Restart arguments](../lib/restart-args.mjs) strip old
   selectors, names, prompts and attachments. Only unsaved titles need to
   travel with the restart. Test with Pi's parser.
+- If policy interrupts session startup, finish recording missing Sensitive
+  markers for the same chat on a successful sandbox retry. Keep tools
+  blocked if the transcript changed or saving fails.
 - Disable automatic terminal resume tokens. Build the copyable `pion --session`
   hint from safe flags only. Retain review, tools, exclusions, strict secrets,
   provider and exact model. Omit review's generated tool list. Original

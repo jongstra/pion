@@ -114,6 +114,9 @@ export default function (pi: ExtensionAPI) {
       const limitations = fewNotices([...staysOpen], staysOpen, MAX_NOTICES).map(noticeLine);
       const prepared = performance.now();
       await startSandbox(runtime, ctx.cwd, limitations);
+      // A broken policy can interrupt the mode hook before it records
+      // this chat's restrictions. Finish that work before reporting success.
+      sandboxState.saveSensitive?.(ctx);
       sandboxState.scanSummary = summary;
       if (startup) {
         const ready = performance.now();

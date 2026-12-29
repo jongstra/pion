@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.7` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.8` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -306,8 +306,10 @@ choose a chat. You can select another project’s chat explicitly.
 Inside Pion, `/new`, `/resume`, `/fork` and `/clone`
 clear temporary grants.
 
-A `/mode` restart keeps the current chat title and the file you selected
-with `--session`, even before the first message. Use `/name` to change the title.
+A `/mode` restart keeps your current title and the file selected with
+`--session`, even after `/reload` before your first message. Use `/name`
+to change the title. If the file disappears or belongs to a different
+chat, Pion stops the switch. Restore the original or use `pion --resume`.
 
 The exit hint uses `--session` with the saved file. For cache reuse, keep the same
 model, tools and network settings. Server eviction, a tool change or
@@ -411,6 +413,8 @@ compare a named file. Diffs allow 128 KiB and 2,000 lines per side.
 `/doctor` for details. Print and JSON runs warn on stderr without naming
 private paths. A failed startup or refresh blocks tools and model
 requests. Fix the issue and run `/sandbox-enable` to retry.
+If `/doctor` shows unsaved Sensitive changes, finish this step before
+quitting so the chat keeps its protections on resume.
 **Waiting for model** appears after five seconds of silence and sends no extra requests.
 
 **Writes blocked** means Pion could not inspect some paths and blocked

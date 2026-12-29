@@ -1,5 +1,17 @@
 # What changed
 
+## 1.0.0-rc.8 (December 2026)
+
+- Switching to Closed before the first message keeps a chat Sensitive.
+  Empty forks also keep inherited strict secrets across mode changes.
+- After a policy repair, `/sandbox-enable` finishes saving Sensitive and
+  strict settings. `/doctor` flags changes that still need saving.
+- `/mode` stops if another chat has replaced the active transcript.
+- `/reload` followed by `/mode` keeps the file chosen with `--session`.
+
+If you used either of the first two workflows on RC7, reopen the chat
+with `pion --sensitive --resume`. Add `--strict-secrets` if needed.
+
 ## 1.0.0-rc.7 (December 2026)
 
 - After a failed sandbox start, `/sandbox-enable` refreshes the network and

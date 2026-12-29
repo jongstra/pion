@@ -5,7 +5,7 @@
 // Slash commands, completion and the editor in the real pi loader (see extension-fixture.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { piImport, cwd, agentDir, CombinedAutocompleteProvider, Editor, result, ext, tick, tui, themeStub, sessionStart } from "./extension-fixture.mjs";
@@ -152,7 +152,7 @@ test('Sensitive can add strict secrets to a closed chat, with consent and a back
   assert.equal(entries.length, 1);
   accept = true;
   await change('sensitive strict', ctx);
-  assert.equal(restarts[0].sensitive, true);
+  assert.equal(restarts[0].sensitive, 'strict');
   assert.equal(restarts[0].strictSecrets, true);
   assert.deepEqual(entries.map(e => e.customType), ['pion-sensitive', 'pion-sensitive-strict']);
   applyMode(folder, 'open', undefined, { gitAuth: 'ask' });
@@ -224,6 +224,68 @@ test('fork and clone keep the stronger Sensitive protection across earlier branc
     await start('new');
     assert.equal(effectivePolicy(folder).mode, 'open');
     assert.equal(effectivePolicy(folder).strictSecrets, false);
+  }
+});
+
+test('before the first turn, Closed retains Sensitive and an empty fork keeps its inherited strict lock', async t => {
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const { applyMode, effectiveAccess } = await import('../lib/mode.mjs');
+  const { sessionRestrictions } = await import('../lib/session-options.mjs');
+  const folder = mkdtempSync(join(tmpdir(), 'pion-empty-lock-'));
+  const extension = ext('mode.ts'), send = process.send;
+  const ui = { notify() {}, setStatus() {}, theme: { fg: (_, text) => text }, confirm: assert.fail };
+  const ctx = { cwd: folder, hasUI: true, ui, shutdown() {} };
+  const start = reason => sessionStart(extension, ui, ctx, reason);
+  const message = () => ctx.sessionManager.appendMessage({ role: 'user', content: 'first', timestamp: Date.now() });
+  const check = strict => {
+    const { mode, sensitive, gitAuth } = effectiveAccess(folder);
+    assert.deepEqual([mode, sensitive, gitAuth, sessionRestrictions().strictSecrets], ['closed', true, 'off', strict]);
+  };
+  let request;
+  process.send = value => { request = value; };
+  t.mock.method(result.runtime, 'appendEntry', (type, data) => ctx.sessionManager.appendCustomEntry(type, data));
+  t.after(() => {
+    process.send = send;
+    for (const key of ['PION_SENSITIVE', 'PION_SENSITIVE_SESSION', 'PION_DAILY_PROJECT']) delete process.env[key];
+    rmSync(folder, { recursive: true, force: true });
+  });
+  for (const [strict, action] of [[false, 'closed'], [true, 'sensitive'], [true, 'closed']]) {
+    applyMode(folder, 'open', undefined, { gitAuth: 'ask' });
+    ctx.sessionManager = SessionManager.create(folder);
+    if (strict) {
+      message();
+      ctx.sessionManager.appendCustomEntry('pion-sensitive', true);
+      ctx.sessionManager.appendCustomEntry('pion-sensitive-strict', true);
+      await start('resume');
+      ctx.sessionManager = SessionManager.create(folder);
+      await start('fork');
+    } else {
+      process.env.PION_SENSITIVE = '1';
+      await start('startup');
+    }
+    check(strict);
+    request = undefined;
+    await extension.commands.get('mode').handler(action, ctx);
+    assert.equal(request.sensitive, strict ? 'strict' : '1');
+    assert.equal(request.strictSecrets, undefined, 'an inherited lock must not become launch-wide');
+    assert.ok(!existsSync(ctx.sessionManager.getSessionFile()));
+    delete process.env.PION_SENSITIVE;
+    process.env.PION_SENSITIVE_SESSION = request.sensitive;
+    ctx.sessionManager = SessionManager.create(folder);
+    await start('startup');
+    check(strict);
+    message();
+    const file = ctx.sessionManager.getSessionFile();
+    delete process.env.PION_SENSITIVE_SESSION;
+    process.env.PION_DAILY_PROJECT = folder;
+    ctx.sessionManager = SessionManager.open(file);
+    await start('startup');
+    check(strict);
+    ctx.sessionManager = SessionManager.create(folder);
+    await start('new');
+    assert.equal(effectiveAccess(folder).mode, 'open');
+    assert.equal(sessionRestrictions().strictSecrets, false);
+    delete process.env.PION_DAILY_PROJECT;
   }
 });
 
@@ -346,6 +408,41 @@ test('/mode confirms widening network access and resumes a saved chat without as
   assert.doesNotMatch(prompts[0], /discard|session resumes/i);
 });
 
+test('/mode refuses a different chat at the same path, including a replacement during confirmation', async t => {
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const { applyMode, preferences } = await import('../lib/mode.mjs');
+  const extension = ext('mode.ts'), change = extension.commands.get('mode').handler;
+  const chat = () => {
+    const manager = SessionManager.create(cwd);
+    manager.appendMessage({ role: 'user', content: 'saved', timestamp: Date.now() });
+    return manager;
+  };
+  const sessionManager = chat(), file = sessionManager.getSessionFile();
+  const original = readFileSync(file), other = readFileSync(chat().getSessionFile());
+  const notices = [], requests = [], send = process.send;
+  t.after(() => { process.send = send; applyMode(cwd, 'closed'); });
+  process.send = value => requests.push(value);
+  t.mock.method(result.runtime, 'appendEntry', (type, data) => sessionManager.appendCustomEntry(type, data));
+  const ctx = { cwd, sessionManager, hasUI: true, shutdown() {}, ui: {
+    notify: text => notices.push(text), setStatus() {}, theme: { fg: (_, text) => text }, confirm: assert.fail,
+  } };
+  applyMode(cwd, 'restricted');
+  await sessionStart(extension, ctx.ui, ctx, 'resume');
+  const before = preferences(cwd);
+  for (const during of [false, true]) {
+    writeFileSync(file, during ? original : other);
+    ctx.ui.confirm = async () => { writeFileSync(file, other); return true; };
+    await change(during ? 'sensitive strict' : 'sensitive', ctx);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(preferences(cwd), before);
+    assert.deepEqual(readFileSync(file), other);
+    assert.match(notices.at(-1), /session file|transcript/i);
+  }
+  writeFileSync(file, original);
+  await change('sensitive', ctx);
+  assert.equal(requests[0].sessionFile, file, 'restoring the original ID is safe');
+});
+
 test('/mode keeps only the active pending transcript and title', async t => {
   const { SessionManager } = await piImport('dist/core/session-manager.js');
   const { applyMode, getMode } = await import('../lib/mode.mjs');
@@ -368,6 +465,7 @@ test('/mode keeps only the active pending transcript and title', async t => {
   applyMode(cwd, 'restricted');
   await sessionStart(extension, ctx.ui, ctx, 'startup');
   ctx.sessionManager.appendSessionInfo('Updated');
+  await sessionStart(extension, ctx.ui, ctx, 'reload');
   ctx.ui.confirm = async () => { writeFileSync(file, 'claimed while choosing'); return true; };
   await mode('open', ctx);
   assert.equal(restarts.length, 0);
@@ -400,6 +498,7 @@ test('/mode keeps only the active pending transcript and title', async t => {
   assert.match(notices.at(-1), /session file|transcript/i);
   ctx.sessionManager = SessionManager.create(cwd);
   await sessionStart(extension, ctx.ui, ctx, 'new');
+  await sessionStart(extension, ctx.ui, ctx, 'reload');
   await mode('closed', ctx);
   assert.equal(restarts[2].sessionFile, undefined);
   assert.equal(restarts[2].pendingName, undefined);

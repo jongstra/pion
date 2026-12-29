@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SESSION_DIR_ENV, defaultSessionFolder, pinnedSessionFolder } from '../lib/session-folder.mjs';
+import { SESSION_DIR_ENV, defaultSessionFolder, matchesSession, pinnedSessionFolder } from '../lib/session-folder.mjs';
 
 /** A project and a config home; `project` and `own` are the two settings files' text.
  * @param {string} [project] @param {string} [own] */
@@ -18,6 +18,26 @@ function setup(project, own) {
   if (own !== undefined) writeFileSync(join(agent, 'settings.json'), own);
   return { root, cwd, agent, pin: pinnedSessionFolder(cwd, agent) };
 }
+
+test('session identity comes from the first parsed entry within the pinned header limit', t => {
+  const { root } = setup();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'chat.jsonl');
+  const header = JSON.stringify({ type: 'session', id: 'alpha' });
+  assert.equal(matchesSession(file, 'alpha'), false);
+  assert.equal(matchesSession(root, 'alpha'), false);
+  for (const prefix of ['', '\ninvalid\r\n', ' '.repeat(4095)]) {
+    writeFileSync(file, prefix + header);
+    assert.ok(matchesSession(file, 'alpha'));
+    assert.equal(matchesSession(file, 'alph'), false);
+  }
+  writeFileSync(file, '{"type":"message","id":"alpha"}\n' + header);
+  assert.equal(matchesSession(file, 'alpha'), false);
+  writeFileSync(file, header.padStart(1024 * 1024));
+  assert.ok(matchesSession(file, 'alpha'));
+  writeFileSync(file, header.padStart(1024 * 1024 + 1));
+  assert.equal(matchesSession(file, 'alpha'), false);
+});
 
 test('the names match the pinned pi: its environment variable and its default folder', async () => {
   const { ENV_SESSION_DIR } = await import('../node_modules/@earendil-works/pi-coding-agent/dist/config.js');

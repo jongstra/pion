@@ -674,6 +674,7 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   await run(named, ['--session', file, '--name', 'Original'], async ({ send, waitFor, lists }) => {
     await waitFor(/sandbox (on|limited)/);
     await waitFor(/Session name set/, send('/name Current\r'));
+    await waitFor(/Reloaded keybindings/, send('/reload\r'));
     const from = send('/mode sensitive\r');
     await waitFor(() => modelLists >= lists + 2);
     await waitFor(/\x1b\[\?2004h[\s\S]*sandbox (on|limited)/, from);
@@ -686,6 +687,22 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   assert.deepEqual(transcript.filter(e => e.type === 'session_info').map(e => e.name), ['Current']);
   assert.ok(transcript.some(e => e.customType === 'pion-sensitive' && e.data === true));
   assert.equal(transcript.filter(e => e.message?.role === 'user').length, 1);
+
+  // An empty chat has no saved marker for the launcher to read. A switch
+  // to Closed must keep Sensitive, even if a later launch requests Daily.
+  const { projectStatePath } = await import(join(root, 'lib/paths.mjs'));
+  const state = projectStatePath(named, 'pion.json', agent), locked = join(fixture, 'locked.jsonl');
+  writeFileSync(state, JSON.stringify({ mode: 'open', gitAuth: 'ask' }));
+  await run(named, ['--sensitive', '--session', locked], async ({ send, waitFor }) => {
+    await waitFor(/sandbox (on|limited)/);
+    const from = send('/mode closed\r');
+    await waitFor(/\x1b\[\?2004h[\s\S]*sandbox (on|limited)/, from);
+    assert.ok(!existsSync(locked));
+    await waitFor(/PION_SMOKE_OK/, send('Save a Sensitive chat\r'));
+    send('\x04');
+  });
+  assert.equal((await launch(settings, ['--daily', '--session', locked], named)).sent, 1);
+  assert.ok(!JSON.parse(lastRequest).tools.some(t => t.function.name.startsWith('web_')));
 
   // Renaming a saved chat must not replay -n over its new title.
   const saved = join(fixture, 'saved.jsonl');

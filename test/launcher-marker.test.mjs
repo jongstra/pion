@@ -46,7 +46,7 @@ test("restart uses the active project and the exact saved transcript, including 
   mkdirSync(f.agentHome);
   const file = join(f.agentHome, "saved elsewhere.jsonl");
   const flag = join(f.repo, "switch"), log = join(f.repo, "cwd");
-  writeFileSync(file, "saved");
+  writeFileSync(file, JSON.stringify({ type: "session", id: "saved" }) + "\n");
   writeFileSync(flag, "");
   const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "saved",
     PI_STUB_CWD: other, PI_STUB_FILE: file, PI_STUB_LOG_CWD: log }, ["--name", "First chat", "--session", "/old/session.jsonl", "--session-dir", "saved", "--skill", "./skill"]);
@@ -57,6 +57,19 @@ test("restart uses the active project and the exact saved transcript, including 
   assert.ok(!runs[1].includes("/old/session.jsonl"));
   assert.ok(!runs[1].includes("First chat"));
   assert.equal(readFileSync(log, "utf8"), realpathSync(other));
+});
+
+test("the launcher checks the saved chat ID again after the child exits", () => {
+  const f = fixture();
+  const file = join(f.repo, "saved.jsonl"), flag = join(f.repo, "switch");
+  writeFileSync(flag, "");
+  const replacement = JSON.stringify({ type: "session", id: "bravo" }) + "\n";
+  writeFileSync(file, replacement);
+  const result = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "alpha", PI_STUB_FILE: file });
+  assert.equal(result.status, 1);
+  assert.equal(result.runs.length, 1);
+  assert.match(result.stderr, /could not resume/);
+  assert.equal(readFileSync(file, "utf8"), replacement);
 });
 
 test("restart distinguishes a pending file from a missing transcript or an occupied destination", () => {

@@ -37,16 +37,20 @@ test('launch presets are explicit, scoped and never inherited from the shell', (
   }
 });
 
-test('a strict preset restart adds file protection to an empty chat and removes Daily', () => {
-  const f = fixture(), file = join(f.repo, 'child.json'), flag = join(f.repo, 'start');
-  writeFileSync(flag, '');
-  const result = runLauncher(f, { PI_STUB_ENV: file, PI_STUB_FLAG: flag, PI_STUB_SESSION: 'sid', PI_STUB_STRICT: '1' }, ['--daily']);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.runs.length, 2);
-  const env = json(file);
-  assert.equal(env.PION_DAILY_PROJECT, undefined);
-  assert.equal(env.PION_SENSITIVE, '1');
-  assert.equal(env.PION_STRICT_SECRETS, '1');
+test('a restart carries the empty chat’s lock independently of launch-wide strict secrets', () => {
+  for (const [lock, strict] of [['1', '0'], ['strict', '0'], ['strict', '1']]) {
+    const f = fixture(), file = join(f.repo, 'child.json'), flag = join(f.repo, 'start');
+    writeFileSync(flag, '');
+    const result = runLauncher(f, { PI_STUB_ENV: file, PI_STUB_FLAG: flag, PI_STUB_SESSION: 'sid',
+      PI_STUB_SENSITIVE: lock, PI_STUB_STRICT: strict }, ['--daily']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.runs.length, 2);
+    const env = json(file);
+    assert.equal(env.PION_DAILY_PROJECT, undefined);
+    assert.equal(env.PION_SENSITIVE_SESSION, lock);
+    assert.equal(env.PION_SENSITIVE, undefined, 'the lock belongs only to the restarting chat');
+    assert.equal(env.PION_STRICT_SECRETS, strict === '1' ? '1' : undefined);
+  }
 });
 
 test("Pion help works offline before setup, without sandbox binaries or a pi launch", () => {

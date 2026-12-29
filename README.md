@@ -27,8 +27,8 @@ sh install.sh --stable
 ```
 
 This installs the [latest stable release](https://github.com/jongstra/pion/releases/latest).
-To try **[1.0.0-rc.7](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.7)**,
-use `sh install.sh --tag v1.0.0-rc.7` instead. This guide describes the candidate.
+To try **[1.0.0-rc.8](https://github.com/jongstra/pion/releases/tag/v1.0.0-rc.8)**,
+use `sh install.sh --tag v1.0.0-rc.8` instead. This guide describes the candidate.
 [Updates, rollback and 1.x compatibility](docs/reference.md#updating)
 
 ### Set up a model

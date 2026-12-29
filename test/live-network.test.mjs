@@ -37,7 +37,7 @@ async function launch(mode = 'open', gitAuth = 'ask', { autoStart = true, git = 
   };
   if (autoStart) await event('session_start', { reason: 'new' });
   const doctor = loaded.extensions.find(e => e.commands.has('doctor')).commands.get('doctor');
-  return { ctx, status, run, notices, event, change, start, active: () => active,
+  return { ctx, status, run, notices, event, change, start, loaded, modeExt, active: () => active,
     diagnose: (args = '') => doctor.handler(args, ctx) };
 }
 
@@ -69,6 +69,66 @@ test('a first successful retry restores access indicators and the available tool
     const report = JSON.parse(app.notices.at(-1));
     assert.equal(report.mode, mode);
     assert.deepEqual(report.loadedTools, app.active());
+  }
+});
+
+test('repairing policy finishes saving Sensitive and strict once, including upgrades of existing chats', async t => {
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const { sessionRestrictions } = await import('../lib/session-options.mjs');
+  mkdirSync('.pi', { recursive: true });
+  const policy = '.pi/policy.json';
+  t.after(() => {
+    rmSync(policy, { force: true });
+    for (const key of ['PION_SENSITIVE', 'PION_STRICT_SECRETS', 'PION_SENSITIVE_SESSION']) delete process.env[key];
+    endLaunch();
+  });
+  for (const existing of [false, true]) {
+    const app = await launch('open', 'ask', { autoStart: false, git: true });
+    const manager = SessionManager.create(cwd);
+    const message = () => manager.appendMessage({ role: 'user', content: 'fixture', timestamp: Date.now() });
+    message();
+    if (existing) manager.appendCustomEntry('pion-sensitive', true);
+    app.ctx.sessionManager = manager;
+    app.loaded.runtime.appendEntry = (type, data) => app.ctx.sessionManager.appendCustomEntry(type, data);
+    const startMode = () => app.modeExt.handlers.get('session_start')[0]({ reason: 'startup' }, app.ctx);
+    const locks = () => SessionManager.open(manager.getSessionFile()).getEntries()
+      .filter(e => e.type === 'custom').map(e => e.customType);
+    process.env.PION_SENSITIVE = process.env.PION_STRICT_SECRETS = '1';
+    writeFileSync(policy, '{');
+    assert.throws(startMode, /invalid .*policy/);
+    await assert.rejects(app.event('session_start', { reason: 'startup' }), /invalid .*policy/);
+    await assert.rejects(app.run('sandbox-enable'), /invalid .*policy/);
+    assert.deepEqual(locks(), existing ? ['pion-sensitive'] : []);
+    rmSync(policy);
+    await app.diagnose();
+    assert.match(app.notices.at(-1), /Sensitive chat.*not saved.*sandbox-enable/);
+    if (existing) {
+      const file = manager.getSessionFile(), original = readFileSync(file);
+      const other = JSON.stringify({ type: 'session', id: 'replacement' }) + '\n';
+      writeFileSync(file, other);
+      await assert.rejects(app.run('sandbox-enable'), /Session file changed/);
+      assert.equal(sandboxState.ready, false);
+      assert.equal(readFileSync(file, 'utf8'), other);
+      writeFileSync(file, original);
+    }
+    await app.run('sandbox-enable');
+    await app.run('sandbox-enable');
+    assert.deepEqual(app.active(), ['read']);
+    assert.match(app.status.get('sandbox'), /strict secrets/);
+    await app.diagnose();
+    assert.match(app.notices.at(-1), /Sensitive chat.*resume Closed with Git Off/);
+    message();
+    assert.deepEqual(locks(), ['pion-sensitive', 'pion-sensitive-strict']);
+    assert.equal(preferences(cwd).mode, 'open');
+    endLaunch();
+    delete process.env.PION_SENSITIVE;
+    delete process.env.PION_STRICT_SECRETS;
+    delete process.env.PION_SENSITIVE_SESSION;
+    app.ctx.sessionManager = SessionManager.open(manager.getSessionFile());
+    startMode();
+    const { mode, gitAuth } = effectiveAccess(cwd);
+    assert.deepEqual([mode, gitAuth, sessionRestrictions().strictSecrets], ['closed', 'off', true]);
+    delete process.env.PION_SENSITIVE_SESSION;
   }
 });
 

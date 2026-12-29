@@ -1,6 +1,5 @@
-import { parseArgs, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { parseArgs, type ExtensionAPI, type ExtensionContext, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
 import { audit } from '../lib/audit.mjs';
 import { visible } from '../lib/display.mjs';
 import { ceiling } from '../lib/live-network.mjs';
@@ -8,7 +7,8 @@ import { present } from '../lib/paths.mjs';
 import { sandboxState } from '../lib/sandbox-state.mjs';
 import { applyMode, effectiveAccess, preferences, openModeAllowed, repoStateNotice, type Access } from '../lib/mode.mjs';
 import { baseProfile } from '../lib/profiles.mjs';
-import { secretStatus, sessionRestrictions } from '../lib/session-options.mjs';
+import { matchesSession } from '../lib/session-folder.mjs';
+import { secretStatus, sensitiveSession, sessionRestrictions } from '../lib/session-options.mjs';
 import { registerGitRemote } from './git-remote.ts';
 
 const network = {
@@ -35,6 +35,9 @@ const choices = Object.entries(actions).map(([value, description]) => ({ value, 
 const presets = choices.filter(item => Object.hasOwn(quick, item.value));
 const marker = 'pion-sensitive';
 const strictMarker = 'pion-sensitive-strict';
+const changedTranscript = 'Session file changed or disappeared. Check the transcript before restarting.';
+const hasTurn = (entries: SessionEntry[]) =>
+  entries.some(e => e.type === 'message' && (e.message.role === 'user' || e.message.role === 'assistant'));
 function marked(ctx: ExtensionContext) {
   const entry = ctx.sessionManager?.getEntries().findLast(e =>
     e.type === 'custom' && (e.customType === marker || e.customType === strictMarker && e.data === true));
@@ -67,7 +70,6 @@ function info(ctx: ExtensionContext, current: ReturnType<typeof effectiveAccess>
 
 export default function (pi: ExtensionAPI) {
   const git = registerGitRemote(pi, status);
-  let opened: { file: string; saved: boolean; startup: boolean } | undefined;
   // Keep the original boolean entry so older releases also resume Closed.
   function rememberSensitive(locked: ReturnType<typeof marked>, strict: boolean) {
     if (!locked) pi.appendEntry(marker, true);
@@ -101,19 +103,35 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_start', ({ reason }, ctx) => {
     // Pi delays writing even an explicit --session file until the first
     // turn. A later /new, /fork or /resume owns its own path and name.
-    const file = ctx.sessionManager?.getSessionFile?.();
-    opened = file ? { file, saved: present(file), startup: reason === 'startup' } : undefined;
+    const file = ctx.sessionManager?.getSessionFile?.(), id = ctx.sessionManager?.getSessionId?.();
+    const previous = sandboxState.openedSession;
+    const reload = reason === 'reload' && previous?.id === id && previous?.file === file;
+    const opened = reload ? previous : file ? { id, file, saved: present(file), startup: reason === 'startup' } : undefined;
+    sandboxState.openedSession = opened;
     const name = process.env.PION_PENDING_NAME;
     delete process.env.PION_PENDING_NAME;
     if (name && reason === 'startup' && !opened?.saved) pi.setSessionName(name);
     // /fork and /clone copy only the selected ancestry. Keep the stronger
     // restriction even when the branch predates its marker. Other chats
-    // start from their own history. The launcher clears this on restart.
+    // start from their own history. On startup the launcher supplies only
+    // the restarting chat's lock, never an inherited shell value.
     const locked = marked(ctx);
-    const parent = reason === 'fork' ? process.env.PION_SENSITIVE_SESSION : undefined;
+    const parent = reason === 'fork' || reason === 'startup' || reload ? process.env.PION_SENSITIVE_SESSION : undefined;
     const restriction = parent === 'strict' ? parent : locked || (parent === '1' ? parent : undefined);
     if (restriction) process.env.PION_SENSITIVE_SESSION = restriction;
     else delete process.env.PION_SENSITIVE_SESSION;
+    // Stage only missing markers before reading policy. A failed startup
+    // can then complete this exact chat on /sandbox-enable. Read the
+    // markers again on retry in case only the first append succeeded.
+    const strict = sessionRestrictions().strictSecrets;
+    sandboxState.saveSensitive = sensitiveSession() && (!locked || strict && locked !== 'strict') ? active => {
+      const manager = active.sessionManager;
+      if (manager.getSessionId() !== id || manager.getSessionFile() !== file) throw new Error(changedTranscript);
+      const saved = opened?.saved || hasTurn(manager.getEntries());
+      if (file && (saved ? !matchesSession(file, id) : present(file))) throw new Error(changedTranscript);
+      rememberSensitive(marked(active), strict);
+      sandboxState.saveSensitive = undefined;
+    } : undefined;
     const current = effectiveAccess(ctx.cwd);
     const saved = preferences(ctx.cwd).mode;
     const capped = saved === 'open' && !openModeAllowed(ctx.cwd);
@@ -124,7 +142,7 @@ export default function (pi: ExtensionAPI) {
     const notice = repoStateNotice(ctx.cwd);
     if (notice) ctx.ui.notify(notice, 'warning');
     if (current.sensitive) {
-      rememberSensitive(locked, sessionRestrictions().strictSecrets);
+      sandboxState.saveSensitive?.(ctx);
       ctx.ui.notify(info(ctx, current, gitLabel(ctx, current)), 'info');
     }
     git.sync(ctx);
@@ -218,18 +236,18 @@ export default function (pi: ExtensionAPI) {
         return ctx.ui.notify(`Already in ${mode} mode · Git ${gitLabel(ctx, current)}`, 'info');
 
       const file = ctx.sessionManager.getSessionFile();
-      const saved = file && existsSync(file) ? resolve(file) : undefined;
+      const saved = file && present(file) ? resolve(file) : undefined;
       const { noSession, session } = parseArgs(process.argv.slice(2));
       const keep = !fresh && !noSession;
-      const initial = opened?.file === file ? opened : undefined;
+      const opened = sandboxState.openedSession;
+      const initial = opened?.file === file && opened?.id === chat ? opened : undefined;
       const selected = session && initial?.startup && !initial.saved ? initial.file : undefined;
       const entries = !saved || selected ? ctx.sessionManager.getEntries() : [];
       // Pi flushes on the first user or assistant message. A missing file
       // after that point is a lost transcript, never a new destination.
-      const hasTurn = entries.some(e => e.type === 'message' && (e.message.role === 'user' || e.message.role === 'assistant'));
-      const pending = keep && selected && !hasTurn ? resolve(selected) : undefined;
-      const changedFile = () => ctx.ui.notify('Session file changed or disappeared. Mode unchanged. Check the transcript before restarting.', 'warning');
-      if (keep && file && !saved && (initial?.saved || hasTurn)) return changedFile();
+      const pending = keep && selected && !hasTurn(entries) ? resolve(selected) : undefined;
+      const changedFile = () => ctx.ui.notify(`Mode unchanged. ${changedTranscript}`, 'warning');
+      if (!fresh && file && !saved && (initial?.saved || hasTurn(entries))) return changedFile();
       const dropsChat = !saved && entries.some(e => e.type === 'message' && e.message.role !== 'system');
       const restart = keep && saved ? 'Pion will try to resume your saved chat.' :
         pending ? 'Pion will keep your selected session file.' : 'A new chat starts.';
@@ -256,21 +274,26 @@ export default function (pi: ExtensionAPI) {
       }
 
       // Recheck after confirmation, before changing the project or chat.
-      if (keep && (pending ? present(pending) : saved && !existsSync(saved))) return changedFile();
+      if (!fresh && (ctx.sessionManager.getSessionFile() !== file ||
+          file && (saved && !pending ? !matchesSession(saved, chat) : present(file)))) return changedFile();
       const pendingName = !fresh && !saved ? ctx.sessionManager.getSessionName?.() : undefined;
+      const protect = mode === 'closed' && (sensitive || current.sensitive);
+      const strictChat = strict || !fresh && sessionRestrictions().strictSecrets;
       git.reset();
       apply(ctx, mode, { gitAuth, expected: savedProject, ...(preference && { dailyMode: preference }) });
-      if (!fresh && sensitive) rememberSensitive(locked, strict || sessionRestrictions().strictSecrets);
+      if (!fresh && protect) rememberSensitive(locked, strictChat);
       if (mode !== 'closed' && locked) pi.appendEntry(marker, false);
       audit(ctx.cwd, 'mode', { from: current.mode, to: mode, gitAuth });
       if (mode === 'closed') ctx.ui.notify('Domain exceptions are suspended. /new starts a separate chat.', 'info');
       ctx.ui.notify(`Network ${mode.toUpperCase()} · Git ${gitAuth.toUpperCase()}. Restarting Pion. ${restart}`, 'info');
-      process.send?.({ type: 'pion:restart', cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
+      // A transcript carries its own markers. Until Pi saves the first
+      // message, hand the active lock to this chat alone over private IPC.
+      const carry = protect && (fresh || !saved || noSession);
+      process.send?.({ type: 'pion:restart', cwd: ctx.cwd, sessionId: chat,
         sessionFile: keep ? saved ?? pending : undefined, ...(fresh && { fresh: true }),
         ...(pending && { pending: true }), ...(pendingName && { pendingName }),
         ...(strict && { strictSecrets: true }),
-        // An empty chat has no transcript yet to carry the restriction.
-        ...(sensitive && (fresh || !saved || noSession) && { sensitive: true }) });
+        ...(carry && { sensitive: strictChat ? 'strict' : '1' }) });
       ctx.shutdown();
     },
   });
