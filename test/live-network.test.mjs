@@ -12,7 +12,7 @@ const { applyMode, effectiveAccess, preferences } = await import('../lib/mode.mj
 const { webPolicy } = await import('../lib/web.mjs');
 const { runSandboxed } = await import('../lib/sandbox-exec.mjs');
 
-async function launch(mode = 'open', gitAuth = 'ask') {
+async function launch(mode = 'open', gitAuth = 'ask', { autoStart = true, git = false } = {}) {
   endLaunch();
   applyMode(cwd, mode, undefined, { gitAuth });
   const { ctx, loaded, notices, extension, run, start } = await fixture.loadCommands();
@@ -21,8 +21,10 @@ async function launch(mode = 'open', gitAuth = 'ask') {
   ctx.ui.confirm = async () => assert.fail('unexpected confirmation');
   ctx.sessionManager = { getSessionId: () => 'current', getEntries: () => [], getSessionFile: () => undefined };
   ctx.mode = 'tui';
-  let active = ['read', 'web_search', 'web_fetch'];
-  loaded.runtime.getAllTools = () => ['read', 'web_search', 'web_fetch'].map(name => ({ name })); // excluded Git
+  const tools = ['read', 'web_search', 'web_fetch'];
+  if (git) tools.push('git_remote');
+  let active = [...tools];
+  loaded.runtime.getAllTools = () => tools.map(name => ({ name }));
   loaded.runtime.getActiveTools = () => active;
   loaded.runtime.setActiveTools = tools => { active = tools; };
   const modeExt = loaded.extensions.find(e => e.path.endsWith('mode.ts'));
@@ -33,11 +35,58 @@ async function launch(mode = 'open', gitAuth = 'ask') {
       if (result) return result;
     }
   };
-  await event('session_start', { reason: 'new' });
+  if (autoStart) await event('session_start', { reason: 'new' });
   const doctor = loaded.extensions.find(e => e.commands.has('doctor')).commands.get('doctor');
   return { ctx, status, run, notices, event, change, start, active: () => active,
     diagnose: (args = '') => doctor.handler(args, ctx) };
 }
+
+test('a first successful retry restores access indicators and the available tools', async t => {
+  mkdirSync('.pi', { recursive: true });
+  const file = '.pi/policy.json';
+  for (const stream of [process.stdin, process.stdout]) {
+    const tty = stream.isTTY;
+    stream.isTTY = true;
+    t.after(() => { stream.isTTY = tty; });
+  }
+  for (const mode of ['open', 'closed']) {
+    const app = await launch(mode, mode === 'open' ? 'ask' : 'off', { autoStart: false, git: true });
+    // At resume, the selected project can have a broken policy even if
+    // the original project passed the launcher's check.
+    if (mode === 'open') app.active().splice(1);
+    writeFileSync(file, '{');
+    try {
+      await assert.rejects(app.event('session_start', { reason: 'resume' }), /invalid .*policy/);
+      assert.equal(sandboxState.ready, false);
+      assert.match(app.status.get('pion-mode'), /Network blocked · Git OFF/);
+    } finally { rmSync(file); }
+    await app.run('sandbox-enable');
+    assert.equal(sandboxState.ready, true);
+    assert.equal(sandboxState.wildcard, mode === 'open');
+    assert.equal(app.status.get('pion-mode'), mode === 'open' ? 'Network OPEN · Git ASK' : 'Network CLOSED · Git OFF');
+    assert.deepEqual(app.active(), mode === 'open' ? ['read', 'git_remote', 'web_search', 'web_fetch'] : ['read']);
+    await app.diagnose('--json');
+    const report = JSON.parse(app.notices.at(-1));
+    assert.equal(report.mode, mode);
+    assert.deepEqual(report.loadedTools, app.active());
+  }
+});
+
+test('a failed initial probe can recover without a prior rules snapshot', async () => {
+  const app = await launch('open', 'ask', { autoStart: false });
+  const manager = sandboxState.manager;
+  await fixture.stopSandbox();
+  const initialize = manager.initialize;
+  manager.initialize = () => { throw new Error('test startup failure'); };
+  try {
+    await assert.rejects(app.event('session_start', { reason: 'startup' }), /test startup failure/);
+    assert.match(app.status.get('pion-mode'), /Network blocked · Git OFF/);
+  } finally { manager.initialize = initialize; }
+  await app.run('sandbox-enable');
+  assert.equal(sandboxState.wildcard, true);
+  assert.match(app.status.get('pion-mode'), /Network OPEN · Git OFF · excluded/);
+  assert.ok(!app.active().includes('git_remote'));
+});
 
 test('a broken live policy blocks shell, tools and network until repaired and explicitly retried', async () => {
   mkdirSync('.pi', { recursive: true });

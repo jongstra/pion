@@ -1,5 +1,5 @@
 // restartArgs must agree with the pinned pi parser: on resume, every
-// option the user passed survives unchanged, while session selectors and the
+// option the user passed survives unchanged, while session selectors, names and the
 // initial prompt (messages + @files) are gone. Comparing against the real
 // parseArgs catches a pi bump that adds or changes a value-taking flag.
 import { test } from "node:test";
@@ -14,7 +14,7 @@ const { parseArgs } = await import(
   pathToFileURL(join(CHECKOUT, "node_modules/@earendil-works/pi-coding-agent/dist/cli/args.js")).href
 );
 
-const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork"];
+const SESSION_KEYS = ["continue", "resume", "session", "sessionId", "fork", "name"];
 
 test('only new chats accept input ahead of the editor', () => {
   for (const args of [[], ['--daily'], ['--sensitive', '--review'], ['--mode', 'text', '--no-session']]) {
@@ -45,7 +45,7 @@ test('only literal or value arguments can spell a blocked option, including on r
     const parsed = parseArgs(args);
     assert.equal(parsed.name, flag);
     assert.deepEqual(parsed.messages, [flag]);
-    assert.deepEqual(restartArgs(args), ['--name', flag]);
+    assert.deepEqual(restartArgs(args), [], 'drop the initial name and its whole value');
     for (const prefix of [[], ['--name', flag], ['--use-theme'], ['-p'], ['--mode', 'text'], ['--no-approve']]) {
       assert.throws(() => launchOptions([...prefix, flag]), /requires sandboxing|--approve is not available/);
     }
@@ -91,6 +91,7 @@ const CASES = [
   ["--session", "abc", "--thinking", "high"],
   ["--session-id", "abc-1", "--provider", "lmstudio", "--model", "-weird-id"],
   ["--fork", "/tmp/x.jsonl", "--name", "my session", "do it", "@a.md", "@b.ts"],
+  ["-n", "old title", "--model", "m"],
   ["--model", "m", "--session-dir", "/tmp/s", "--no-session", "--verbose", "go"],
   ["-p", "summarize", "--mode", "json"],
   ["--print", "@file.md"],

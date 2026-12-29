@@ -129,7 +129,7 @@ installer, choose **one** command. Restart and check `pion --version`.
 | Goal | Command |
 |---|---|
 | Latest published stable version | `sh install.sh --stable` |
-| Try this candidate | `sh install.sh --tag v1.0.0-rc.6` |
+| Try this candidate | `sh install.sh --tag v1.0.0-rc.7` |
 | Return to a known release | `sh install.sh --tag v0.9.4` |
 | Install your checkout, including local changes | `sh install.sh` |
 
@@ -178,8 +178,10 @@ Candidates are for testing and can still change before the final release.
 
 **For scripts**, Pion returns 0 for successful help and version checks,
 1 for launcher errors and 124 when a [run limit](#run-limits) stops work.
-`pion doctor` exits 1 on missing dependencies or invalid arguments. Model
-warnings alone don't change its status. Otherwise the launcher passes on
+`pion doctor` exits 1 on missing dependencies, invalid arguments or an
+invalid policy. For an invalid policy, `pion doctor --json` returns a
+single `sandbox` field with a repair hint. Model warnings alone don't
+change its status. Otherwise the launcher passes on
 the child’s exit code. Check the result of the task separately.
 
 ## Set up a local model
@@ -303,6 +305,9 @@ to 50,000 UTF-16 code units and reports truncation to the model.
 choose a chat. You can select another project’s chat explicitly.
 Inside Pion, `/new`, `/resume`, `/fork` and `/clone`
 clear temporary grants.
+
+A `/mode` restart keeps the current chat title and the file you selected
+with `--session`, even before the first message. Use `/name` to change the title.
 
 The exit hint uses `--session` with the saved file. For cache reuse, keep the same
 model, tools and network settings. Server eviction, a tool change or

@@ -665,6 +665,42 @@ PATH="$ORIGINAL_PATH" exec rg "$@"
   respond = previousReply;
   assert.equal(modelLists, lists + 1);
   assert.equal(requests, before + 1);
+
+  // A mode restart before the first turn must retain the user's chosen
+  // location and current title without creating a transcript early.
+  const named = join(fixture, 'named'), file = join(fixture, 'new chat.jsonl');
+  mkdirSync(named);
+  respond = () => 'PION_MODE_SAVED';
+  await run(named, ['--session', file, '--name', 'Original'], async ({ send, waitFor, lists }) => {
+    await waitFor(/sandbox (on|limited)/);
+    await waitFor(/Session name set/, send('/name Current\r'));
+    const from = send('/mode sensitive\r');
+    await waitFor(() => modelLists >= lists + 2);
+    await waitFor(/\x1b\[\?2004h[\s\S]*sandbox (on|limited)/, from);
+    assert.ok(!existsSync(file));
+    await waitFor(/PION_MODE_SAVED/, send('Save this chat\r'));
+    send('\x04');
+  });
+  respond = previousReply;
+  const transcript = readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(transcript.filter(e => e.type === 'session_info').map(e => e.name), ['Current']);
+  assert.ok(transcript.some(e => e.customType === 'pion-sensitive' && e.data === true));
+  assert.equal(transcript.filter(e => e.message?.role === 'user').length, 1);
+
+  // Renaming a saved chat must not replay -n over its new title.
+  const saved = join(fixture, 'saved.jsonl');
+  assert.equal((await launch(settings, ['--session', saved], named)).sent, 1);
+  await run(named, ['--session', saved, '-n', 'First'], async ({ send, waitFor, lists }) => {
+    await waitFor(/sandbox (on|limited)/);
+    await waitFor(/Session name set/, send('/name Second\r'));
+    const from = send('/mode sensitive\r');
+    await waitFor(() => modelLists >= lists + 2);
+    await waitFor(/\x1b\[\?2004h[\s\S]*sandbox (on|limited)/, from);
+    await waitFor(/Session name: Second/, send('/name\r'));
+    send('\x04');
+  });
+  const entries = readFileSync(saved, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(entries.filter(e => e.type === 'session_info').map(e => e.name), ['First', 'Second']);
 }
 
 async function checks() {

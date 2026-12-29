@@ -29,6 +29,8 @@ if (flag && fs.existsSync(flag)) {
     fs.writeFileSync(process.env.PI_STUB_MARKER, "foreign-session\\n" + process.env.PI_STUB_OWNER + "\\n");
   } else process.send({ type: "pion:restart", cwd: process.env.PI_STUB_CWD || process.cwd(),
     sessionId: process.env.PI_STUB_SESSION, sessionFile: process.env.PI_STUB_FILE,
+    pending: process.env.PI_STUB_PENDING === '1', pendingName: process.env.PI_STUB_NAME,
+    fresh: process.env.PI_STUB_FRESH === '1',
     sensitive: process.env.PI_STUB_STRICT === '1', strictSecrets: process.env.PI_STUB_STRICT === '1' });
 } else if (process.env.PI_STUB_LOG_CWD) fs.writeFileSync(process.env.PI_STUB_LOG_CWD, process.cwd());
 if (process.env.PI_STUB_WAIT) {

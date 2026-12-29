@@ -223,10 +223,12 @@ rules. Keep those builders independent. Leave `writeRoots` here so
   exceptions. Keep `~/.context/auth.json` denied and protect the shared store.
 - Send active project, session ID and absolute transcript path over the
   private child channel. Wait for close, recompute policy and reopen that
-  exact file. For unsaved chats use `--session-id`. Preserve `--no-session`
-  and confirm any unsaved loss. Never substitute a different chat.
-  [Restart arguments](../lib/restart-args.mjs) strip old selectors, prompts
-  and attachments. Test with Pi's parser.
+  exact file. Before the first turn, keep an explicit `--session` destination
+  only while it is still absent. Otherwise resume unsaved chats by ID.
+  Preserve `--no-session` and confirm any unsaved loss. Never substitute a
+  different chat. [Restart arguments](../lib/restart-args.mjs) strip old
+  selectors, names, prompts and attachments. Only unsaved titles need to
+  travel with the restart. Test with Pi's parser.
 - Disable automatic terminal resume tokens. Build the copyable `pion --session`
   hint from safe flags only. Retain review, tools, exclusions, strict secrets,
   provider and exact model. Omit review's generated tool list. Original

@@ -49,13 +49,45 @@ test("restart uses the active project and the exact saved transcript, including 
   writeFileSync(file, "saved");
   writeFileSync(flag, "");
   const { status, runs } = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "saved",
-    PI_STUB_CWD: other, PI_STUB_FILE: file, PI_STUB_LOG_CWD: log }, ["--session", "/old/session.jsonl", "--session-dir", "saved", "--skill", "./skill"]);
+    PI_STUB_CWD: other, PI_STUB_FILE: file, PI_STUB_LOG_CWD: log }, ["--name", "First chat", "--session", "/old/session.jsonl", "--session-dir", "saved", "--skill", "./skill"]);
   assert.equal(status, 0);
   assert.equal(runs.length, 2);
   const original = realpathSync(f.repo);
   assert.ok(runs[1].endsWith("--session " + file + " --session-dir " + join(original, 'saved') + " --skill " + join(original, 'skill')), runs[1]);
   assert.ok(!runs[1].includes("/old/session.jsonl"));
+  assert.ok(!runs[1].includes("First chat"));
   assert.equal(readFileSync(log, "utf8"), realpathSync(other));
+});
+
+test("restart distinguishes a pending file from a missing transcript or an occupied destination", () => {
+  for (const [pending, exists, expected] of [[true, false, 0], [false, false, 1], [true, true, 1]]) {
+    const f = fixture();
+    const file = join(f.repo, "new chat.jsonl"), flag = join(f.repo, "switch"), env = join(f.repo, "env");
+    if (exists) writeFileSync(file, "other chat");
+    writeFileSync(flag, "");
+    const result = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "chat", PI_STUB_FILE: file,
+      PI_STUB_PENDING: pending ? "1" : "0", PI_STUB_NAME: "Current", PI_STUB_ENV: env }, ["-n", "Original", "--session", file]);
+    assert.equal(result.status, expected, result.stderr);
+    if (expected) {
+      assert.equal(result.runs.length, 1);
+      assert.match(result.stderr, /could not resume/);
+    } else {
+      assert.ok(result.runs[1].endsWith("--session " + file), result.runs[1]);
+      assert.equal(JSON.parse(readFileSync(env, "utf8")).PION_PENDING_NAME, "Current");
+    }
+    assert.equal(existsSync(file), exists, "the launcher never creates the transcript itself");
+  }
+});
+
+test("a fresh restart drops the old title, destination and inherited pending name", () => {
+  const f = fixture();
+  const flag = join(f.repo, "switch"), env = join(f.repo, "env");
+  writeFileSync(flag, "");
+  const result = runLauncher(f, { PI_STUB_FLAG: flag, PI_STUB_SESSION: "chat", PI_STUB_FRESH: "1",
+    PI_STUB_ENV: env, PION_PENDING_NAME: "stale" }, ["-n", "Original", "--session", "other.jsonl"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.runs[1], /Original|--session|other\.jsonl/);
+  assert.equal(JSON.parse(readFileSync(env, "utf8")).PION_PENDING_NAME, undefined);
 });
 
 test("launcher refuses a corrupt restart instead of opening the most recent chat", () => {

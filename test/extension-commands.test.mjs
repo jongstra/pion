@@ -346,6 +346,65 @@ test('/mode confirms widening network access and resumes a saved chat without as
   assert.doesNotMatch(prompts[0], /discard|session resumes/i);
 });
 
+test('/mode keeps only the active pending transcript and title', async t => {
+  const { SessionManager } = await piImport('dist/core/session-manager.js');
+  const { applyMode, getMode } = await import('../lib/mode.mjs');
+  const file = join(agentDir, 'explicit chat.jsonl');
+  const extension = ext('mode.ts'), mode = extension.commands.get('mode').handler;
+  const original = process.argv, send = process.send;
+  const restarts = [], notices = [];
+  t.after(() => {
+    process.argv = original;
+    process.send = send;
+    delete process.env.PION_PENDING_NAME;
+    applyMode(cwd, 'closed');
+  });
+  process.argv = [...original.slice(0, 2), '--session', file, '-n', 'Original'];
+  process.send = request => restarts.push(request);
+  const ctx = { cwd, sessionManager: SessionManager.open(file, undefined, cwd), hasUI: true, shutdown() {}, ui: {
+    notify: text => notices.push(text), setStatus() {}, theme: { fg: (_, text) => text }, confirm: assert.fail,
+  } };
+  t.mock.method(result.runtime, 'setSessionName', name => ctx.sessionManager.appendSessionInfo(name));
+  applyMode(cwd, 'restricted');
+  await sessionStart(extension, ctx.ui, ctx, 'startup');
+  ctx.sessionManager.appendSessionInfo('Updated');
+  ctx.ui.confirm = async () => { writeFileSync(file, 'claimed while choosing'); return true; };
+  await mode('open', ctx);
+  assert.equal(restarts.length, 0);
+  assert.equal(getMode(cwd), 'restricted');
+  assert.match(notices.at(-1), /session file|transcript/i);
+  rmSync(file);
+  ctx.ui.confirm = assert.fail;
+  await mode('closed', ctx);
+  assert.equal(restarts[0].sessionFile, file);
+  assert.equal(restarts[0].pending, true);
+  assert.equal(restarts[0].pendingName, 'Updated');
+
+  // The pending name is consumed once and never applied to a different chat.
+  ctx.sessionManager = SessionManager.open(file, undefined, cwd);
+  process.env.PION_PENDING_NAME = restarts[0].pendingName;
+  await sessionStart(extension, ctx.ui, ctx, 'startup');
+  assert.equal(ctx.sessionManager.getSessionName(), 'Updated');
+  assert.equal(process.env.PION_PENDING_NAME, undefined);
+  ctx.sessionManager.appendMessage({ role: 'user', content: 'first turn', timestamp: Date.now() });
+  applyMode(cwd, 'restricted');
+  await mode('closed', ctx);
+  assert.equal(restarts[1].sessionFile, file);
+  assert.equal(restarts[1].pending, undefined);
+  assert.equal(restarts[1].pendingName, undefined);
+  rmSync(file);
+  applyMode(cwd, 'restricted');
+  await mode('closed', ctx);
+  assert.equal(restarts.length, 2, 'a lost transcript must not become a new chat');
+  assert.equal(getMode(cwd), 'restricted');
+  assert.match(notices.at(-1), /session file|transcript/i);
+  ctx.sessionManager = SessionManager.create(cwd);
+  await sessionStart(extension, ctx.ui, ctx, 'new');
+  await mode('closed', ctx);
+  assert.equal(restarts[2].sessionFile, undefined);
+  assert.equal(restarts[2].pendingName, undefined);
+});
+
 test('/mode asks before discarding an in-memory chat, even when narrowing access', async t => {
   const { SessionManager } = await piImport('dist/core/session-manager.js');
   const { applyMode, getMode } = await import('../lib/mode.mjs');

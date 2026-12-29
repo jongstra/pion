@@ -51,7 +51,9 @@ export default function (pi: ExtensionAPI) {
   // The session a running command belongs to: where a question about it goes.
   let live: ExtensionContext | undefined;
   type Policy = ReturnType<typeof effectivePolicy>;
-  let applied: { network: string, files: string, gitAuth: Policy['gitAuth'] } | undefined;
+  // Undefined on a new chat. A failed check leaves null and a blocked
+  // footer so even the first successful retry restores access and tools.
+  let applied: { network: string, files: string, gitAuth: Policy['gitAuth'] } | undefined | null;
   let chat = 0;
   const networkKey = (config: Policy) => JSON.stringify([
     config.mode, config.network, allowances.domains, allowances.localPorts,
@@ -61,7 +63,7 @@ export default function (pi: ExtensionAPI) {
     allowances.readPaths, allowances.writePaths,
   ]);
   function needsRefresh(config: Policy, ctx: ExtensionContext) {
-    if (networkKey(config) !== applied?.network || fileKey(config) !== applied.files) return true;
+    if (!applied || networkKey(config) !== applied.network || fileKey(config) !== applied.files) return true;
     // Git authentication uses the private transport. A Git-only toggle
     // must revoke the approval without cancelling a pending file edit.
     if (config.gitAuth !== applied.gitAuth) {
@@ -72,6 +74,7 @@ export default function (pi: ExtensionAPI) {
     return false;
   }
   const unavailable = (ctx: ExtensionContext, error: unknown) => {
+    applied = null;
     sandboxState.ready = sandboxState.wildcard = false;
     sandboxState.limitations = [];
     sandboxState.scanSummary = undefined;
@@ -81,7 +84,6 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setStatus('sandbox', 'sandbox unavailable: /doctor');
   };
   const refresh = async (ctx: ExtensionContext, startup = false, current?: { config: Policy, look?: Scan['observed'], scan?: Scan }) => {
-    const recovering = !sandboxState.ready && !!applied;
     ctx.ui.setStatus('sandbox', 'sandbox checking');
     try {
       const started = performance.now();
@@ -118,9 +120,9 @@ export default function (pi: ExtensionAPI) {
         sandboxState.startup = { readyMs: Math.round(ready), rulesMs: Math.round(prepared - started), sandboxMs: Math.round(ready - prepared) };
       }
       // Changing only file access must not rebuild the web tool list.
-      const changed = applied && (next.network !== applied.network || next.gitAuth !== applied.gitAuth);
+      const changed = applied ? next.network !== applied.network || next.gitAuth !== applied.gitAuth : applied === null;
       applied = next;
-      if (changed || recovering) sandboxState.syncAccess?.(ctx);
+      if (changed) sandboxState.syncAccess?.(ctx);
       ctx.ui.setStatus('sandbox', limitations.length ? 'sandbox limited · /doctor' : config.strictSecrets ? 'sandbox on · strict secrets' : 'sandbox on');
       watched = [...new Set([...runtime.git?.safeDirectories ?? [], ...sandboxState.repositories.found])];
       nestedRepositories(ctx);

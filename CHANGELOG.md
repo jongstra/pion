@@ -1,5 +1,15 @@
 # What changed
 
+## 1.0.0-rc.7 (December 2026)
+
+- After a failed sandbox start, `/sandbox-enable` refreshes the network and
+  Git labels and the tools available to the model.
+- Switching modes before your first message keeps the file you chose with
+  `--session`. Pion warns if a saved transcript disappears.
+- `/mode` keeps your current chat title, including changes made with `/name`.
+- Invalid policies stop startup with a short repair hint. `pion doctor --json`
+  reports the problem as JSON and exits with status 1.
+
 ## 1.0.0-rc.6 (December 2026)
 
 - **Esc** cancels a pending `!` or `!!` command during sandbox checks.

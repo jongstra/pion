@@ -184,6 +184,33 @@ test('doctor reports invalid model configuration without quoting private file co
   assert.deepEqual(check(), []);
 });
 
+test('invalid policy stops startup with one repair hint and keeps doctor JSON usable', () => {
+  const dir = join(fixture, 'invalid-policy');
+  mkdirSync(dir);
+  const policy = join(dir, 'policy.json');
+  writeFileSync(policy, '{"PRIVATE":');
+  const settings = join(dir, 'settings.json');
+  writeFileSync(settings, '{"retry":{"enabled":false}}');
+  const result = runDoctor(['doctor', '--json'], dir);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, '');
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(Object.keys(report), ['sandbox']);
+  assert.match(report.sandbox, /unavailable: .*invalid .*policy\.json.*Repair/);
+  assert.doesNotMatch(result.stdout, /PRIVATE/);
+  for (const args of [['doctor'], []]) {
+    const text = runDoctor(args, dir);
+    assert.equal(text.status, 1);
+    assert.equal(text.stdout, '');
+    assert.match(text.stderr, /invalid .*policy\.json.*Repair/);
+    assert.equal(text.stderr.trimEnd().split('\n').length, 1, text.stderr);
+    assert.doesNotMatch(text.stderr, /PRIVATE|\n\s*at |Error:/);
+  }
+  assert.equal(readFileSync(settings, 'utf8'), '{"retry":{"enabled":false}}');
+  writeFileSync(policy, '{}');
+  assert.equal(runDoctor(['doctor', '--json'], dir).status, 0);
+});
+
 test('pion doctor defaults to text, forwards --json and rejects mistyped options', () => {
   const plain = runDoctor(['doctor']);
   assert.equal(plain.status, 0, plain.stderr);

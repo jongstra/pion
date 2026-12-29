@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { diagnostics, formatDiagnostics } from '../lib/doctor.mjs';
+import { blockedReport, diagnostics, formatDiagnostics } from '../lib/doctor.mjs';
 import { InvalidPolicyError } from '../lib/settings.mjs';
-import { visible } from '../lib/display.mjs';
 export default function (pi: ExtensionAPI) {
   pi.registerCommand('doctor', {
     description: 'Check sandbox, models and permissions: /doctor [--json]',
@@ -14,10 +13,8 @@ export default function (pi: ExtensionAPI) {
         report.webTools = report.webTools.filter(name => report.loadedTools.includes(name));
         ctx.ui.notify(args.trim() ? JSON.stringify(report, null, 2) : formatDiagnostics(report), 'info');
       } catch (error) {
-        // A broken policy precludes a trustworthy permissions report.
         if (!(error instanceof InvalidPolicyError)) throw error;
-        const sandbox = `unavailable: ${error.message}`;
-        ctx.ui.notify(args.trim() ? JSON.stringify({ sandbox }) : visible(error.message), 'error');
+        ctx.ui.notify(args.trim() ? blockedReport(error.message) : error.message, 'error');
       }
     },
   });
